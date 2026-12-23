@@ -164,3 +164,34 @@
 .tf-val.is-bad {
   color: var(--danger);
 }
+
+/* The tool tabs in the right panel (ToolPanel.tsx): the fields scroll, Apply and Close stay at the bottom. */
+.tool-form {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.tool-panel .tf-row,
+.tool-panel .tf-table {
+  grid-template-columns: 72px minmax(0, 1fr);
+}
+
+.tool-panel .tf-table {
+  grid-template-columns: 72px repeat(3, minmax(0, 1fr));
+}
+
+.tool-panel .tf-inline {
+  flex-wrap: wrap;
+}
+
+.tf-quick {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.tf-quick .dlg-btn {
+  padding: 0 6px;
+}

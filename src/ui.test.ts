@@ -8,17 +8,17 @@ describe("ribbon tab", () => {
   it("starts on the default tab, and a tab change clears the hovered button's hint", () => {
     expect(useUi.getInitialState().ribbonTab).toBe(DEFAULT_TAB);
     useUi.getState().setHoverHint("Cut the selected parts in two along a plane.");
-    useUi.getState().setRibbonTab("view");
-    expect(useUi.getState().ribbonTab).toBe("view");
+    useUi.getState().setRibbonTab("arrange");
+    expect(useUi.getState().ribbonTab).toBe("arrange");
     expect(useUi.getState().hoverHint).toBeNull();
   });
 
   it("shows the contextual Repair tab only in repair mode, after the others", () => {
     expect(ribbonTabs(false)).toEqual(TABS);
-    expect(ribbonTabs(false).map((t) => t.id)).toEqual(["home", "analyze", "modify", "arrange", "view"]);
+    expect(ribbonTabs(false).map((t) => t.id)).toEqual(["home", "analyze", "modify", "arrange"]);
     const repairing = ribbonTabs(true);
-    expect(repairing.map((t) => t.id)).toEqual(["home", "analyze", "modify", "arrange", "view", "repair"]);
-    expect(repairing[5]).toBe(REPAIR_TAB);
+    expect(repairing.map((t) => t.id)).toEqual(["home", "analyze", "modify", "arrange", "repair"]);
+    expect(repairing[4]).toBe(REPAIR_TAB);
     expect([REPAIR_TAB.label, REPAIR_TAB.contextual]).toEqual(["Repair", true]);
     expect(TABS.some((t) => t.contextual)).toBe(false);
   });
@@ -28,7 +28,7 @@ describe("ribbon tab", () => {
     expect(shownTab("arrange", ribbonTabs(true))).toBe("arrange");
     expect(shownTab("repair", ribbonTabs(false))).toBe(DEFAULT_TAB);
     // Ids that name no ribbon tab (the File menu, menus, the quick strip) never show as one.
-    for (const id of ["file", "context", "repair-context", "quick"] as const) expect(shownTab(id, ribbonTabs(true))).toBe(DEFAULT_TAB);
+    for (const id of ["file", "view", "settings", "help", "context", "repair-context", "quick"] as const) expect(shownTab(id, ribbonTabs(true))).toBe(DEFAULT_TAB);
   });
 });
 

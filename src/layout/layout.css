@@ -570,16 +570,44 @@
   align-items: center;
   gap: 8px;
   max-width: 100%;
-  padding: 8px 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--shadow);
   color: var(--text);
-  text-align: left;
-  cursor: pointer;
   pointer-events: auto;
   animation: toast-in 0.16s ease-out;
+}
+
+.toast-body {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 14px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.toast-action {
+  flex: none;
+  margin-right: 10px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--accent);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.toast-action:hover {
+  background: var(--surface-3);
 }
 
 .toast-warn {

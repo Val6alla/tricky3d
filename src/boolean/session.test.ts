@@ -160,9 +160,9 @@ afterEach(() => {
 describe("words and lists", () => {
   it("say what an operation needs in its lists", () => {
     expect(opProblem("union", 1, 1)).toBeNull();
-    expect(opProblem("union", 1, 0)).toBe("Union needs at least 2 parts in the lists.");
-    expect(opProblem("difference", 2, 0)).toBe("Difference needs at least one part in the red list. Move a part there with the arrow button.");
-    expect(opProblem("intersection", 0, 2)).toBe("Intersection needs at least one part in the green list.");
+    expect(opProblem("union", 1, 0)).toBe("Unify needs at least 2 parts in the lists.");
+    expect(opProblem("difference", 2, 0)).toBe("Subtract needs at least one part in the red list. Move a part there with the arrow button.");
+    expect(opProblem("intersection", 0, 2)).toBe("Intersect needs at least one part in the green list.");
     expect(opProblem("difference", 1, 3)).toBeNull();
   });
 
@@ -264,7 +264,7 @@ describe("operations", () => {
     expect(names()).toEqual(["Difference of A, B"]);
     expect(volume(bakeMesh(s().parts[0].mesh, s().parts[0].matrix))).toBeCloseTo(4000, 6);
     expect(labels()).toHaveLength(steps + 1);
-    expect(last(labels())).toBe("Difference");
+    expect(last(labels())).toBe("Subtract");
     expect(s().selection).toEqual([s().parts[0].id]);
     expect(b().session).toBeNull();
     s().undo();
@@ -359,12 +359,12 @@ describe("operations", () => {
     manifold.cancelManifold.mockImplementation(() => held.reject(CANCELLED));
     const run = runBoolean("difference");
     await vi.waitFor(() => expect(manifold.manifoldBoolean).toHaveBeenCalled());
-    expect(b().busy?.label).toBe("Difference");
+    expect(b().busy?.label).toBe("Subtract");
     cancelBoolean();
     expect(b().busy?.cancelling).toBe(true);
     await run;
     expect(manifold.cancelManifold).toHaveBeenCalled();
-    expect(last(logText())).toBe("Difference was cancelled. Nothing changed.");
+    expect(last(logText())).toBe("Subtract was cancelled. Nothing changed.");
     expect(current().result).toBeNull();
     expect(b().busy).toBeNull();
     expect(s().parts).toBe(before);
@@ -381,7 +381,7 @@ describe("operations", () => {
     expect(current().result).toBeNull();
     expect(last(logText())).toBe("Result discarded.");
     acceptBoolean();
-    expect(last(toasts())).toBe("Run Union, Difference or Intersection first.");
+    expect(last(toasts())).toBe("Run Unify, Subtract or Intersect first.");
     expect(b().session).not.toBeNull();
   });
 
@@ -390,7 +390,7 @@ describe("operations", () => {
     s().select([a, addCube("B", 10)]);
     openBooleanMode();
     await runBoolean("difference");
-    expect(last(logText())).toBe("Difference needs at least one part in the red list. Move a part there with the arrow button.");
+    expect(last(logText())).toBe("Subtract needs at least one part in the red list. Move a part there with the arrow button.");
     expect(manifold.manifoldBoolean).not.toHaveBeenCalled();
   });
 

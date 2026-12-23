@@ -261,7 +261,7 @@ describe("createRepairLayer", () => {
     const { repair, drawn } = layer();
     const codes = new Uint32Array(12);
     codes.set([1, 2, 3], 0);
-    const session = sessionOf(BOX, { shape: { alarming: false, summary: [], places: [], placeCount: 0, codes } });
+    const session = sessionOf(BOX, { shape: { alarming: false, summary: [], places: [], placeCount: 0, loose: [], codes } });
     repair.sync(stateOf(session), "#a9b1bc", "shaded");
     expect(drawn("changedNew triangles")).toBeNull();
     repair.sync(stateOf(session, { showChanged: true }), "#a9b1bc", "shaded");
@@ -270,6 +270,25 @@ describe("createRepairLayer", () => {
     });
     repair.sync(stateOf(session), "#a9b1bc", "shaded");
     expect(drawn("changedNew triangles")).toBeNull();
+  });
+
+  it("colours only the loose piece on show and fades the rest, and brings the rest back", () => {
+    const { repair, drawn, object } = layer();
+    // Two boxes 50 mm apart in one mesh; the second is the piece.
+    const both = mesh([...BOX.positions, ...Array.from(BOX.positions, (v, i) => (i % 3 === 0 ? v + 50 : v))], [...BOX.indices, ...Array.from(BOX.indices, (v) => v + 8)]);
+    const loose = [{ volume: 8000, bounds: [[40, -10, -10], [60, 10, 10]] as [[number, number, number], [number, number, number]], triangle: 12 }];
+    const session = sessionOf(both, { selection: new Uint8Array(24), shape: { alarming: true, summary: [], places: [], placeCount: 0, loose, codes: new Uint32Array(24) } });
+    const front = () => object("surface").material as Material;
+    repair.sync(stateOf(session), "#a9b1bc", "shaded");
+    expect(drawn("loose piece")).toBeNull();
+    expect([front().transparent, front().opacity]).toEqual([false, 1]);
+    expect(repair.sync(stateOf(session, { shownPiece: 0 }), "#a9b1bc", "shaded")).toBe(true);
+    // The order starts at the triangle Rust named; the set is the second box, whole and alone.
+    expect([...(drawn("loose piece") ?? [])].sort((a, b) => a - b)).toEqual(Array.from(both.indices.subarray(36)).sort((a, b) => a - b));
+    expect([front().transparent, front().opacity < 0.3, front().depthWrite]).toEqual([true, true, false]);
+    repair.sync(stateOf(session), "#a9b1bc", "shaded");
+    expect(drawn("loose piece")).toBeNull();
+    expect([front().transparent, front().opacity, front().depthWrite]).toEqual([false, 1, true]);
   });
 
   it("draws the working copy with its wireframe, every overlay over the same position buffer", () => {

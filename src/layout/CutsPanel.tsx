@@ -3,7 +3,7 @@ import { useClip, type CutScope } from "../clip";
 import { runFeature } from "../features";
 import "./clip.css";
 
-/** Cuts section: which parts to cut (shared with the Cut dialog's scope) and the Cut button, which opens that dialog. */
+/** Cuts section: which parts to cut (shared with the Plane cut tab) and the Cut button, which opens that tab. */
 export function CutsPanel() {
   const scope = useClip((s) => s.cutScope);
   const setCutScope = useClip((s) => s.setCutScope);
@@ -25,7 +25,7 @@ export function CutsPanel() {
           Cut
         </button>
       </div>
-      <p className="rpanel-muted">Cuts along the enabled clip plane, or a plane you set in the Cut dialog.</p>
+      <p className="rpanel-muted">Cuts along the enabled clip plane, or a plane you set in the Plane cut tab.</p>
     </div>
   );
 }

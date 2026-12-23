@@ -39,6 +39,8 @@ export interface RepairState {
   shellsAutoSelect: boolean;
   /** Colour and list what the last script or Wrap changed. */
   showChanged: boolean;
+  /** Show piece (src/repair/pieces.ts): the loose piece on show, as an index into the shape check's list; null for none. */
+  shownPiece: number | null;
 
   /** Picks a select tool, which ends Move nodes or Cut surfaces. */
   setSelectTool(tool: SelectTool): void;
@@ -69,6 +71,7 @@ export const useRepair = create<RepairState>()((set) => ({
   view: DEFAULT_VIEW,
   shellsAutoSelect: true,
   showChanged: false,
+  shownPiece: null,
 
   setSelectTool(selectTool) {
     set({ selectTool, editTool: null });

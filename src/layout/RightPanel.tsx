@@ -27,6 +27,7 @@ const LabelPanel = lazy(() => import("../label/LabelPanel").then((m) => ({ defau
 const AnalysisPanel = lazy(() => import("../analysis/AnalysisPanel").then((m) => ({ default: m.AnalysisPanel })));
 const CollisionPanel = lazy(() => import("../analysis/CollisionPanel").then((m) => ({ default: m.CollisionPanel })));
 const ManipulatePanel = lazy(() => import("../modify/ManipulatePanel").then((m) => ({ default: m.ManipulatePanel })));
+const ToolPanel = lazy(() => import("../dialogs/ToolPanel").then((m) => ({ default: m.ToolPanel })));
 const HollowPanel = lazy(() => import("../hollow/HollowPanel").then((m) => ({ default: m.HollowPanel })));
 
 export const RIGHT_PANEL_SIZE: PanelSize = { storageKey: "tricky3d.rightPanelWidth", min: 200, max: 480, initial: 280 };
@@ -65,6 +66,12 @@ export function RightPanel() {
   const collisionsOpen = useCollisions((c) => c.open);
   const modifyOpen = useModify((m) => m.session !== null);
   const hollowOpen = useHollow((h) => h.session !== null);
+  const panelTool = useUi((s) => s.panelTool);
+  const setPanelTool = useUi((s) => s.setPanelTool);
+  // Measuring, an analysis or Collision detection opened after a tool takes the panel over from it.
+  useEffect(() => {
+    if (measureOpen || analysisOpen || collisionsOpen) setPanelTool(null);
+  }, [measureOpen, analysisOpen, collisionsOpen, setPanelTool]);
   // Manipulate mesh opened in repair mode stands in for the repair tabs until it closes.
   const mode = modifyOpen
     ? "modify"
@@ -78,13 +85,15 @@ export function RightPanel() {
         ? "library"
         : labelOpen
           ? "label"
-          : measureOpen
-            ? "measure"
-            : analysisOpen
-              ? "analysis"
-              : collisionsOpen
-                ? "collisions"
-                : null;
+          : panelTool
+            ? "tool"
+            : measureOpen
+              ? "measure"
+              : analysisOpen
+                ? "analysis"
+                : collisionsOpen
+                  ? "collisions"
+                  : null;
   // The library's gallery covers the view, so the clip planes have nothing to show.
   const sections = mode === "library" ? [] : mode ? MODE_SECTIONS : SECTIONS;
 
@@ -162,6 +171,8 @@ export function RightPanel() {
             <LibraryPanel />
           ) : mode === "label" ? (
             <LabelPanel />
+          ) : mode === "tool" && panelTool ? (
+            <ToolPanel tool={panelTool} />
           ) : mode === "measure" ? (
             <MeasurePanel />
           ) : mode === "analysis" ? (

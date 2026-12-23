@@ -433,7 +433,7 @@ export function cutTargets(scope: CutScope): Part[] {
 export function openCutDialog(): void {
   if (refuseWhileRepairing() || refuseWhileBusy()) return;
   const scope = useClip.getState().cutScope;
-  if (targetsOrExplain(scopeTargets(useStore.getState(), scope), CUT_WORDS, scope)) useUi.getState().openDialog({ kind: "cut" });
+  if (targetsOrExplain(scopeTargets(useStore.getState(), scope), CUT_WORDS, scope)) useUi.getState().setPanelTool("cut");
 }
 
 /**

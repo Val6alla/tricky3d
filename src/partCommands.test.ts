@@ -150,7 +150,7 @@ describe("Show and hide", () => {
   it("hides the selected parts, then shows them again, one undo step each; hidden parts are not drawn or clickable", () => {
     const [a, b, c] = threeParts();
     s().select([a, b]);
-    runFeature("context.toggle-visible");
+    runFeature("context.hide-selected");
     expect(s().parts.map((p) => p.visible)).toEqual([false, false, true]);
     expect(lastLabel()).toBe("Hide");
     let view = drawn();
@@ -162,7 +162,7 @@ describe("Show and hide", () => {
     // Zoom to all and the rulers' extent only count what is drawn.
     expect(view.extent.min.y).toBeCloseTo(98);
 
-    runFeature("context.toggle-visible");
+    runFeature("view.show-selected");
     expect(s().parts.map((p) => p.visible)).toEqual([true, true, true]);
     expect(labels().slice(-2)).toEqual(["Hide", "Show"]);
     view = drawn();
@@ -175,7 +175,7 @@ describe("Show and hide", () => {
     const [a, b] = threeParts();
     s().setPartsVisible([a], false);
     s().select([a, b]);
-    runFeature("context.toggle-visible");
+    runFeature("view.show-selected");
     expect(s().parts.map((p) => p.visible)).toEqual([true, true, true]);
   });
 
@@ -225,7 +225,7 @@ describe("Show and hide", () => {
     s().setPartsTransparent([c], true);
     const before = s().parts;
     s().clearSelection();
-    runFeature("context.show-all");
+    runFeature("view.show-all");
     expect(s().parts.map((p) => [p.visible, p.transparent])).toEqual([
       [true, false],
       [true, false],
@@ -239,7 +239,7 @@ describe("Show and hide", () => {
       [true, false],
     ]);
     const steps = labels().length;
-    runFeature("context.show-all");
+    runFeature("view.show-all");
     expect(labels()).toHaveLength(steps);
     s().undo();
     expect(s().parts).toBe(before);

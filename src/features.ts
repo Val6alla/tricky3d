@@ -2,14 +2,13 @@
 // feature, give it a run() and set status: "ready".
 import type { LucideIcon } from "lucide-react";
 import {
-  Activity, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignVerticalJustifyCenter, AppWindow, ArrowUpToLine, Atom, Compass, Construction, FileCode, History, Printer, Sheet, SunDim, Zap, AlignStartVertical, ArrowBigUp, ArrowDownLeft, ArrowDownToDot, ArrowDownToLine,
+  Activity, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignVerticalJustifyCenter, AppWindow, ArrowUpToLine, Compass, Construction, FileCode, Printer, Sheet, SunDim, AlignStartVertical, ArrowBigUp, ArrowDownLeft, ArrowDownToDot, ArrowDownToLine,
   ArrowDownUp, ArrowLeftRight, ArrowUpFromLine, Axis3d, BadgeInfo, Ban, Blend, Blocks, Box, Boxes, Bridge, Brush,
-  Camera, ChartArea, Check, CheckCheck, ChevronsDownUp, CircleDashed, CircleDot, CircleFadingPlus, CirclePlay,
-  CirclePlus, CircleSmall, ClipboardList, ClipboardPaste, Combine, Contrast, Copy, CopyCheck, CopyPlus, CopyX,
+  Camera, ChartArea, Check, CheckCheck, ChevronsDownUp, CircleDashed, CircleDot, CircleFadingPlus,   CirclePlus, CircleSmall, ClipboardList, ClipboardPaste, Combine, Contrast, Copy, CopyCheck, CopyPlus, CopyX,
   Crosshair, Cuboid, Cylinder, Dices, Diff, Dot, DraftingCompass, Drill, Eraser, Expand, Eye, EyeOff, FileAxis3d,
-  FileClock, FileOutput, FilePen, FilePlus, FileSearch, FileSliders, FileStack, FileText, Focus, FolderOpen,
-  FolderOutput, Fullscreen, Gem, Globe, Grid2x2, Grid3x2, Grid3x3, Group, HandGrab, Hexagon, Image, Images,
-  ImageUp, Import, Info, IterationCcw, Keyboard, Languages, Layers, Layers2, LayoutDashboard, LayoutGrid,
+  FileClock, FileOutput, FilePen, FilePlus, FileSearch, FileSliders, FileText, Focus, FolderOpen,
+  FolderOutput, Fullscreen, Gem, Globe, Grid2x2, Grid3x2, Grid3x3, Group, HandGrab, Hexagon, Images,
+  Info, IterationCcw, Keyboard, Languages, Layers, Layers2, LayoutDashboard, LayoutGrid,
   LayoutTemplate, Library, LibraryBig, Link, Link2, List, ListChecks, ListFilter, ListOrdered, LocateFixed, MapPin,
   MessageSquareWarning, Minimize, Minimize2, MousePointer2, Move, Move3d, MoveDiagonal2, Network, OctagonAlert,
   Package, PackageMinus, PackageOpen, PackagePlus, PaintBucket, Paintbrush, Palette, PanelBottom, PanelLeft,
@@ -19,10 +18,12 @@ import {
   SlidersHorizontal, Spline, SplinePointer, Split, Square, SquareArrowDown, SquareArrowOutUpRight, SquareCheckBig,
   SquareDashed, SquareMinus, SquarePlus, SquareSquare, SquareStack,
   SquareX, SquaresIntersect, SquaresUnite, Stamp, SwatchBook, Tag, Tags, Target, TextCursorInput, Timer, TimerOff, ToggleLeft, Droplet,
-  Trash, Triangle, TriangleAlert, TriangleDashed, TriangleRight, Type, Undo2, Unlink, Unlink2, VectorSquare,
+  FlipHorizontal2, LockOpen, Trash, Triangle, TriangleAlert, TriangleDashed, TriangleRight, Type, Undo2, Unlink, Unlink2, VectorSquare,
   WandSparkles, WavesHorizontal, Waypoints, Wrench, X,
 } from "lucide-react";
 import { browserOnly, confirmDiscard, exportSelection, importPart, openFile, saveProject, saveProjectAs } from "./io/files";
+import { exitApp } from "./io/exit";
+import type { ExportType } from "./io/ipc";
 import { recentRows, useRecent } from "./io/recent";
 import { boundsOf, unionBounds, type Bounds } from "./mesh";
 import { acceptBoolean, CLOSE_BOOLEAN_FIRST, closeBooleanMode, isBooleanOpen, openBooleanMode, zoomToBooleanPart } from "./boolean/session";
@@ -47,6 +48,7 @@ import {
   selectAt,
   selectNone,
   selectedBounds,
+  showHiddenTriangles,
   showSelectionInfo,
   shrinkSelection,
   startRepair,
@@ -63,6 +65,7 @@ import {
   damageWarnings,
   editRepairScripts,
   extractSelectedShells,
+  extractShellsByHand,
   findOverlaps,
   fixSelfIntersections,
   hideTriangles,
@@ -105,7 +108,7 @@ import type { LabelKind } from "./label/types";
 import type { AlignHow, DuplicateMode } from "./arrange/types";
 import { openGenerateShell } from "./shell/session";
 import { openHollow } from "./hollow/session";
-import { invertParts, openManipulate } from "./modify/session";
+import { applyManipulate, closeManipulate, invertParts, openManipulate } from "./modify/session";
 import { openMirror, openShear } from "./modify/transforms";
 import { alignParts, layFlatAuto, openDuplicate, openMinBox, openOrient, startLayFlat } from "./arrange/session";
 import { openPack, PACK_METHODS, type PackMethod } from "./arrange/pack";
@@ -131,10 +134,13 @@ export type TabId =
   | "modify"
   | "arrange"
   | "view"
+  | "settings"
+  | "help"
   | "context"
   | "repair"
   | "repair-context"
   | "boolean"
+  | "manipulate"
   | "library"
   | "measure"
   | "label"
@@ -165,6 +171,8 @@ export interface Feature {
   hint?: string;
   /** Display string, e.g. "Ctrl+Z". Shortcuts themselves are bound in src/keyboard.ts. */
   shortcut?: string;
+  /** The group's caption, with an arrow that opens this menu, instead of a button (the Edit group). */
+  caption?: boolean;
   /** Large buttons show a big icon with the label underneath. Default "small". */
   size?: "large" | "small";
   /** Pressed state for toggles (projection, shading, show platform...). */
@@ -203,7 +211,6 @@ export const TABS: RibbonTab[] = [
   { id: "analyze", label: "Analyze" },
   { id: "modify", label: "Modify" },
   { id: "arrange", label: "Arrange" },
-  { id: "view", label: "View" },
 ];
 
 /** The contextual tab of repair mode. Entering repair mode selects it (src/repair/session.ts). */
@@ -211,6 +218,9 @@ export const REPAIR_TAB: RibbonTab = { id: "repair", label: "Repair", contextual
 
 /** The contextual tab of Boolean operations. Modify › Boolean selects it (src/boolean/session.ts). */
 export const BOOLEAN_TAB: RibbonTab = { id: "boolean", label: "Boolean operations", contextual: true, icon: SquaresUnite };
+
+/** The contextual tab of Manipulate mesh on a part. Modify › Manipulate mesh selects it (src/modify/session.ts). */
+export const MANIPULATE_TAB: RibbonTab = { id: "manipulate", label: "Mesh manipulation", contextual: true, icon: SplinePointer };
 
 /** The contextual tab of the Part library. Home › Part library selects it (src/library/session.ts). */
 export const LIBRARY_TAB: RibbonTab = { id: "library", label: "Part library", contextual: true, icon: Library };
@@ -232,8 +242,10 @@ export function ribbonTabs(
   measureOpen = false,
   labelOpen = false,
   analysisOpen = false,
+  manipulating = false,
 ): RibbonTab[] {
   if (repairing) return [...TABS, REPAIR_TAB];
+  if (manipulating) return [...TABS, MANIPULATE_TAB];
   if (booleanOpen) return [...TABS, BOOLEAN_TAB];
   if (libraryOpen) return [...TABS, LIBRARY_TAB];
   if (labelOpen) return [...TABS, LABEL_TAB];
@@ -241,7 +253,10 @@ export function ribbonTabs(
   return analysisOpen ? [...TABS, ANALYSIS_TAB] : TABS;
 }
 
-export const DEFAULT_TAB: TabId = "modify";
+/** Every contextual tab, for listing where commands are. */
+export const contextualTabs = (): RibbonTab[] => [REPAIR_TAB, MANIPULATE_TAB, BOOLEAN_TAB, LIBRARY_TAB, MEASURE_TAB, LABEL_TAB, ANALYSIS_TAB];
+
+export const DEFAULT_TAB: TabId = "home";
 
 /** The tab the ribbon shows: the selected one while it is on show, else the default (Repair after repair mode). */
 export function shownTab(selected: TabId, tabs: readonly RibbonTab[]): TabId {
@@ -471,11 +486,19 @@ function centreViewHere() {
   if (point) viewport.centreOn(point);
 }
 
-function toggleSelectedVisible() {
+function invertPartSelection() {
   const s = store();
-  const sel = selectedParts(s);
-  if (sel.length > 0) s.setPartsVisible(s.selection, !sel.every((p) => p.visible));
+  const chosen = new Set(s.selection);
+  s.select(s.parts.filter((p) => !chosen.has(p.id)).map((p) => p.id), "replace");
 }
+
+/** One undo step, although some parts hide while others show. */
+function invertVisibility() {
+  const s = store();
+  s.patchEach(new Map(s.parts.map((p) => [p.id, { visible: !p.visible }])), "Invert part visibility");
+}
+
+const flipTriangles3d = () => store().setView({ shading: store().view.shading === "shaded-edges" ? "shaded" : "shaded-edges" });
 
 function toggleSelectedTransparent() {
   const s = store();
@@ -540,6 +563,16 @@ const addUnderCursor = (tool: SelectTool) => () => {
   const triangle = ui().contextMenu?.triangle;
   if (typeof triangle === "number") selectAt(triangle, "add", tool);
 };
+
+/** "Remove this triangle / surface / shell from selection". */
+const dropUnderCursor = (tool: SelectTool) => () => {
+  const triangle = ui().contextMenu?.triangle;
+  if (typeof triangle === "number") selectAt(triangle, "remove", tool);
+};
+
+function showHidden() {
+  toast(showHiddenTriangles() ? "All triangles shown." : "No triangles are hidden.");
+}
 
 const ORBIT_HINT = navigationHint(IS_MAC);
 /** Box selection in repair mode (src/viewport/picking.ts). */
@@ -650,15 +683,15 @@ const PACK_HINTS: Record<PackMethod, string> = {
   "monte-carlo": "Shake the parts into the gaps, seeded, keeping the packing height low; follows each part's priority and rotation.",
 };
 
-/** Home › Pack's entries: [id, method, icon], in the reference's order. */
+/** The packing methods: [name in the id, method, icon], in the reference's order. */
 const PACK_ENTRIES: [string, string, LucideIcon][] = [
-  ["home.pack-box", "bounding-box", Box],
-  ["home.pack-2d", "scanline2d", LayoutDashboard],
-  ["home.pack-3d", "scanline3d", Boxes],
-  ["home.pack-monte-carlo", "monte-carlo", Dices],
-  ["home.pack-gravity", "gravity", ArrowDownToLine],
-  ["home.pack-true-shape-2d", "true-shape-2d", Shapes],
-  ["home.pack-true-shape-3d", "true-shape-3d", Cuboid],
+  ["pack-box", "bounding-box", Box],
+  ["pack-2d", "scanline2d", LayoutDashboard],
+  ["pack-3d", "scanline3d", Boxes],
+  ["pack-monte-carlo", "monte-carlo", Dices],
+  ["pack-gravity", "gravity", ArrowDownToLine],
+  ["pack-true-shape-2d", "true-shape-2d", Shapes],
+  ["pack-true-shape-3d", "true-shape-3d", Cuboid],
 ];
 const align = (how: AlignHow) => () => void alignParts(how);
 
@@ -719,26 +752,6 @@ const AUTOSAVE_HINT =
   "Save the open project every few minutes into tricky3D's own folder, never over your file. After a crash, tricky3D offers the latest one when it starts.";
 const SAVE_HINT = "Save the whole project as a tricky3D project file (.3mf). For an STL or another mesh file, use Export.";
 
-const SOON_EXPORT_FORMATS: [key: string, label: string][] = [
-  ["color-stl", "Colour STL"],
-  ["binvox", "BINVOX"],
-  ["compressed", "Compressed mesh"],
-  ["formlabs", "Formlabs"],
-  ["slice", "Slice"],
-];
-
-function soonExportFormats(parent: string): Feature[] {
-  return SOON_EXPORT_FORMATS.map(([key, label]) => ({
-    id: `${parent}.${key}`,
-    tab: "file",
-    group: "More formats",
-    label,
-    icon: key === "slice" ? Layers : FileAxis3d,
-    status: "soon",
-    parent,
-  }));
-}
-
 // ---------------------------------------------------------------------------------------------
 // The registry. Array order is display order; a tab shows its groups in order of first appearance.
 // Inside a menu, `group` names the section, and the menu draws a separator where it changes.
@@ -749,349 +762,540 @@ function group(tab: TabId, name: string, entries: Entry[]): Feature[] {
   return entries.map((e) => ({ ...e, tab, group: e.group ?? name }));
 }
 
+// ---------------------------------------------------------------------------------------------
+// Commands that sit in more than one place, defined once: each placement adds its id, its size or its menu, so the
+// same command always runs the same function under the same name and shortcut.
+
+type Command = Omit<Entry, "id">;
+
+const cmd = (label: string, icon: LucideIcon, run: () => void, hint: string, more: Partial<Command> = {}): Command => ({ label, icon, status: "ready", run, hint, ...more });
+const soon = (label: string, icon: LucideIcon): Command => ({ label, icon, status: "soon" });
+const BIG = { size: "large" } as const;
+const MAIN = { outsideRepair: true } as const;
+/** The last group of a tab: tricky3D's own commands, after everything the reference has. */
+const MORE = "More tools";
+
+const SAVE = cmd("Save", Save, saveProject, SAVE_HINT, { shortcut: mod("S") });
+const UNDO = cmd("Undo", Undo2, undo, "Undo the last change. The arrow lists the recent changes, to undo several at once.", { dropdown: () => historyMenu("undo"), shortcut: mod("Z") });
+const REDO = cmd("Redo", Redo2, redo, "Redo the change you undid. The arrow lists the changes you can redo.", { dropdown: () => historyMenu("redo"), shortcut: IS_MAC ? mod("Shift+Z") : mod("Y") });
+
+const SELECT_ALL = cmd("Select all parts", SquareCheckBig, () => store().select(store().parts.map((p) => p.id), "replace"), "Select every part.", { ...MAIN, shortcut: mod("A") });
+const DESELECT_ALL = cmd("Deselect all", SquareX, () => store().clearSelection(), "Select no part.", MAIN);
+const INVERT_SELECTION = cmd("Invert selection", ToggleLeft, invertPartSelection, "Select the parts that are not selected, and no others.", { ...MAIN, shortcut: mod("I") });
+const RENAME = cmd("Rename", Pencil, renameSelection, "Give the part a new name.", { shortcut: "F2" });
+const REMOVE = cmd("Remove", Trash, deleteSelection, "Remove the selected parts. Locked parts stay.", { ...MAIN, shortcut: "Del" });
+const COPY = cmd("Copy", Copy, copyParts, "Copy the selected parts to the clipboard.", { ...MAIN, shortcut: mod("C") });
+const PASTE = cmd("Paste", ClipboardPaste, () => void pasteParts(), "Paste the copied parts beside the originals.", { ...MAIN, shortcut: mod("V") });
+
+const SELECT_BY_PROPERTY = soon("Select by property", ListFilter);
+const GROUP_PARTS = soon("Group selected parts", Group);
+const TO_WORKSPACE = soon("Copy selection to workspace", SquarePlus);
+const NO_BUILD_ZONE = soon("Set to no-build zone", Ban);
+const DISPLAY_COLOUR: Command = { ...soon("Change display colour", Paintbrush), shortcut: "Shift+C" };
+const RANDOM_COLOURS: Command = { ...soon("Randomize display colours", Dices), shortcut: "Shift+R" };
+
+const ADD_PART = cmd("Add part", PackagePlus, () => void importPart(), "Add parts from mesh files.");
+const PART_LIBRARY = cmd("Part library", Library, () => void openPartLibrary(), "Add a shape, grid, screw, nut, gear, QR code, mathematical solid or test part, made to the values you set.");
+const PLATFORM_STATS = cmd("Platform statistics", Sheet, openPlatformStats, "List every part with its size, volume and mesh counts, and the platform's packing density.", { ...MAIN, shortcut: "F5" });
+const PLATFORM_SIZE = cmd("Platform size…", Proportions, () => ui().openDialog({ kind: "platform" }), "Set the build platform's width, depth and height in mm.");
+
+const REPAIR = cmd("Repair part", Wrench, repairPart, REPAIR_HINT, MAIN);
+const RUN_REPAIR_SCRIPT = cmd("Run repair script", Play, () => void runRepairScript(), "Pick a repair script and run it on the selected part.");
+
+const SKIN = cmd("Upskins and downskins", ArrowDownToDot, analysis("skin"), ANALYSIS_HINTS.skin, MAIN);
+const GRAVITY = cmd("Centre of gravity", Crosshair, analysis("gravity"), ANALYSIS_HINTS.gravity, MAIN);
+const STANDARD = cmd("Standard analysis", ClipboardList, analysis("standard"), ANALYSIS_HINTS.standard, MAIN);
+const SHADOW = cmd("Shadow area", SunDim, analysis("shadow"), ANALYSIS_HINTS.shadow, MAIN);
+const SUPPORT_VOLUME = cmd("Support volume", Construction, analysis("support"), ANALYSIS_HINTS.support, MAIN);
+const WALL = cmd("Wall thickness", RulerDimensionLine, analysis("wall"), ANALYSIS_HINTS.wall, MAIN);
+const COMPARE = cmd("Compare", Diff, analysis("compare"), ANALYSIS_HINTS.compare, MAIN);
+const MEASURE = cmd("Measure", Ruler, () => openMeasure(), MEASURE_HINT);
+const wallAtPoint = () => openMeasure("wall");
+const COLLISIONS = cmd("Collision detection", OctagonAlert, openCollisions, COLLISIONS_HINT, { ...MAIN, shortcut: mod("K") });
+const INTERLOCK = cmd("Interlocking test", Link2, () => void interlockingTest(), "Test whether the selected parts (or all shown parts) can be lifted out upwards one after another without hitting each other.", MAIN);
+const LIFT_OUT = cmd("Check Z-removability", ArrowUpFromLine, analysis("removability"), ANALYSIS_HINTS.removability, MAIN);
+
+const CUT = cmd("Plane cut", Scissors, cut, "Cut the selected parts in two along a plane.", MAIN);
+const BOOLEAN = cmd("Boolean", SquaresUnite, boolean, "Unite the selected parts, subtract some from the others, or keep what they share.", MAIN);
+const SPLIT_SHELLS = cmd("Split shells into parts", Split, splitShells, "Make each separate shell its own part.", MAIN);
+const EXTRACT_SHELLS = cmd("Extract shells manually", PackageOpen, () => void extractShellsByHand(), "Open repair with the Shell tool: pick the shells, then Extract parts.", MAIN);
+const MERGE = cmd("Merge selected parts", Combine, mergeParts, "Put the selected parts into one part without changing the geometry.", MAIN);
+const MIRROR = cmd("Mirror", ArrowLeftRight, openMirror, "Flip the selected parts across a plane in X, Y or Z.", MAIN);
+const INVERT = cmd("Invert", ArrowDownUp, () => void invertParts("invert"), "Turn every triangle of the selected parts the other way.");
+const INVERT_NEGATIVE = cmd("Turn inside-out shells back", IterationCcw, () => void invertParts("invert-negative"), "Turn the closed shells of the selected parts whose volume is negative.");
+const SHEAR = cmd("Shear", MoveDiagonal2, openShear, "Lean the selected parts: move points along one axis in proportion to another.", MAIN);
+const SHELL = cmd("Generate shell", Cylinder, generateShell, SHELL_HINT, MAIN);
+const HOLLOW = cmd("Hollow", Droplet, openHollow, HOLLOW_HINT, MAIN);
+
+const LABEL_TEXT = cmd("Text", Type, label("text"), LABEL_HINTS.text, MAIN);
+const LABEL_IMAGE = cmd("Image", Stamp, label("image"), LABEL_HINTS.image, MAIN);
+const LABEL_TAG = cmd("Tag", Tags, label("tag"), LABEL_HINTS.tag, MAIN);
+const LABEL_LIST = cmd("Text from list", ListOrdered, label("list"), LABEL_HINTS.list, MAIN);
+
+const Z_COMP = cmd("Z-comp", ChevronsDownUp, () => openManipulate("zcomp"), "Move the surfaces facing down up a little, to make up for a printer that cures too deep.");
+const MANIPULATE = cmd("Manipulate mesh", SplinePointer, () => openManipulate("reduce"), "Reduce, smooth, refine or remesh the triangles of the selected part, or move a selected surface. Each tool is a tab in the right panel.", { shortcut: mod("T") });
+const REDUCE = cmd("Reduce triangles", Minimize2, () => openManipulate("reduce"), "Use fewer, larger triangles within a deviation you set.");
+const REFINE = cmd("Refine triangle mesh", Grid3x3, () => void refineTriangles(), "Split each selected triangle, or every triangle, into four.");
+const SMOOTH = cmd("Smooth triangles", WavesHorizontal, repairAction("smooth_triangles"), "Move each point inside the selection, or of the whole part, to the average of its neighbours.");
+const REMESH = cmd("Remesh", LayoutGrid, () => openManipulate("remesh"), "Rebuild the surface, or the selected triangles, with new, even triangles.");
+const OFFSET = cmd("Offset", Expand, () => openManipulate("offset"), "Move the selected triangles along their normals, with a smooth transition if you like.");
+const EXTRUDE = cmd("Extrude", ArrowBigUp, () => openManipulate("extrude"), "Move a selected surface out or in, with new side walls or stretching the triangles round it.");
+const OFFSET_HOLES = cmd("Offset hole edges", CircleFadingPlus, () => openManipulate("holes"), "Grow a band of new triangles from each hole's edge, as far as you set.");
+
+const MOVE = cmd("Move", Move, move, "Move the selected parts.", { ...MAIN, shortcut: mod("Shift+M") });
+const ROTATE = cmd("Rotate", Rotate3d, rotate, "Rotate the selected parts.", { ...MAIN, shortcut: mod("Shift+R") });
+const SCALE = cmd("Scale", Scale3d, scale, "Resize the selected parts by a factor or to a size.", { ...MAIN, shortcut: mod("Shift+S") });
+const ORIENT = cmd("Orient", Compass, openOrient, ORIENT_HINT, { ...MAIN, shortcut: mod("Shift+O") });
+// Cmd+Q quits an app on macOS, so the shortcut is Control+Q there too.
+const MIN_BOX = cmd("Minimize bounding box", Minimize, openMinBox, "Turn each selected part so its box is as small as it gets, about Z only or about all axes.", { ...MAIN, shortcut: "Ctrl+Q" });
+const ALIGN_PLATFORM_TO_PART = soon("Align platform to part", SquareArrowDown);
+const PUT_ON_PLATFORM = cmd("Put on platform", ArrowDownToLine, placeOnPlatform, "Drop the selection so it rests on the platform.", { ...MAIN, shortcut: mod("Down") });
+const SAME_POSITION = cmd("Same position", Copy, duplicate("in-place"), DUPLICATE_HINTS["in-place"], { ...MAIN, shortcut: mod("D") });
+const FILL_VOLUME = cmd("Fill by build volume", Grid3x2, duplicate("fill"), DUPLICATE_HINTS.fill, { ...MAIN, shortcut: mod("F") });
+const FILL_COUNT = cmd("Fill by total count", Rows3, duplicate("grid"), DUPLICATE_HINTS.grid, { ...MAIN, shortcut: mod("X") });
+const PACK_COMMANDS: [string, Command][] = PACK_ENTRIES.map(([name, method, icon]) => {
+  const m = PACK_METHODS.find((p) => p.value === method);
+  const label = m?.label ?? name;
+  return [name, m?.soon ? soon(label, icon) : cmd(label, icon, () => openPack(method as PackMethod), PACK_HINTS[method as PackMethod], MAIN)];
+});
+const PACKING_SETTINGS = cmd("Packing settings…", Blocks, packingSettings, "Set the selected parts' packing priority, permitted rotation and position lock.", MAIN);
+
+const SHOW_ALL = cmd("Show all parts", Eye, showAll, "Show every part, none transparent.");
+const HIDE_ALL = cmd("Hide all parts", EyeOff, () => store().setPartsVisible(store().parts.map((p) => p.id), false), "Hide every part.");
+const INVERT_VISIBILITY = cmd("Invert part visibility", ToggleLeft, invertVisibility, "Hide the parts that show and show the hidden ones.");
+const SHOW_SELECTED = cmd("Show selected parts", Eye, () => store().setPartsVisible(store().selection, true), "Show the selected parts again.", { shortcut: mod("Shift+H") });
+// Cmd+H hides the app on macOS, so the shortcut is Control+H there too.
+const HIDE_SELECTED = cmd("Hide selected parts", EyeOff, () => store().setPartsVisible(store().selection, false), "Hide the selected parts.", { shortcut: "Ctrl+H" });
+const TRANSPARENT = cmd("Make selected parts transparent", Blend, toggleSelectedTransparent, "See through the selected parts, or make them solid again.");
+const HIDE_UNSELECTED = cmd("Hide unselected parts", EyeOff, hideUnselected, "Hide every part that is not selected.");
+const HIGHLIGHT_TRIANGLES = cmd("Highlight triangles", Triangle, flipTriangles3d, "Draw the triangles' edges on the parts, or stop.", { shortcut: mod("G"), isActive: (s) => s.view.shading === "shaded-edges" });
+// Cmd+M minimizes a window on macOS, so the shortcut is Control+M there too.
+const SHOW_TEXTURE: Command = { ...soon("Show texture and colour", Palette), shortcut: "Ctrl+M" };
+
+const ZOOM_EVERYTHING = cmd("Everything", Fullscreen, zoomTo("everything"), "Fit the platform and all parts in the view.");
+const ZOOM_PLATFORM = cmd("Platform", Scan, zoomTo("platform"), "Fit the build platform in the view.");
+const ZOOM_PARTS = cmd("All parts", ScanSearch, zoomTo("parts"), "Fit all parts in the view.");
+const ZOOM_SELECTED = cmd("Selected", Focus, zoomTo("selected"), "Fit the selected parts in the view.", { shortcut: "F" });
+const ZOOM_AREA = cmd("Area", ScanLine, viewTool("zoom-area"), "Drag a rectangle in the view to zoom into it.", { viewTool: "zoom-area", shortcut: "F1" });
+const ZOOM_POINT = cmd("Point", LocateFixed, viewTool("zoom-point"), "Click a point on a part: the view centres on it and turns around it from now on.", { viewTool: "zoom-point" });
+
+const EXPORT = cmd("Export…", FileOutput, () => void exportSelection(), EXPORT_HINT, { shortcut: mod("Shift+E") });
+const exportAs = (label: string, type: ExportType, stl?: "binary" | "ascii") => cmd(label, FileAxis3d, () => void exportSelection({ type, ...(stl ? { stl } : {}) }), `${EXPORT_HINT} Opens on this type.`);
+
+/** File › Export part and the right-click menu's Export part: a row per format, then tricky3D's own. */
+const EXPORT_ROWS: Entry[] = [
+  { id: "file.export-3mf", ...exportAs("as 3MF", "3mf") },
+  { id: "file.export-stl", ...exportAs("as STL", "stl", "binary") },
+  { id: "file.export-stl-ascii", ...exportAs("as STL (ASCII)", "stl", "ascii") },
+  { id: "file.export-color-stl", ...soon("as Colour STL", FileAxis3d) },
+  { id: "file.export-gts", ...exportAs("as GTS", "gts") },
+  { id: "file.export-amf", ...exportAs("as AMF", "amf") },
+  { id: "file.export-x3d", ...exportAs("as X3D", "x3d") },
+  { id: "file.export-3ds", ...exportAs("as 3DS", "3ds") },
+  { id: "file.export-compressed", ...soon("as compressed mesh", FileAxis3d) },
+  { id: "file.export-obj", ...exportAs("as Wavefront OBJ", "obj") },
+  { id: "file.export-ply", ...exportAs("as PLY", "ply") },
+  { id: "file.export-vrml", ...exportAs("as VRML", "wrl") },
+  { id: "file.export-binvox", ...soon("as BINVOX", FileAxis3d) },
+  { id: "file.export-formlabs", ...soon("as Formlabs", FileAxis3d) },
+  { id: "file.export-slice", ...soon("as Slice", Layers) },
+  { id: "file.part-library", ...soon("Add to part library", LibraryBig), group: "Library" },
+  { id: "file.export-off", ...exportAs("as OFF", "off"), group: "tricky3D" },
+  { id: "file.export", ...EXPORT, group: "tricky3D" },
+  { id: "file.batch-export", ...soon("Export many parts at once", FolderOutput), group: "tricky3D" },
+];
+
+/** The Edit group: Save, Undo and Redo, and on the four main tabs its caption opens the Edit menu. */
+function editGroup(tab: TabId, menu = true): Feature[] {
+  const at = (name: string) => `${tab}.${name}`;
+  const parent = at("edit");
+  return group(tab, "Edit", [
+    { id: at("save"), ...SAVE },
+    { id: at("undo"), ...UNDO },
+    { id: at("redo"), ...REDO },
+    ...(menu
+      ? [
+          { id: parent, label: "Edit", icon: Pencil, status: "ready", caption: true, hint: "Select, rename, remove, copy and paste parts." } as Entry,
+          { id: at("select-all"), ...SELECT_ALL, parent, group: "Select" },
+          { id: at("deselect-all"), ...DESELECT_ALL, parent, group: "Select" },
+          { id: at("invert-selection"), ...INVERT_SELECTION, parent, group: "Select" },
+          { id: at("select-by-property"), ...SELECT_BY_PROPERTY, parent, group: "Select" },
+          { id: at("group-parts"), ...GROUP_PARTS, parent, group: "Select" },
+          { id: at("copy-to-workspace"), ...TO_WORKSPACE, parent, group: "Select" },
+          { id: at("no-build-zone"), ...NO_BUILD_ZONE, parent, group: "Select" },
+          { id: at("rename"), ...RENAME, parent, group: "Name and colour" },
+          { id: at("display-colour"), ...DISPLAY_COLOUR, parent, group: "Name and colour" },
+          { id: at("random-colours"), ...RANDOM_COLOURS, parent, group: "Name and colour" },
+          { id: at("remove"), ...REMOVE, parent, group: "Remove" },
+          { id: at("copy"), ...COPY, parent, group: "Clipboard" },
+          { id: at("paste"), ...PASTE, parent, group: "Clipboard" },
+        ]
+      : []),
+  ]);
+}
+
+/** Zoom to, the same on every main tab: it reads down Everything, Platform, All parts, then Selected, Area, Point. */
+function zoomGroup(tab: TabId): Feature[] {
+  return group(tab, "Zoom to", [
+    { id: `${tab}.zoom-everything`, ...ZOOM_EVERYTHING },
+    { id: `${tab}.zoom-platform`, ...ZOOM_PLATFORM },
+    { id: `${tab}.zoom-parts`, ...ZOOM_PARTS },
+    { id: `${tab}.zoom-selected`, ...ZOOM_SELECTED },
+    { id: `${tab}.zoom-area`, ...ZOOM_AREA },
+    { id: `${tab}.zoom-point`, ...ZOOM_POINT },
+  ]);
+}
+
+function collisionGroup(tab: TabId, [collisions, interlock, liftOut]: [string, string, string]): Feature[] {
+  return group(tab, "Collision and interlocking", [
+    { id: collisions, ...COLLISIONS, ...BIG },
+    { id: interlock, ...INTERLOCK, ...BIG },
+    { id: liftOut, ...LIFT_OUT, ...BIG },
+  ]);
+}
+
+function labelMenu(parent: string, [text, image, tag, list]: [string, string, string, string]): Entry[] {
+  return [
+    { id: parent, label: "Generate label", icon: Tag, status: "ready", ...BIG, hint: "Put text, a picture or a tag on the selected part." },
+    { id: text, ...LABEL_TEXT, parent },
+    { id: image, ...LABEL_IMAGE, parent },
+    { id: tag, ...LABEL_TAG, parent },
+    { id: list, ...LABEL_LIST, parent },
+  ];
+}
+
+function duplicateMenu(parent: string, [same, fill, grid]: [string, string, string]): Entry[] {
+  return [
+    { id: parent, label: "Duplicate", icon: CopyPlus, status: "ready", ...BIG, hint: "Copy the selected parts: in place, filling the platform, or in a grid." },
+    { id: same, ...SAME_POSITION, parent },
+    { id: fill, ...FILL_VOLUME, parent },
+    { id: grid, ...FILL_COUNT, parent },
+  ];
+}
+
+/** The seven packing methods, in the reference's order: a row each under Home › Pack, a button each on Arrange. */
+function packEntries(tab: TabId): Entry[] {
+  return PACK_COMMANDS.map(([name, command]) => ({ id: `${tab}.${name}`, ...command }));
+}
+
+const moreRepairs = (entries: Entry[]): Entry[] => entries.map((e) => ({ ...e, parent: "repair-ctx.more" }));
+
 export const FEATURES: Feature[] = [
   // File menu ---------------------------------------------------------------------------------
   ...group("file", "Project", [
-    { id: "file.new", label: "New project", icon: FilePlus, status: "ready", run: newProject, hint: "Start over with an empty platform." },
-    { id: "file.open", label: "Open…", icon: FolderOpen, status: "ready", run: openProject, shortcut: mod("O"), hint: "Open a project, or a mesh file as a new project." },
-    { id: "file.save", label: "Save project (.3mf)", icon: Save, status: "ready", run: saveProject, shortcut: mod("S"), hint: SAVE_HINT },
+    { id: "file.new", label: "New project", icon: FilePlus, status: "ready", run: newProject, shortcut: mod("N"), hint: "Start over with an empty platform." },
+    { id: "file.open", label: "Open project…", icon: FolderOpen, status: "ready", run: openProject, shortcut: mod("O"), hint: "Open a project, or a mesh file as a new project." },
+  ]),
+  ...group("file", "Save", [
+    { id: "file.save", ...SAVE, label: "Save project (.3mf)" },
     { id: "file.save-as", label: "Save project as (.3mf)…", icon: SaveAll, status: "ready", run: saveProjectAs, hint: "Save the project as a tricky3D project file (.3mf) under a new name." },
+  ]),
+  ...group("file", "Part", [
+    { id: "file.import", ...ADD_PART, label: "Add part…" },
+    { id: "file.preview", ...soon("File preview browser", FileSearch) },
+    { id: "file.split-large", ...soon("Split large STL file…", Split) },
+  ]),
+  ...group("file", "Library and export", [
+    { id: "file.import-cad", ...soon("Import CAD file as mesh…", DraftingCompass) },
+    { id: "file.library", ...PART_LIBRARY },
+    { id: "file.export-menu", label: "Export part", icon: FileOutput, status: "ready", hint: EXPORT_HINT },
+    { id: "file.export-project", ...soon("Export project to STL", FolderOutput) },
+  ]),
+  ...group("file", "Export formats", EXPORT_ROWS.map((e): Entry => ({ ...e, parent: "file.export-menu" }))),
+  ...group("file", "Recent", [
     {
       id: "file.recent",
-      label: "Recent files",
+      label: "Recent",
       icon: FileClock,
       status: "ready",
       submenu: () => recentRows(useRecent.getState().files),
       hint: "Open one of the last ten files you opened, imported or saved.",
     },
-    { id: "file.autosave", label: "Autosave", icon: Timer, status: "ready", hint: AUTOSAVE_HINT },
   ]),
-  ...group("file", "Autosave", [
-    { id: "file.autosave-off", label: "Off", icon: TimerOff, status: "ready", parent: "file.autosave", isActive: (s) => s.autosaveMinutes === 0, run: () => useStore.getState().setAutosaveMinutes(0), hint: "Never save the project automatically." },
-    { id: "file.autosave-2", label: "Every 2 minutes", icon: Timer, status: "ready", parent: "file.autosave", isActive: (s) => s.autosaveMinutes === 2, run: () => useStore.getState().setAutosaveMinutes(2), hint: AUTOSAVE_HINT },
-    { id: "file.autosave-5", label: "Every 5 minutes", icon: Timer, status: "ready", parent: "file.autosave", isActive: (s) => s.autosaveMinutes === 5, run: () => useStore.getState().setAutosaveMinutes(5), hint: AUTOSAVE_HINT },
-    { id: "file.autosave-10", label: "Every 10 minutes", icon: Timer, status: "ready", parent: "file.autosave", isActive: (s) => s.autosaveMinutes === 10, run: () => useStore.getState().setAutosaveMinutes(10), hint: AUTOSAVE_HINT },
+  ...group("file", "Screenshot", [
+    { id: "view.screenshot", ...soon("Screenshot to clipboard", Camera), shortcut: mod("Shift+P") },
+    { id: "file.screenshot-save", ...soon("Save screenshot", Images) },
+    { id: "file.screenshot-print", ...soon("Print screenshot", Printer) },
+    { id: "file.configure-printer", ...soon("Configure printer", Settings2) },
   ]),
-  ...group("file", "Part", [
-    { id: "file.import", label: "Import part…", icon: Import, status: "ready", run: importPart, hint: "Add parts from mesh files." },
-    { id: "file.import-split", label: "Import file as separate parts", icon: Split, status: "soon" },
-    { id: "file.import-slices", label: "Open slice file", icon: FileStack, status: "soon" },
-    { id: "file.preview", label: "Preview a file", icon: FileSearch, status: "soon" },
+  ...group("file", "Exit", [{ id: "file.exit", ...cmd("Exit", X, () => void exitApp(), "Close tricky3D. Asks first about work not yet applied or saved.") }]),
+  ...group("file", "tricky3D", [
+    { id: "file.add-test-cube", ...cmd("Add test cube", Box, () => store().addTestCube(), "Add a 20 mm cube to the platform.") },
     { id: "file.import-options", label: "Import options…", icon: FileSliders, status: "ready", run: () => ui().openDialog({ kind: "import-options" }), hint: "The unit files are read in, and what a file with several objects becomes." },
-    { id: "file.formats", label: "Supported formats…", icon: FileAxis3d, status: "ready", run: () => ui().openDialog({ kind: "formats" }), hint: "File formats tricky3D can read and write." },
-    { id: "file.export", label: "Export part…", icon: FileOutput, status: "ready", run: exportSelection, shortcut: mod("E"), hint: EXPORT_HINT },
-    { id: "file.export-more", label: "More export formats", icon: FileAxis3d, status: "soon" },
-    { id: "file.batch-export", label: "Export many parts at once", icon: FolderOutput, status: "soon" },
-    { id: "file.part-library", label: "Add to part library", icon: LibraryBig, status: "soon" },
-    { id: "file.3mf-colours", label: "3MF colours and materials", icon: SwatchBook, status: "soon" },
-  ]),
-  ...soonExportFormats("file.export-more"),
-  ...group("file", "App", [
-    { id: "file.settings", label: "Settings…", icon: Settings, status: "ready", run: () => ui().openDialog({ kind: "settings" }), hint: "Change how tricky3D looks and behaves." },
-    { id: "file.about", label: "About tricky3D", icon: Info, status: "ready", run: () => ui().openDialog({ kind: "about" }), hint: "Version, licence and credits." },
+    { id: "file.import-split", ...soon("Import file as separate parts", Split) },
+    { id: "file.3mf-colours", ...soon("3MF colours and materials", SwatchBook) },
   ]),
 
-  // Home: the reference tool's layout, left to right. The repair tools that used to live here are in the Repair
-  // tab and the repair right-click menu, where the reference has them.
-  ...group("home", "Edit", [
-    { id: "home.save", label: "Save project (.3mf)", icon: Save, status: "ready", run: saveProject, shortcut: mod("S"), size: "large", hint: SAVE_HINT },
-    { id: "home.export", label: "Export", icon: FileOutput, status: "ready", run: exportSelection, shortcut: mod("E"), size: "large", hint: EXPORT_HINT },
-    { id: "home.undo", label: "Undo", icon: Undo2, status: "ready", run: undo, dropdown: () => historyMenu("undo"), shortcut: mod("Z"), hint: "Undo the last change. The arrow lists the recent changes, to undo several at once." },
-    { id: "home.redo", label: "Redo", icon: Redo2, status: "ready", run: redo, dropdown: () => historyMenu("redo"), shortcut: mod("Shift+Z"), hint: "Redo the change you undid. The arrow lists the changes you can redo." },
+  // Settings and Help menus, at the right end of the tab row ------------------------------------
+  ...group("settings", "Settings", [
+    { id: "file.settings", label: "Settings…", icon: Settings, status: "ready", run: () => ui().openDialog({ kind: "settings" }), hint: "Change how tricky3D looks and behaves." },
+    { id: "view.custom-tab", ...soon("Custom menus", LayoutTemplate) },
+    { id: "settings.tessellation-library", ...soon("Tessellation settings library", Hexagon) },
   ]),
+  ...group("settings", "Warnings", [{ id: "view.message-log", ...soon("Show warnings", MessageSquareWarning) }]),
+  ...group("settings", "Windows", [
+    { id: "settings.reset-layout", ...soon("Reset window layout", PanelsTopLeft) },
+    { id: "settings.unlock-views", ...soon("Unlock views", LockOpen) },
+    { id: "view.panel-layouts", ...soon("Show views", PanelRight) },
+  ]),
+  ...group("settings", "tricky3D", [
+    { id: "file.autosave", label: "Autosave", icon: Timer, status: "ready", hint: AUTOSAVE_HINT },
+    { id: "settings.platform-size", ...PLATFORM_SIZE },
+    { id: "view.language", ...soon("Language", Languages) },
+  ]),
+  ...group("settings", "Autosave", [
+    { id: "file.autosave-off", label: "Off", icon: TimerOff, status: "ready", parent: "file.autosave", isActive: (s) => s.autosaveMinutes === 0, run: () => store().setAutosaveMinutes(0), hint: "Never save the project automatically." },
+    ...([2, 5, 10] as const).map((m): Entry => ({
+      id: `file.autosave-${m}`,
+      label: `Every ${m} minutes`,
+      icon: Timer,
+      status: "ready",
+      parent: "file.autosave",
+      isActive: (s) => s.autosaveMinutes === m,
+      run: () => store().setAutosaveMinutes(m),
+      hint: AUTOSAVE_HINT,
+    })),
+  ]),
+  ...group("help", "Help", [
+    { id: "file.about", label: "About tricky3D", icon: Info, status: "ready", run: () => ui().openDialog({ kind: "about" }), hint: "Version, licence and credits." },
+    { id: "help.system", ...soon("System information", BadgeInfo) },
+    { id: "view.find-command", ...cmd("Find a command…", Search, () => ui().openDialog({ kind: "find-command" }), "Type a few letters of a command's name to see where it is, and run it."), shortcut: "S" },
+  ]),
+  ...group("help", "tricky3D", [
+    { id: "file.formats", label: "Supported formats…", icon: FileAxis3d, status: "ready", run: () => ui().openDialog({ kind: "formats" }), hint: "File formats tricky3D can read and write." },
+    { id: "view.shortcuts", ...soon("Keyboard shortcuts", Keyboard) },
+  ]),
+
+  // Home: the reference's layout, left to right. The repair tools are in the Repair tab and the repair right-click
+  // menu, where the reference has them.
+  ...editGroup("home"),
+  ...group("home", "My machines", [{ id: "home.my-machines", ...soon("My machines", Printer), ...BIG }]),
   ...group("home", "Add parts", [
-    { id: "home.my-machines", label: "My machines", icon: Printer, status: "soon", size: "large" },
-    { id: "home.add-part", label: "Add part", icon: PackagePlus, status: "ready", size: "large", hint: "Import a mesh file or add a test cube." },
-    { id: "home.import", label: "Import from file…", icon: Import, status: "ready", run: importPart, parent: "home.add-part", hint: "Add parts from mesh files." },
-    { id: "home.add-test-cube", label: "Add test cube", icon: Box, status: "ready", run: () => store().addTestCube(), parent: "home.add-part", hint: "Add a 20 mm cube to the platform." },
-    { id: "home.part-library", label: "Part library", icon: Library, status: "ready", run: () => void openPartLibrary(), size: "large", hint: "Add a shape, grid, screw, nut, gear, QR code, mathematical solid or test part, made to the values you set." },
-    { id: "home.platform-statistics", label: "Platform statistics", icon: Sheet, status: "ready", run: openPlatformStats, size: "large", outsideRepair: true, hint: "List every part with its size, volume and mesh counts, and the platform's packing density." },
+    { id: "home.add-part", ...ADD_PART, ...BIG },
+    { id: "home.part-library", ...PART_LIBRARY, ...BIG },
+    { id: "home.platform-statistics", ...PLATFORM_STATS, ...BIG },
   ]),
   ...group("home", "Prepare", [
-    { id: "home.repair", label: "Repair part", icon: Wrench, status: "ready", run: repairPart, size: "large", outsideRepair: true, hint: REPAIR_HINT },
-    { id: "home.run-script", label: "Run script", icon: ScrollText, status: "ready", size: "large", hint: "Run a repair script on the selected part." },
-    { id: "home.run-repair-script", label: "Run repair script", icon: Play, status: "ready", run: () => void runRepairScript(), parent: "home.run-script", hint: "Pick a repair script and run it on the selected part." },
-    { id: "home.run-support-script", label: "Run support script", icon: Construction, status: "soon", parent: "home.run-script" },
-    { id: "home.run-lua-script", label: "Run Lua script", icon: FileCode, status: "soon", parent: "home.run-script" },
-    { id: "home.quick-access", label: "Quick access", icon: Zap, status: "soon", parent: "home.run-script", group: "Quick access" },
-    { id: "home.quick-access-recent", label: "Recently run scripts", icon: History, status: "soon", parent: "home.quick-access" },
+    { id: "home.repair", ...REPAIR, ...BIG },
+    { id: "home.run-script", label: "Run script", icon: ScrollText, status: "ready", ...BIG, hint: "Run a repair script on the selected part." },
+    { id: "home.run-repair-script", ...RUN_REPAIR_SCRIPT, parent: "home.run-script" },
+    { id: "home.run-support-script", ...soon("Run support script", Construction), parent: "home.run-script" },
+    { id: "home.run-lua-script", ...soon("Run Lua script", FileCode), parent: "home.run-script" },
   ]),
   ...group("home", "Analyze", [
-    { id: "home.new-analysis", label: "New analysis", icon: ChartArea, status: "ready", size: "large", hint: "Analyze the selected part. Its results go under it in the parts tree." },
-    { id: "home.analysis-skin", label: "Up- and downskins", icon: ArrowDownToDot, status: "ready", run: analysis("skin"), parent: "home.new-analysis", outsideRepair: true, hint: ANALYSIS_HINTS.skin },
-    { id: "home.analysis-gravity", label: "Centre of gravity", icon: Crosshair, status: "ready", run: analysis("gravity"), parent: "home.new-analysis", outsideRepair: true, hint: ANALYSIS_HINTS.gravity },
-    { id: "home.analysis-standard", label: "Standard analysis", icon: ClipboardList, status: "ready", run: analysis("standard"), parent: "home.new-analysis", outsideRepair: true, hint: ANALYSIS_HINTS.standard },
-    { id: "home.analysis-shadow", label: "Shadow area", icon: SunDim, status: "ready", run: analysis("shadow"), parent: "home.new-analysis", outsideRepair: true, hint: ANALYSIS_HINTS.shadow },
-    { id: "home.analysis-support-volume", label: "Support volume", icon: Construction, status: "ready", run: analysis("support"), parent: "home.new-analysis", outsideRepair: true, hint: ANALYSIS_HINTS.support },
-    { id: "home.analysis-wall-thickness", label: "Wall thickness", icon: RulerDimensionLine, status: "ready", run: analysis("wall"), parent: "home.new-analysis", outsideRepair: true, hint: ANALYSIS_HINTS.wall },
-    { id: "home.measure", label: "Measure", icon: Ruler, status: "ready", run: () => openMeasure(), size: "large", hint: MEASURE_HINT },
+    { id: "home.new-analysis", label: "New analysis", icon: ChartArea, status: "ready", ...BIG, hint: "Analyze the selected part. Its results go under it in the parts tree." },
+    { id: "home.analysis-skin", ...SKIN, label: "Up-/Down-skin", parent: "home.new-analysis" },
+    { id: "home.analysis-gravity", ...GRAVITY, parent: "home.new-analysis" },
+    { id: "home.analysis-standard", ...STANDARD, parent: "home.new-analysis" },
+    { id: "home.analysis-shadow", ...SHADOW, parent: "home.new-analysis" },
+    { id: "home.analysis-support-volume", ...SUPPORT_VOLUME, parent: "home.new-analysis" },
+    { id: "home.analysis-wall-thickness", ...WALL, parent: "home.new-analysis" },
+    { id: "home.measure", ...MEASURE, ...BIG },
   ]),
   ...group("home", "Modify", [
-    { id: "home.boolean", label: "Boolean", icon: SquaresUnite, status: "ready", run: boolean, size: "large", outsideRepair: true, hint: "Unite the selected parts, subtract some from the others, or keep what they share." },
-    { id: "home.generate-shell", label: "Generate shell", icon: Cylinder, status: "ready", run: generateShell, outsideRepair: true, hint: SHELL_HINT },
-    { id: "home.hollow-tool", label: "Hollow", icon: Droplet, status: "ready", run: openHollow, outsideRepair: true, hint: HOLLOW_HINT },
-    { id: "home.generate-label", label: "Generate label", icon: Tag, status: "ready" },
-    { id: "home.label-text", label: "Text label", icon: Type, status: "ready", run: label("text"), parent: "home.generate-label", outsideRepair: true, hint: LABEL_HINTS.text },
-    { id: "home.label-image", label: "Image label", icon: Stamp, status: "ready", run: label("image"), parent: "home.generate-label", outsideRepair: true, hint: LABEL_HINTS.image },
-    { id: "home.label-tag", label: "Tag", icon: Tags, status: "ready", run: label("tag"), parent: "home.generate-label", outsideRepair: true, hint: LABEL_HINTS.tag },
-    { id: "home.label-list", label: "Numbered labels from a list", icon: ListOrdered, status: "ready", run: label("list"), parent: "home.generate-label", outsideRepair: true, hint: LABEL_HINTS.list },
+    { id: "home.boolean", ...BOOLEAN, ...BIG },
+    { id: "home.generate-shell", ...SHELL, ...BIG },
+    ...labelMenu("home.generate-label", ["home.label-text", "home.label-image", "home.label-tag", "home.label-list"]),
   ]),
   ...group("home", "Arrange", [
-    { id: "home.scale", label: "Scale", icon: Scale3d, status: "ready", run: scale, size: "large", outsideRepair: true, hint: "Resize the selected parts by a factor or to a size." },
-    { id: "home.rotate", label: "Rotate", icon: Rotate3d, status: "ready", run: rotate, size: "large", outsideRepair: true, hint: "Rotate the selected parts." },
-    { id: "home.move", label: "Move", icon: Move, status: "ready", run: move, size: "large", outsideRepair: true, hint: "Move the selected parts." },
-    { id: "home.orient", label: "Orient", icon: Compass, status: "ready", run: openOrient, size: "large", outsideRepair: true, hint: ORIENT_HINT },
-    { id: "home.duplicate", label: "Duplicate", icon: CopyPlus, status: "ready", size: "large", hint: "Copy the selected parts: in place, filling the platform, or in a grid." },
-    { id: "home.duplicate-count", label: "Duplicate in place", icon: Copy, status: "ready", run: duplicate("in-place"), parent: "home.duplicate", outsideRepair: true, hint: DUPLICATE_HINTS["in-place"] },
-    { id: "home.duplicate-fill", label: "Fill the platform", icon: Grid3x2, status: "ready", run: duplicate("fill"), parent: "home.duplicate", outsideRepair: true, hint: DUPLICATE_HINTS.fill },
-    { id: "home.duplicate-grid", label: "Duplicate in a grid", icon: Rows3, status: "ready", run: duplicate("grid"), parent: "home.duplicate", outsideRepair: true, hint: DUPLICATE_HINTS.grid },
-    { id: "home.pack", label: "Pack", icon: Blocks, status: "ready", size: "large", hint: PACK_HINT },
-    ...PACK_ENTRIES.map(([id, method, icon]): Entry => {
-      const m = PACK_METHODS.find((p) => p.value === method);
-      return m?.soon
-        ? { id, label: m.label, icon, status: "soon", parent: "home.pack" }
-        : { id, label: m?.label ?? id, icon, status: "ready", run: () => openPack(method as PackMethod), parent: "home.pack", outsideRepair: true, hint: PACK_HINTS[method as PackMethod] };
-    }),
+    { id: "home.scale", ...SCALE, ...BIG },
+    { id: "home.rotate", ...ROTATE, ...BIG },
+    { id: "home.move", ...MOVE, ...BIG },
+    { id: "home.orient", ...ORIENT, ...BIG },
+    ...duplicateMenu("home.duplicate", ["home.duplicate-count", "home.duplicate-fill", "home.duplicate-grid"]),
+    { id: "home.pack", label: "Pack", icon: Blocks, status: "ready", ...BIG, hint: PACK_HINT },
+    ...packEntries("home").map((e): Entry => ({ ...e, parent: "home.pack" })),
   ]),
   ...group("home", "Support", [
-    { id: "home.generate-supports", label: "Generate supports", icon: Construction, status: "soon", size: "large" },
-    { id: "home.supports-script", label: "Run support script", icon: Play, status: "soon", parent: "home.generate-supports" },
-    { id: "home.supports-manual", label: "Edit supports by hand", icon: PenTool, status: "soon", parent: "home.generate-supports" },
-    { id: "home.manage-supports", label: "Manage supports", icon: Settings2, status: "soon", size: "large" },
-    { id: "home.supports-remove", label: "Remove supports", icon: Trash, status: "soon", parent: "home.manage-supports" },
-    { id: "home.supports-export", label: "Export supports", icon: FileOutput, status: "soon", parent: "home.manage-supports" },
+    { id: "home.generate-supports", ...soon("Generate supports", Construction), ...BIG },
+    { id: "home.supports-manual", ...soon("Open support editor", PenTool), parent: "home.generate-supports" },
+    { id: "home.supports-script", ...soon("Run support script", Play), parent: "home.generate-supports" },
+    { id: "home.manage-supports", ...soon("Manage supports", Settings2), ...BIG },
+    { id: "home.supports-remove", ...soon("Remove attached support", Trash), parent: "home.manage-supports" },
+    { id: "home.supports-export", ...soon("Detach support to new part", FileOutput), parent: "home.manage-supports" },
   ]),
-  ...group("home", "Slice parts", [
-    { id: "home.slice-parts", label: "Slice parts", icon: Layers, status: "soon", size: "large" },
-  ]),
-  ...group("home", "Zoom to", [
-    { id: "home.zoom-everything", label: "Everything", icon: Fullscreen, status: "ready", run: zoomTo("everything"), hint: "Fit the platform and all parts in the view." },
-    { id: "home.zoom-selected", label: "Selected", icon: Focus, status: "ready", run: zoomTo("selected"), shortcut: "F", hint: "Fit the selected parts in the view." },
-    { id: "home.zoom-platform", label: "Platform", icon: Scan, status: "ready", run: zoomTo("platform"), hint: "Fit the build platform in the view." },
-    { id: "home.zoom-area", label: "Area", icon: ScanLine, status: "ready", run: viewTool("zoom-area"), viewTool: "zoom-area", hint: "Drag a rectangle in the view to zoom into it." },
-    { id: "home.zoom-parts", label: "All parts", icon: ScanSearch, status: "ready", run: zoomTo("parts"), shortcut: "A", hint: "Fit all parts in the view." },
-    { id: "home.zoom-point", label: "Point", icon: LocateFixed, status: "ready", run: viewTool("zoom-point"), viewTool: "zoom-point", hint: "Click a point on a part: the view centres on it and turns around it from now on." },
-  ]),
-  ...group("home", "Utilities", [
-    { id: "home.open-utility", label: "Open Utility", icon: AppWindow, status: "soon", size: "large" },
-    { id: "home.utility-simulation", label: "Simulation", icon: Atom, status: "soon", parent: "home.open-utility" },
-    { id: "home.utility-lattice", label: "Lattices", icon: Network, status: "soon", parent: "home.open-utility" },
-  ]),
+  ...group("home", "Slice parts", [{ id: "home.slice-parts", ...soon("Slice parts", Layers), ...BIG }]),
+  ...zoomGroup("home"),
+  ...group("home", "Utilities", [{ id: "home.open-utility", ...soon("Open Utility", AppWindow), ...BIG }]),
 
   // Analyze -----------------------------------------------------------------------------------
-  ...group("analyze", "Edit", [
-    { id: "analyze.save", label: "Save project (.3mf)", icon: Save, status: "ready", run: saveProject, shortcut: mod("S"), hint: SAVE_HINT },
-    { id: "analyze.undo", label: "Undo", icon: Undo2, status: "ready", run: undo, dropdown: () => historyMenu("undo"), shortcut: mod("Z"), hint: "Undo the last change. The arrow lists the recent changes, to undo several at once." },
-    { id: "analyze.redo", label: "Redo", icon: Redo2, status: "ready", run: redo, dropdown: () => historyMenu("redo"), shortcut: mod("Shift+Z"), hint: "Redo the change you undid. The arrow lists the changes you can redo." },
-  ]),
-  ...group("analyze", "Overview", [
-    { id: "analyze.platform-statistics", label: "Platform statistics", icon: Sheet, status: "ready", run: openPlatformStats, size: "large", outsideRepair: true, hint: "List every part with its size, volume and mesh counts, and the platform's packing density." },
-    { id: "analyze.information", label: "Information", icon: Info, status: "ready", run: () => ui().focusSection("information"), outsideRepair: true, hint: "Show size, volume and mesh counts in the right panel." },
-  ]),
+  ...editGroup("analyze"),
+  ...group("analyze", "Platform overview", [{ id: "analyze.platform-statistics", ...PLATFORM_STATS, label: "Platform overview", ...BIG }]),
   ...group("analyze", "Analysis", [
-    { id: "analyze.overhangs", label: "Up- and downskins", icon: ArrowDownToDot, status: "ready", run: analysis("skin"), size: "large", outsideRepair: true, hint: ANALYSIS_HINTS.skin },
-    { id: "analyze.centre-of-mass", label: "Centre of gravity", icon: Crosshair, status: "ready", run: analysis("gravity"), size: "large", outsideRepair: true, hint: ANALYSIS_HINTS.gravity },
-    { id: "analyze.standard", label: "Standard analysis", icon: ClipboardList, status: "ready", run: analysis("standard"), size: "large", outsideRepair: true, hint: ANALYSIS_HINTS.standard },
-    { id: "analyze.footprint", label: "Shadow area", icon: SunDim, status: "ready", run: analysis("shadow"), size: "large", outsideRepair: true, hint: ANALYSIS_HINTS.shadow },
-    { id: "analyze.support-volume", label: "Support volume", icon: Construction, status: "ready", run: analysis("support"), size: "large", outsideRepair: true, hint: ANALYSIS_HINTS.support },
-    { id: "analyze.wall-thickness-map", label: "Wall thickness", icon: RulerDimensionLine, status: "ready", run: analysis("wall"), size: "large", outsideRepair: true, hint: ANALYSIS_HINTS.wall },
-    { id: "analyze.measure", label: "Measure", icon: Ruler, status: "ready", run: () => openMeasure(), size: "large", hint: MEASURE_HINT },
-    { id: "analyze.compare", label: "Compare", icon: Diff, status: "ready", run: analysis("compare"), size: "large", outsideRepair: true, hint: ANALYSIS_HINTS.compare },
-    { id: "analyze.layer-area", label: "Area per layer", icon: ChartArea, status: "soon", size: "large" },
-    { id: "analyze.wall-thickness", label: "Wall at a point", icon: RulerDimensionLine, status: "ready", run: () => openMeasure("wall"), hint: "Click a point on a part to measure the wall straight through to the other side." },
+    { id: "analyze.overhangs", ...SKIN, ...BIG },
+    { id: "analyze.centre-of-mass", ...GRAVITY, ...BIG },
+    { id: "analyze.standard", ...STANDARD, ...BIG },
+    { id: "analyze.footprint", ...SHADOW, ...BIG },
+    { id: "analyze.support-volume", ...SUPPORT_VOLUME, ...BIG },
+    { id: "analyze.wall-thickness-map", ...WALL, ...BIG },
+    { id: "analyze.measure", ...MEASURE, ...BIG },
+    { id: "analyze.compare", ...COMPARE, ...BIG },
+    { id: "analyze.layer-area", ...soon("Slice analysis", ChartArea), ...BIG },
   ]),
-  ...group("analyze", "Collision and interlocking", [
-    { id: "analyze.collisions", label: "Collision detection", icon: OctagonAlert, status: "ready", run: openCollisions, size: "large", outsideRepair: true, hint: COLLISIONS_HINT },
-    { id: "analyze.interlock", label: "Interlocking test", icon: Link2, status: "ready", run: () => void interlockingTest(), size: "large", outsideRepair: true, hint: "Test whether the selected parts (or all shown parts) can be lifted out upwards one after another without hitting each other." },
-    { id: "analyze.lift-out", label: "Z-removability", icon: ArrowUpFromLine, status: "ready", run: analysis("removability"), size: "large", outsideRepair: true, hint: ANALYSIS_HINTS.removability },
-  ]),
-  ...group("analyze", "Documents", [
-    { id: "analyze.report", label: "Report", icon: FileText, status: "soon", size: "large" },
-    { id: "analyze.drawing", label: "Dimensioned drawing", icon: DraftingCompass, status: "soon" },
-  ]),
-  ...group("analyze", "Zoom to", [
-    { id: "analyze.zoom-everything", label: "Everything", icon: Fullscreen, status: "ready", run: zoomTo("everything"), hint: "Fit the platform and all parts in the view." },
-    { id: "analyze.zoom-platform", label: "Platform", icon: Scan, status: "ready", run: zoomTo("platform"), hint: "Fit the build platform in the view." },
-    { id: "analyze.zoom-parts", label: "All parts", icon: ScanSearch, status: "ready", run: zoomTo("parts"), shortcut: "A", hint: "Fit all parts in the view." },
-    { id: "analyze.zoom-selected", label: "Selected", icon: Focus, status: "ready", run: zoomTo("selected"), shortcut: "F", hint: "Fit the selected parts in the view." },
-    { id: "analyze.zoom-area", label: "Area", icon: ScanLine, status: "ready", run: viewTool("zoom-area"), viewTool: "zoom-area", hint: "Drag a rectangle in the view to zoom into it." },
+  ...collisionGroup("analyze", ["analyze.collisions", "analyze.interlock", "analyze.lift-out"]),
+  ...group("analyze", "Generate report", [{ id: "analyze.report", ...soon("Generate report", FileText), ...BIG }]),
+  ...zoomGroup("analyze"),
+  ...group("analyze", MORE, [
+    { id: "analyze.information", label: "Information", icon: Info, status: "ready", run: () => ui().focusSection("information"), outsideRepair: true, hint: "Show size, volume and mesh counts in the right panel." },
+    { id: "analyze.wall-thickness", label: "Wall at a point", icon: RulerDimensionLine, status: "ready", run: wallAtPoint, hint: "Click a point on a part to measure the wall straight through to the other side." },
+    { id: "analyze.drawing", ...soon("Dimensioned drawing", DraftingCompass) },
   ]),
 
   // Modify ------------------------------------------------------------------------------------
-  ...group("modify", "Edit", [
-    { id: "modify.save", label: "Save project (.3mf)", icon: Save, status: "ready", run: saveProject, shortcut: mod("S"), hint: SAVE_HINT },
-    { id: "modify.export", label: "Export", icon: FileOutput, status: "ready", run: exportSelection, shortcut: mod("E"), hint: EXPORT_HINT },
-    { id: "modify.undo", label: "Undo", icon: Undo2, status: "ready", run: undo, shortcut: mod("Z"), hint: "Undo the last change." },
-    { id: "modify.redo", label: "Redo", icon: Redo2, status: "ready", run: redo, shortcut: mod("Shift+Z"), hint: "Redo the change you undid." },
-  ]),
+  ...editGroup("modify"),
   ...group("modify", "Split and merge", [
-    { id: "modify.cut", label: "Cut", icon: Scissors, status: "ready", run: cut, size: "large", outsideRepair: true, hint: "Cut the selected parts in two along a plane." },
-    { id: "modify.boolean", label: "Boolean", icon: SquaresUnite, status: "ready", run: boolean, size: "large", outsideRepair: true, hint: "Unite the selected parts, subtract some from the others, or keep what they share." },
-    { id: "modify.edit-shells", label: "Edit shells", icon: Boxes, status: "ready", size: "large", hint: "Split a part into its shells, or merge parts into one." },
-    { id: "modify.split-shells", label: "Split shells into parts", icon: Split, status: "ready", run: splitShells, parent: "modify.edit-shells", outsideRepair: true, hint: "Make each separate shell its own part." },
-    { id: "modify.merge-parts", label: "Merge parts", icon: Combine, status: "ready", run: mergeParts, parent: "modify.edit-shells", outsideRepair: true, hint: "Put the selected parts into one part without changing the geometry." },
-    { id: "modify.stencil-cut", label: "Stencil cut", icon: ScissorsLineDashed, status: "soon" },
+    { id: "modify.cut-menu", label: "Cut", icon: Scissors, status: "ready", ...BIG, hint: "Cut the selected parts." },
+    { id: "modify.cut", ...CUT, parent: "modify.cut-menu" },
+    { id: "modify.stencil-cut", ...soon("Free cut", ScissorsLineDashed), parent: "modify.cut-menu" },
+    { id: "modify.boolean", ...BOOLEAN, ...BIG },
+    { id: "modify.edit-shells", label: "Edit shells", icon: Boxes, status: "ready", ...BIG, hint: "Split a part into its shells, or merge parts into one." },
+    { id: "modify.split-shells", ...SPLIT_SHELLS, parent: "modify.edit-shells" },
+    { id: "modify.extract-shells", ...EXTRACT_SHELLS, parent: "modify.edit-shells" },
+    { id: "modify.merge-parts", ...MERGE, parent: "modify.edit-shells" },
   ]),
   ...group("modify", "Mirror and scale", [
-    { id: "modify.scale", label: "Scale", icon: Scale3d, status: "ready", run: scale, size: "large", outsideRepair: true, hint: "Resize the selected parts by a factor or to a size." },
-    { id: "modify.mirror", label: "Mirror", icon: ArrowLeftRight, status: "ready", run: openMirror, outsideRepair: true, hint: "Flip the selected parts across a plane in X, Y or Z." },
-    { id: "modify.invert-normals", label: "Invert", icon: ArrowDownUp, status: "ready", hint: "Turn a part inside out, or turn inside-out shells back." },
-    { id: "modify.invert-part", label: "Turn the part inside out", icon: ArrowDownUp, status: "ready", run: () => void invertParts("invert"), parent: "modify.invert-normals", hint: "Turn every triangle of the selected parts the other way." },
-    { id: "modify.invert-negative", label: "Turn inside-out shells back", icon: IterationCcw, status: "ready", run: () => void invertParts("invert-negative"), parent: "modify.invert-normals", hint: "Turn the closed shells of the selected parts whose volume is negative." },
-    { id: "modify.convert-units", label: "Convert units", icon: Ruler, status: "soon" },
-    { id: "modify.shear", label: "Shear", icon: MoveDiagonal2, status: "ready", run: openShear, outsideRepair: true, hint: "Lean the selected parts: move points along one axis in proportion to another." },
+    { id: "modify.mirror", ...MIRROR, ...BIG },
+    { id: "modify.invert-part", ...INVERT, ...BIG },
+    { id: "modify.scale", ...SCALE, ...BIG },
+    { id: "modify.convert-units", ...soon("Convert units", Ruler), ...BIG },
   ]),
   ...group("modify", "Enhance", [
-    { id: "modify.tessellation", label: "Tessellation", icon: Hexagon, status: "soon" },
-    { id: "modify.z-compensation", label: "Z-compensation", icon: ChevronsDownUp, status: "ready", run: () => openManipulate("zcomp"), hint: "Move the surfaces facing down up a little, to make up for a printer that cures too deep." },
-    { id: "modify.manipulate-mesh", label: "Manipulate mesh", icon: SplinePointer, status: "ready", hint: "Reduce, smooth, refine or remesh the triangles of the selected part, or move a selected surface." },
-    { id: "modify.reduce-triangles", label: "Reduce triangles", icon: Minimize2, status: "ready", run: () => openManipulate("reduce"), parent: "modify.manipulate-mesh", hint: "Use fewer, larger triangles within a deviation you set." },
-    { id: "modify.smooth", label: "Smooth", icon: WavesHorizontal, status: "ready", run: () => openManipulate("smooth"), parent: "modify.manipulate-mesh", hint: "Flatten rough surfaces without shrinking the part; sharp edges can stay sharp." },
-    { id: "modify.refine", label: "Refine", icon: Grid3x3, status: "ready", run: () => openManipulate("refine"), parent: "modify.manipulate-mesh", hint: "Split triangles until no edge is longer than a length you set." },
-    { id: "modify.remesh", label: "Remesh", icon: LayoutGrid, status: "ready", run: () => openManipulate("remesh"), parent: "modify.manipulate-mesh", hint: "Rebuild the surface with new, even triangles." },
-    { id: "modify.offset-surface", label: "Offset selected surface", icon: Expand, status: "ready", run: () => openManipulate("offset"), parent: "modify.manipulate-mesh", hint: "Move the selected triangles along their normals, with a smooth transition if you like. Opens repair mode to select them." },
-    { id: "modify.extrude", label: "Extrude", icon: ArrowBigUp, status: "ready", run: () => openManipulate("extrude"), parent: "modify.manipulate-mesh", hint: "Move a selected surface out or in, with new side walls or stretching the triangles round it. Opens repair mode to select it." },
-    { id: "modify.offset-holes", label: "Offset hole edges", icon: CircleFadingPlus, status: "ready", run: () => openManipulate("holes"), parent: "modify.manipulate-mesh", hint: "Grow a band of new triangles from each hole's edge, as far as you set." },
-    { id: "modify.distort", label: "Drag points freely", icon: HandGrab, status: "soon", parent: "modify.manipulate-mesh" },
-    { id: "modify.surface-pattern", label: "Surface pattern", icon: Grid2x2, status: "soon", parent: "modify.manipulate-mesh" },
-    { id: "modify.texture-colour", label: "Texture and colour", icon: Palette, status: "soon" },
-    { id: "modify.paint", label: "Paint colour", icon: Paintbrush, status: "soon", parent: "modify.texture-colour" },
-    { id: "modify.image-texture", label: "Put an image on the surface", icon: Image, status: "soon", parent: "modify.texture-colour" },
-    { id: "modify.image-relief", label: "Raise the surface from an image", icon: ImageUp, status: "soon", parent: "modify.texture-colour" },
-    { id: "modify.face-groups", label: "Triangle groups", icon: Group, status: "soon", parent: "modify.texture-colour" },
-    { id: "modify.label", label: "Generate label", icon: Tag, status: "ready" },
-    { id: "modify.label-text", label: "Text label", icon: Type, status: "ready", run: label("text"), parent: "modify.label", outsideRepair: true, hint: LABEL_HINTS.text },
-    { id: "modify.label-image", label: "Image label", icon: Stamp, status: "ready", run: label("image"), parent: "modify.label", outsideRepair: true, hint: LABEL_HINTS.image },
-    { id: "modify.label-list", label: "Numbered labels from a list", icon: ListOrdered, status: "ready", run: label("list"), parent: "modify.label", outsideRepair: true, hint: LABEL_HINTS.list },
-    { id: "modify.label-tags", label: "Labels on breakaway tags", icon: Tags, status: "ready", run: label("tag"), parent: "modify.label", outsideRepair: true, hint: LABEL_HINTS.tag },
-    { id: "modify.qr-code", label: "QR code", icon: QrCode, status: "soon", parent: "modify.label" },
-    { id: "modify.base-plate", label: "Generate base plate", icon: RectangleHorizontal, status: "soon" },
-    { id: "modify.remove-add-ons", label: "Remove parametric add-ons", icon: PackageMinus, status: "soon" },
+    { id: "modify.tessellation", ...soon("Tessellation", Hexagon), ...BIG },
+    { id: "modify.z-compensation", ...Z_COMP, ...BIG },
+    { id: "modify.manipulate-mesh", ...MANIPULATE, ...BIG },
+    { id: "modify.texture-colour", ...soon("Texture and colour", Palette), ...BIG },
+    ...labelMenu("modify.label", ["modify.label-text", "modify.label-image", "modify.label-tags", "modify.label-list"]),
+    { id: "modify.base-plate", ...soon("Generate base plate", RectangleHorizontal), ...BIG },
+    { id: "modify.remove-add-ons", ...soon("Remove parametric add-ons", PackageMinus), ...BIG },
   ]),
   ...group("modify", "Hollowing", [
-    { id: "modify.hollow-tool", label: "Hollow", icon: Droplet, status: "ready", run: openHollow, outsideRepair: true, hint: HOLLOW_HINT },
-    { id: "modify.hollow", label: "Generate shell", icon: Cylinder, status: "ready", run: generateShell, outsideRepair: true, hint: SHELL_HINT },
-    { id: "modify.perforation", label: "Add perforation", icon: Drill, status: "soon" },
+    { id: "modify.hollow", ...SHELL, ...BIG },
+    { id: "modify.perforation", ...soon("Add perforation", Drill), ...BIG },
   ]),
   ...group("modify", "Lattices", [
-    { id: "modify.lattice-assistant", label: "Lattice assistant", icon: WandSparkles, status: "soon" },
-    { id: "modify.lattice-commander", label: "Lattice commander", icon: Network, status: "soon" },
-    { id: "modify.structure-library", label: "Structure library", icon: Library, status: "soon" },
+    { id: "modify.lattice-assistant", ...soon("Lattice assistant", WandSparkles), ...BIG },
+    { id: "modify.lattice-commander", ...soon("Lattice commander", Network), ...BIG },
+    { id: "modify.structure-library", ...soon("Structure library", Library), ...BIG },
   ]),
-  ...group("modify", "Zoom to", [
-    { id: "modify.zoom-everything", label: "Everything", icon: Fullscreen, status: "ready", run: zoomTo("everything"), hint: "Fit the platform and all parts in the view." },
-    { id: "modify.zoom-platform", label: "Platform", icon: Scan, status: "ready", run: zoomTo("platform"), hint: "Fit the build platform in the view." },
-    { id: "modify.zoom-parts", label: "All parts", icon: ScanSearch, status: "ready", run: zoomTo("parts"), shortcut: "A", hint: "Fit all parts in the view." },
-    { id: "modify.zoom-selected", label: "Selected", icon: Focus, status: "ready", run: zoomTo("selected"), shortcut: "F", hint: "Fit the selected parts in the view." },
-    { id: "modify.zoom-area", label: "Area", icon: ScanLine, status: "ready", run: viewTool("zoom-area"), viewTool: "zoom-area", hint: "Drag a rectangle in the view to zoom into it." },
-    { id: "modify.zoom-point", label: "Point", icon: LocateFixed, status: "ready", run: viewTool("zoom-point"), viewTool: "zoom-point", hint: "Click a point on a part: the view centres on it and turns around it from now on." },
+  ...zoomGroup("modify"),
+  ...group("modify", MORE, [
+    { id: "modify.hollow-tool", ...HOLLOW },
+    { id: "modify.shear", ...SHEAR },
+    { id: "modify.export", ...EXPORT },
+    { id: "modify.invert-negative", ...INVERT_NEGATIVE },
+    { id: "modify.qr-code", ...soon("QR code label", QrCode) },
   ]),
 
   // Arrange -----------------------------------------------------------------------------------
-  ...group("arrange", "Transform", [
-    { id: "arrange.move", label: "Move", icon: Move, status: "ready", run: move, size: "large", outsideRepair: true, hint: "Move the selected parts." },
-    { id: "arrange.rotate", label: "Rotate", icon: Rotate3d, status: "ready", run: rotate, size: "large", outsideRepair: true, hint: "Rotate the selected parts." },
+  ...editGroup("arrange"),
+  ...group("arrange", "Scale", [
+    { id: "arrange.scale", ...SCALE, ...BIG },
+    { id: "arrange.convert-units", ...soon("Convert units", Ruler), ...BIG },
   ]),
-  ...group("arrange", "Platform", [
-    { id: "arrange.platform-size", label: "Platform size", icon: Proportions, status: "ready", run: () => ui().openDialog({ kind: "platform" }), size: "large", hint: "Set the build platform's width, depth and height in mm." },
-    { id: "arrange.place-on-platform", label: "Place on platform", icon: ArrowDownToLine, status: "ready", run: placeOnPlatform, outsideRepair: true, hint: "Drop the selection so it rests on the platform." },
-    { id: "arrange.centre-on-platform", label: "Centre on platform", icon: Target, status: "ready", run: centreOnPlatform, outsideRepair: true, hint: "Move the selection to the middle of the platform." },
-    { id: "arrange.front-left", label: "Move to front-left corner", icon: ArrowDownLeft, status: "soon" },
-  ]),
-  ...group("arrange", "Orientation", [
-    { id: "arrange.align", label: "Align", icon: AlignStartVertical, status: "ready", size: "large", hint: "Line the selected parts up with each other, put them on the platform, or lay one flat." },
+  ...group("arrange", "Orient", [
+    { id: "arrange.rotate", ...ROTATE, ...BIG },
+    { id: "arrange.orient", ...ORIENT, ...BIG },
+    { id: "arrange.min-box", ...MIN_BOX, ...BIG },
+    { id: "arrange.align", label: "Align", icon: AlignStartVertical, status: "ready", ...BIG, hint: "Line the selected parts up with each other, put them on the platform, or lay one flat." },
     { id: "arrange.align-parts", label: "Align parts to each other", icon: AlignStartHorizontal, status: "ready", parent: "arrange.align", group: "Align", hint: "Line the selected parts up by the box round all of them." },
     ...ALIGN_TO_EACH_OTHER.map(([how, label, icon, hint]): Entry => ({ id: `arrange.align-${how}`, label, icon, status: "ready", run: align(how), parent: "arrange.align-parts", outsideRepair: true, hint })),
     { id: "arrange.align-platform", label: "Align to the platform", icon: ArrowDownToLine, status: "ready", parent: "arrange.align", group: "Align", hint: "Centre the selection on the platform, move it to the origin, or drop each part onto it." },
     ...ALIGN_TO_PLATFORM.map(([how, label, icon, hint]): Entry => ({ id: `arrange.align-${how}`, label, icon, status: "ready", run: align(how), parent: "arrange.align-platform", outsideRepair: true, hint })),
-    { id: "arrange.align-to-part", label: "Match a reference part", icon: CopyCheck, status: "soon", parent: "arrange.align", group: "Align" },
+    { id: "arrange.align-to-part", ...soon("Match a reference part", CopyCheck), parent: "arrange.align", group: "Align" },
     { id: "arrange.face-down", label: "Lay a face on the platform", icon: SquareArrowDown, status: "ready", run: startLayFlat, viewTool: "lay-flat", parent: "arrange.align", group: "Lay flat", outsideRepair: true, hint: "Click a face of a part: the part turns so that face lies on the platform." },
     { id: "arrange.lay-flat-auto", label: "Lay flat automatically", icon: ArrowDownToDot, status: "ready", run: () => void layFlatAuto(), parent: "arrange.align", group: "Lay flat", outsideRepair: true, hint: "Turn each selected part onto its largest flat face." },
-    { id: "arrange.min-box", label: "Rotate to smallest box", icon: Minimize, status: "ready", run: openMinBox, outsideRepair: true, hint: "Turn each selected part so its box is as small as it gets, about Z only or about all axes." },
+    { id: "arrange.platform-to-part", ...ALIGN_PLATFORM_TO_PART, ...BIG },
   ]),
-  ...group("arrange", "Layout", [
-    { id: "arrange.auto-arrange", label: "Auto-arrange", icon: LayoutDashboard, status: "soon", size: "large" },
-    { id: "arrange.packing", label: "Packing", icon: Blocks, status: "ready", run: () => openPack(), size: "large", outsideRepair: true, hint: PACK_HINT },
-    { id: "arrange.copies", label: "Copies", icon: CopyPlus, status: "ready", hint: "Copy the selected parts: in place, filling the platform, or in a grid." },
-    { id: "arrange.copy-count", label: "Duplicate in place", icon: Copy, status: "ready", run: duplicate("in-place"), parent: "arrange.copies", outsideRepair: true, hint: DUPLICATE_HINTS["in-place"] },
-    { id: "arrange.fill-platform", label: "Fill the platform", icon: Grid3x2, status: "ready", run: duplicate("fill"), parent: "arrange.copies", outsideRepair: true, hint: DUPLICATE_HINTS.fill },
-    { id: "arrange.copies-grid", label: "Duplicate in a grid", icon: Rows3, status: "ready", run: duplicate("grid"), parent: "arrange.copies", outsideRepair: true, hint: DUPLICATE_HINTS.grid },
+  ...group("arrange", "Arrange", [
+    { id: "arrange.move", ...MOVE, ...BIG },
+    { id: "arrange.place-on-platform", ...PUT_ON_PLATFORM, ...BIG },
+    ...duplicateMenu("arrange.copies", ["arrange.copy-count", "arrange.fill-platform", "arrange.copies-grid"]),
+    { id: "arrange.mirror", ...MIRROR, ...BIG },
   ]),
-  ...group("arrange", "Organize", [
-    { id: "arrange.group", label: "Group parts", icon: Group, status: "soon" },
-    { id: "arrange.rename-template", label: "Rename by pattern", icon: TextCursorInput, status: "soon" },
-    { id: "arrange.select-by-property", label: "Select parts by rule", icon: ListFilter, status: "soon" },
+  ...group("arrange", "Packing", packEntries("arrange").map((e): Entry => ({ ...e, ...BIG }))),
+  ...group("arrange", "Fixture", [
+    { id: "arrange.cage", ...soon("Generate cage", Package), ...BIG },
+    { id: "arrange.base-plate", ...soon("Generate base plate", RectangleHorizontal), ...BIG },
   ]),
-  ...group("arrange", "Build room", [
-    { id: "arrange.no-build-zones", label: "Keep-out zones", icon: Ban, status: "soon" },
-    { id: "arrange.collisions", label: "Collision check", icon: OctagonAlert, status: "ready", run: openCollisions, outsideRepair: true, hint: COLLISIONS_HINT },
-    { id: "arrange.platform-summary", label: "Platform summary", icon: ClipboardList, status: "soon" },
-    { id: "arrange.platforms", label: "Platforms", icon: SquareStack, status: "soon" },
-    { id: "arrange.add-platform", label: "Add a platform", icon: SquarePlus, status: "soon", parent: "arrange.platforms" },
-    { id: "arrange.clone-platform", label: "Duplicate platform", icon: Copy, status: "soon", parent: "arrange.platforms" },
+  ...collisionGroup("arrange", ["arrange.collisions", "arrange.interlock", "arrange.lift-out"]),
+  ...zoomGroup("arrange"),
+  ...group("arrange", MORE, [
+    { id: "arrange.centre-on-platform", label: "Centre on platform", icon: Target, status: "ready", run: centreOnPlatform, outsideRepair: true, hint: "Move the selection to the middle of the platform." },
+    { id: "arrange.platform-size", ...PLATFORM_SIZE },
+    { id: "arrange.packing-settings", ...PACKING_SETTINGS },
+    { id: "arrange.rename-template", ...soon("Rename by pattern", TextCursorInput) },
+    { id: "arrange.platforms", ...soon("Platforms", SquareStack) },
   ]),
 
-  // View --------------------------------------------------------------------------------------
-  ...group("view", "Views", [
-    { id: "view.iso", label: "Isometric", icon: Box, status: "ready", run: viewFrom("iso"), size: "large", hint: "Look at the platform from a front corner." },
-    { id: "view.top", label: "Top", icon: PanelTop, status: "ready", run: viewFrom("top"), hint: "Look straight down." },
-    { id: "view.bottom", label: "Bottom", icon: PanelBottom, status: "ready", run: viewFrom("bottom"), hint: "Look straight up from below." },
-    { id: "view.front", label: "Front", icon: Square, status: "ready", run: viewFrom("front"), hint: "Look from the front." },
-    { id: "view.back", label: "Back", icon: SquareDashed, status: "ready", run: viewFrom("back"), hint: "Look from the back." },
-    { id: "view.left", label: "Left", icon: PanelLeft, status: "ready", run: viewFrom("left"), hint: "Look from the left." },
-    { id: "view.right", label: "Right", icon: PanelRight, status: "ready", run: viewFrom("right"), hint: "Look from the right." },
+  // View menu ---------------------------------------------------------------------------------
+  ...group("view", "Camera", [
+    { id: "view.perspectives", label: "Perspective", icon: Box, status: "ready", hint: "Look at the platform from one side." },
+    { id: "view.front", label: "Front", icon: Square, status: "ready", run: viewFrom("front"), parent: "view.perspectives", hint: "Look from the front." },
+    { id: "view.back", label: "Back", icon: SquareDashed, status: "ready", run: viewFrom("back"), parent: "view.perspectives", hint: "Look from the back." },
+    { id: "view.left", label: "Left", icon: PanelLeft, status: "ready", run: viewFrom("left"), parent: "view.perspectives", hint: "Look from the left." },
+    { id: "view.right", label: "Right", icon: PanelRight, status: "ready", run: viewFrom("right"), parent: "view.perspectives", hint: "Look from the right." },
+    { id: "view.top", label: "Top", icon: PanelTop, status: "ready", run: viewFrom("top"), parent: "view.perspectives", hint: "Look straight down." },
+    { id: "view.bottom", label: "Bottom", icon: PanelBottom, status: "ready", run: viewFrom("bottom"), parent: "view.perspectives", hint: "Look straight up from below." },
+    { id: "view.iso", label: "Isometric", icon: Box, status: "ready", run: viewFrom("iso"), shortcut: "H", parent: "view.perspectives", hint: "Look at the platform from a front corner." },
+    { id: "view.zoom", label: "Zoom to", icon: ScanSearch, status: "ready", hint: "Fit something in the view." },
+    { id: "view.zoom-everything", ...ZOOM_EVERYTHING, parent: "view.zoom" },
+    { id: "view.zoom-platform", ...ZOOM_PLATFORM, parent: "view.zoom" },
+    { id: "view.zoom-parts", ...ZOOM_PARTS, parent: "view.zoom" },
+    { id: "view.zoom-selected", ...ZOOM_SELECTED, parent: "view.zoom" },
+    { id: "view.zoom-area", ...ZOOM_AREA, parent: "view.zoom" },
+    { id: "view.zoom-point", ...ZOOM_POINT, label: "Centre view on point" },
   ]),
-  ...group("view", "Projection", [
-    { id: "view.perspective", label: "Perspective", icon: Pyramid, status: "ready", run: setView({ projection: "perspective" }), isActive: (s) => s.view.projection === "perspective", hint: "Far things look smaller." },
-    { id: "view.orthographic", label: "Orthographic", icon: SquareSquare, status: "ready", run: setView({ projection: "orthographic" }), isActive: (s) => s.view.projection === "orthographic", hint: "Parallel lines stay parallel, good for checking sizes." },
+  ...group("view", "Show", [
+    { id: "view.level-of-detail", ...soon("Level of detail", Shapes) },
+    { id: "view.highlight-backfaces", ...soon("Highlight backfaces", FlipHorizontal2), shortcut: mod("B") },
+    { id: "view.highlight-edges", ...soon("Highlight edges", Cuboid), shortcut: mod("E") },
+    { id: "view.show-platform", label: "Show platform", icon: Grid2x2, status: "ready", run: flipPlatform, shortcut: mod("P"), isActive: (s) => s.view.showPlatform, hint: "Show or hide the build platform and grid." },
+    { id: "view.show-machine", ...soon("Show machine platform", Printer) },
+    { id: "view.always-show-gizmo", label: "Show gizmo", icon: Move3d, status: "ready", run: flipGizmo, shortcut: mod("Shift+G"), isActive: (s) => s.view.alwaysShowGizmo, hint: "Show the move and rotate gizmo whenever parts are selected. When off, it shows after Move, Rotate, W, E or a scale." },
+    { id: "view.show-names", ...soon("Show part names", Type), shortcut: mod("L") },
+    { id: "view.highlight-triangles", ...HIGHLIGHT_TRIANGLES },
+    { id: "view.show-textures", ...SHOW_TEXTURE },
+    { id: "view.show-shadow", ...soon("Show part bounding box shadow", SunDim) },
+    { id: "view.show-no-build", ...soon("Toggle no-build zone visibility", Ban), shortcut: "Shift+N" },
   ]),
-  ...group("view", "Shading", [
-    { id: "view.shaded", label: "Shaded", icon: Contrast, status: "ready", run: setView({ shading: "shaded" }), isActive: (s) => s.view.shading === "shaded", hint: "Draw solid surfaces." },
-    { id: "view.wireframe", label: "Wireframe", icon: Globe, status: "ready", run: setView({ shading: "wireframe" }), isActive: (s) => s.view.shading === "wireframe", hint: "Draw triangle edges only." },
-    { id: "view.shaded-edges", label: "Shaded + edges", icon: Gem, status: "ready", run: setView({ shading: "shaded-edges" }), isActive: (s) => s.view.shading === "shaded-edges", hint: "Draw solid surfaces with triangle edges on top." },
+  ...group("view", "All parts", [
+    { id: "view.show-all", ...SHOW_ALL },
+    { id: "view.hide-all", ...HIDE_ALL },
+    { id: "view.invert-visibility", ...INVERT_VISIBILITY },
   ]),
-  ...group("view", "Display", [
-    { id: "view.show-platform", label: "Show platform", icon: Grid2x2, status: "ready", run: flipPlatform, isActive: (s) => s.view.showPlatform, hint: "Show or hide the build platform and grid." },
+  ...group("view", "Selected parts", [
+    { id: "view.show-selected", ...SHOW_SELECTED },
+    { id: "view.hide-selected", ...HIDE_SELECTED },
+    { id: "view.selected-transparent", ...TRANSPARENT },
+    { id: "view.hide-unselected", ...HIDE_UNSELECTED },
+  ]),
+  ...group("view", "tricky3D", [
+    { id: "view.projection", label: "Projection", icon: Pyramid, status: "ready", hint: "Perspective or parallel lines." },
+    { id: "view.perspective", label: "Perspective", icon: Pyramid, status: "ready", run: setView({ projection: "perspective" }), isActive: (s) => s.view.projection === "perspective", parent: "view.projection", hint: "Far things look smaller." },
+    { id: "view.orthographic", label: "Orthographic", icon: SquareSquare, status: "ready", run: setView({ projection: "orthographic" }), isActive: (s) => s.view.projection === "orthographic", parent: "view.projection", hint: "Parallel lines stay parallel, good for checking sizes." },
+    { id: "view.shading", label: "Shading", icon: Contrast, status: "ready", hint: "How parts are drawn." },
+    { id: "view.shaded", label: "Shaded", icon: Contrast, status: "ready", run: setView({ shading: "shaded" }), isActive: (s) => s.view.shading === "shaded", parent: "view.shading", hint: "Draw solid surfaces." },
+    { id: "view.wireframe", label: "Wireframe", icon: Globe, status: "ready", run: setView({ shading: "wireframe" }), isActive: (s) => s.view.shading === "wireframe", parent: "view.shading", hint: "Draw triangle edges only." },
+    { id: "view.shaded-edges", label: "Shaded + edges", icon: Gem, status: "ready", run: setView({ shading: "shaded-edges" }), isActive: (s) => s.view.shading === "shaded-edges", parent: "view.shading", hint: "Draw solid surfaces with triangle edges on top." },
     { id: "view.show-axes", label: "Show axes", icon: Axis3d, status: "ready", run: flipAxes, isActive: (s) => s.view.showAxes, hint: "Show or hide the X, Y and Z axes." },
     { id: "view.show-rulers", label: "Show rulers", icon: Ruler, status: "ready", run: flipRulers, isActive: (s) => s.view.showRulers, hint: "Show or hide the millimetre rulers along the left and bottom edges of the view." },
-    { id: "view.always-show-gizmo", label: "Always show gizmo", icon: Move3d, status: "ready", run: flipGizmo, shortcut: mod("Shift+G"), isActive: (s) => s.view.alwaysShowGizmo, hint: "Show the move and rotate gizmo whenever parts are selected. When off, it shows after Move, Rotate, W, E or a scale." },
-    { id: "view.show-textures", label: "Show textures", icon: Images, status: "soon" },
-    { id: "view.display-colours", label: "Viewport colours", icon: PaintBucket, status: "soon" },
-    { id: "view.random-colours", label: "Random part colours", icon: Dices, status: "soon" },
-  ]),
-  ...group("view", "Slices", [
-    { id: "view.slice-viewer", label: "Slice viewer", icon: Layers, status: "soon" },
-    { id: "view.toolpath-playback", label: "Play back toolpaths", icon: CirclePlay, status: "soon" },
-  ]),
-  ...group("view", "Capture", [
-    { id: "view.screenshot", label: "Screenshot", icon: Camera, status: "soon", size: "large" },
-  ]),
-  ...group("view", "Interface", [
-    { id: "view.find-command", label: "Find a command", icon: Search, status: "soon" },
-    { id: "view.search-settings", label: "Search settings", icon: Settings2, status: "soon" },
-    { id: "view.shortcuts", label: "Keyboard shortcuts", icon: Keyboard, status: "soon" },
-    { id: "view.panel-layouts", label: "Panel layouts", icon: PanelsTopLeft, status: "soon" },
-    { id: "view.custom-tab", label: "Custom ribbon tab", icon: LayoutTemplate, status: "soon" },
-    { id: "view.message-log", label: "Message log", icon: MessageSquareWarning, status: "soon" },
-    { id: "view.language", label: "Language", icon: Languages, status: "soon" },
+    { id: "view.display-colours", ...soon("Viewport colours", PaintBucket) },
   ]),
 
-  // Part context menu only --------------------------------------------------------------------
+  // Commands that only the right-click menus list (src/menus/contextMenus.ts puts them in order) -------------
   ...group("context", "Part", [
-    { id: "context.export", label: "Export part…", icon: FileOutput, status: "ready", run: exportSelection, shortcut: mod("E"), hint: EXPORT_HINT },
-    { id: "context.duplicate", label: "Duplicate", icon: Copy, status: "ready", run: duplicateSelection, hint: "Copy the selected parts beside the originals." },
-    { id: "context.rename", label: "Rename", icon: Pencil, status: "ready", run: renameSelection, hint: "Give the part a new name." },
-    { id: "context.packing-settings", label: "Packing settings…", icon: Blocks, status: "ready", run: packingSettings, outsideRepair: true, hint: "Set the selected parts' packing priority, permitted rotation and position lock." },
-    { id: "context.repair", label: "Repair part", icon: Wrench, status: "ready", run: repairPart, outsideRepair: true, hint: REPAIR_HINT },
+    { id: "context.copy", ...COPY },
+    { id: "context.paste", ...PASTE },
+    { id: "context.duplicate", label: "Beside the originals", icon: Copy, status: "ready", run: duplicateSelection, outsideRepair: true, hint: "Copy the selected parts beside the originals." },
+    { id: "context.rename", ...RENAME },
+    { id: "context.packing-settings", ...PACKING_SETTINGS },
+    { id: "context.repair", ...REPAIR },
     { id: "context.batch-repair", label: "Repair many parts at once", icon: ListChecks, status: "ready", run: () => void batchRepair(), outsideRepair: true, hint: "Run Default repair on the selected parts, or on every unlocked part." },
-    { id: "context.copy", label: "Copy", icon: Copy, status: "ready", run: copyParts, shortcut: mod("C"), outsideRepair: true, hint: "Copy the selected parts to the clipboard." },
-    { id: "context.paste", label: "Paste", icon: ClipboardPaste, status: "ready", run: () => void pasteParts(), shortcut: mod("V"), outsideRepair: true, hint: "Paste the copied parts beside the originals." },
-    { id: "context.delete", label: "Delete", icon: Trash, status: "ready", run: deleteSelection, shortcut: "Del", outsideRepair: true, hint: "Remove the selected parts. Locked parts stay." },
+    { id: "context.delete", ...REMOVE },
     { id: "context.centre-view", label: "Centre view here", icon: Crosshair, status: "ready", run: centreViewHere, hint: "Orbit around this point from now on." },
-    { id: "context.toggle-visible", label: "Show/Hide selected", icon: Eye, status: "ready", run: toggleSelectedVisible, hint: "Hide the selected parts, or show them again." },
-    { id: "context.toggle-transparent", label: "Make selected transparent", icon: Blend, status: "ready", run: toggleSelectedTransparent, hint: "See through the selected parts, or make them solid again." },
-    { id: "context.hide-unselected", label: "Hide unselected", icon: EyeOff, status: "ready", run: hideUnselected, hint: "Hide every part that is not selected." },
-    { id: "context.show-all", label: "Show all", icon: Eye, status: "ready", run: showAll, hint: "Show every part, none transparent." },
+    { id: "context.hide-selected", ...HIDE_SELECTED },
+    { id: "context.toggle-transparent", ...TRANSPARENT },
+    { id: "context.hide-unselected", ...HIDE_UNSELECTED },
   ]),
 
   // Quick-action strip at the bottom of the right panel ---------------------------------------
@@ -1104,6 +1308,7 @@ export const FEATURES: Feature[] = [
   ]),
 
   // Repair (contextual tab, shown in repair mode) ---------------------------------------------
+  ...editGroup("repair", false),
   ...group("repair", "Repair", [
     { id: "repair.script", label: "Repair script", icon: ScrollText, status: "ready", run: pickScript, size: "large", hint: "Pick a repair script and run it on the part." },
     { id: "repair.edit-scripts", label: "Edit repair scripts", icon: FilePen, status: "ready", run: () => void editRepairScripts(), hint: "Open the repair scripts list." },
@@ -1116,13 +1321,13 @@ export const FEATURES: Feature[] = [
     { id: "repair.shell-list", label: "Shell list", icon: List, status: "ready", run: () => void shellList(), parent: "repair.status", hint: "Open the shell list for the part being repaired." },
   ]),
   ...group("repair", "Select", [
-    { id: "repair.select-primitive", label: "Primitive", icon: Shapes, status: "ready", run: pickTool("area"), repairActive: toolIs("area"), hint: "Drag a rectangle anywhere to select the triangles facing you." },
-    { id: "repair.select-triangle", label: "Triangle", icon: Triangle, status: "ready", run: pickTool("triangle"), repairActive: toolIs("triangle"), hint: "Click to select single triangles." },
-    { id: "repair.select-surface", label: "Surface", icon: VectorSquare, status: "ready", run: pickTool("surface"), repairActive: toolIs("surface"), hint: "Click to select a surface: the triangles around it up to the View tab's tolerance angle." },
-    { id: "repair.select-brush", label: "Brush", icon: Brush, status: "ready", run: pickTool("brush"), repairActive: toolIs("brush"), hint: "Drag across the part to select the triangles under the pointer." },
-    { id: "repair.select-shell", label: "Shell", icon: Cuboid, status: "ready", run: pickTool("shell"), repairActive: toolIs("shell"), hint: "Click to select a whole shell." },
-    { id: "repair.select-all", label: "All", icon: SquareCheckBig, status: "ready", run: selectAll, hint: "Select every triangle." },
-    { id: "repair.select-none", label: "None", icon: SquareX, status: "ready", run: selectNone, shortcut: "Esc", hint: "Clear the triangle selection." },
+    { id: "repair.select-primitive", label: "Primitive", icon: Shapes, status: "ready", ...BIG, run: pickTool("area"), repairActive: toolIs("area"), hint: "Drag a rectangle anywhere to select the triangles facing you." },
+    { id: "repair.select-triangle", label: "Triangle", icon: Triangle, status: "ready", ...BIG, shortcut: "F5", run: pickTool("triangle"), repairActive: toolIs("triangle"), hint: "Click to select single triangles." },
+    { id: "repair.select-surface", label: "Surface", icon: VectorSquare, status: "ready", ...BIG, shortcut: "F6", run: pickTool("surface"), repairActive: toolIs("surface"), hint: "Click to select a surface: the triangles around it up to the View tab's tolerance angle." },
+    { id: "repair.select-brush", label: "Brush", icon: Brush, status: "ready", ...BIG, run: pickTool("brush"), repairActive: toolIs("brush"), hint: "Drag across the part to select the triangles under the pointer." },
+    { id: "repair.select-shell", label: "Shell", icon: Cuboid, status: "ready", ...BIG, shortcut: "F7", run: pickTool("shell"), repairActive: toolIs("shell"), hint: "Click to select a whole shell." },
+    { id: "repair.select-all", label: "All", icon: SquareCheckBig, status: "ready", ...BIG, run: selectAll, hint: "Select every triangle." },
+    { id: "repair.select-none", label: "None", icon: SquareX, status: "ready", ...BIG, run: selectNone, shortcut: "F8", hint: "Clear the triangle selection." },
     { id: "repair.select-overlap", label: "Overlap", icon: Layers2, status: "ready", run: () => void findOverlaps(), hint: "Select the triangles that cross or repeat others, over the whole part." },
     { id: "repair.select-toggle", label: "Toggle", icon: ToggleLeft, status: "ready", run: invertSelection, hint: "Select the unselected triangles and deselect the selected ones." },
     { id: "repair.select-advanced", label: "Advanced", icon: SlidersHorizontal, status: "ready" },
@@ -1130,9 +1335,13 @@ export const FEATURES: Feature[] = [
     { id: "repair.hide-triangles", label: "Hide selected triangles", icon: EyeOff, status: "ready", run: () => void hideTriangles(), parent: "repair.select-advanced", hint: "Hide the selected triangles, or show them all again." },
   ]),
   ...group("repair", "Refine mesh", [
-    { id: "repair.z-comp", label: "Z-comp", icon: ChevronsDownUp, status: "ready", run: () => openManipulate("zcomp"), hint: "Move the surfaces facing down up a little, to make up for a printer that cures too deep." },
-    { id: "repair.remesh", label: "Remesh", icon: LayoutGrid, status: "ready", run: () => openManipulate("remesh"), hint: "Rebuild the working copy, or the selected triangles, with new, even triangles." },
-    { id: "repair.offset", label: "Offset", icon: Expand, status: "ready", run: () => openManipulate("offset"), hint: "Move the selected triangles along their normals." },
+    { id: "repair.refine-mesh", label: "Refine mesh", icon: Grid3x3, status: "ready", ...BIG, hint: "Use fewer, more or smoother triangles." },
+    { id: "repair.reduce", ...REDUCE, parent: "repair.refine-mesh" },
+    { id: "repair.refine", ...REFINE, parent: "repair.refine-mesh" },
+    { id: "repair.smooth", ...SMOOTH, parent: "repair.refine-mesh" },
+    { id: "repair.z-comp", ...Z_COMP },
+    { id: "repair.remesh", ...REMESH },
+    { id: "repair.offset", ...OFFSET },
     { id: "repair.join-contours", label: "Join contours", icon: Waypoints, status: "soon" },
     { id: "repair.close-freeform", label: "Close freeform holes", icon: CircleDashed, status: "soon" },
     { id: "repair.split-non-manifold", label: "Split non-manifold edges", icon: Unlink2, status: "ready", run: repairAction("split_non_manifold_edges"), hint: "Separate edges shared by more than two triangles." },
@@ -1150,14 +1359,14 @@ export const FEATURES: Feature[] = [
     { id: "repair.flip-selected", label: "Flip selected", icon: RefreshCcw, status: "ready", run: flipTriangles, needsTriangles: true, hint: "Turn the selected triangles to face the other way." },
     { id: "repair.move-nodes", label: "Move nodes", icon: Move, status: "ready", run: () => void moveNodes(), repairActive: editIs("move-nodes"), hint: "Drag a point of the surface; the triangles round it follow." },
     { id: "repair.cut-surfaces", label: "Cut surfaces", icon: PenLine, status: "ready", run: () => void cutSurfaces(), repairActive: editIs("cut"), hint: "Draw a line on the surface through clicked points and cut the surface open along it." },
-    { id: "repair.extrude", label: "Extrude surfaces", icon: ArrowBigUp, status: "ready", run: () => openManipulate("extrude"), hint: "Move the selected surface out or in, with new side walls or stretching the triangles round it." },
+    { id: "repair.extrude", ...EXTRUDE, label: "Extrude surfaces" },
     { id: "repair.extract", label: "Extract parts", icon: SquareArrowOutUpRight, status: "ready", hint: "Make a new part from the selected triangles." },
     { id: "repair.extract-copy", label: "Extract selected triangles as part", icon: SquareArrowOutUpRight, status: "ready", run: extractCopy, parent: "repair.extract", needsTriangles: true, hint: "Add the selected triangles as a new part and keep them here too." },
     { id: "repair.extract-separate", label: "Separate selection as part", icon: PackageOpen, status: "ready", run: extractSeparate, parent: "repair.extract", needsTriangles: true, hint: "Move the selected triangles out into a new part." },
     { id: "repair.extract-shells", label: "Selected shells to new part", icon: PackageOpen, status: "ready", run: () => void extractSelectedShells(), parent: "repair.extract", hint: "Copy the shells the selected triangles belong to into a new part." },
   ]),
   ...group("repair", "Zoom to", [
-    { id: "repair.zoom-part", label: "Part", icon: ScanSearch, status: "ready", run: zoomToPart, shortcut: "A", hint: "Fit the part in the view." },
+    { id: "repair.zoom-part", label: "Part", icon: ScanSearch, status: "ready", run: zoomToPart, hint: "Fit the part in the view." },
     { id: "repair.zoom-selected", label: "Selected", icon: Focus, status: "ready", run: zoomToTriangles, shortcut: "F", hint: "Fit the selected triangles in the view, or the part when none is selected." },
     { id: "repair.zoom-area", label: "Area", icon: ScanLine, status: "ready", run: viewTool("zoom-area"), viewTool: "zoom-area", hint: "Drag a rectangle in the view to zoom into it." },
   ]),
@@ -1167,19 +1376,21 @@ export const FEATURES: Feature[] = [
   ]),
 
   // Boolean operations (contextual tab, shown while the mode is open) -------------------------
+  ...editGroup("boolean", false),
   ...group("boolean", "Select", [
     { id: "boolean.select", label: "Select", icon: MousePointer2, status: "ready", run: pickBooleanTool("select"), booleanActive: booleanToolIs("select"), size: "large", hint: "Click a part to select it in its list." },
-    { id: "boolean.zoom-area", label: "Zoom to area", icon: ScanLine, status: "ready", run: pickBooleanTool("zoom-area"), booleanActive: booleanToolIs("zoom-area"), size: "large", hint: "Drag a rectangle in the view to zoom into it." },
   ]),
   ...group("boolean", "Zoom to", [
+    { id: "boolean.zoom-area", label: "Zoom to area", icon: ScanLine, status: "ready", run: pickBooleanTool("zoom-area"), booleanActive: booleanToolIs("zoom-area"), size: "large", hint: "Drag a rectangle in the view to zoom into it." },
     { id: "boolean.zoom-part", label: "Zoom to part", icon: ScanSearch, status: "ready", run: zoomToBooleanPart, size: "large", hint: "Fit the part selected in the lists in the view, or all of their parts when none is selected." },
   ]),
-  ...group("boolean", "Close", [
+  ...group("boolean", "Exit Boolean operations", [
     { id: "boolean.ok", label: "OK", icon: CheckCheck, status: "ready", run: acceptBoolean, size: "large", hint: "Add the result as a new part and leave Boolean operations." },
     { id: "boolean.close", label: "Close Boolean operations", icon: X, status: "ready", run: () => void closeBooleanMode(), size: "large", hint: "Leave Boolean operations without adding a result." },
   ]),
 
   // Measurement (contextual tab, shown in Measure mode) ---------------------------------------
+  ...editGroup("measure", false),
   ...group("measure", "New measurement", [
     ...MENU_GROUPS.flatMap((g): Entry[] => [
       { id: `measure.${g}`, label: GROUP_LABELS[g], icon: GROUP_ICONS[g], status: "ready", size: "large", measureActive: groupIs(g), hint: `Measurements that start from a ${GROUP_LABELS[g].toLowerCase()}.` },
@@ -1193,17 +1404,13 @@ export const FEATURES: Feature[] = [
   ]),
 
   // Part analysis (contextual tab, shown while an analysis is on show) ------------------------
-  ...group("analysis", "Edit", [
-    { id: "analysis.save", label: "Save project (.3mf)", icon: Save, status: "ready", run: saveProject, shortcut: mod("S"), hint: SAVE_HINT },
-    { id: "analysis.undo", label: "Undo", icon: Undo2, status: "ready", run: undo, dropdown: () => historyMenu("undo"), shortcut: mod("Z"), hint: "Undo the last change. The arrow lists the recent changes, to undo several at once." },
-    { id: "analysis.redo", label: "Redo", icon: Redo2, status: "ready", run: redo, dropdown: () => historyMenu("redo"), shortcut: mod("Shift+Z"), hint: "Redo the change you undid. The arrow lists the changes you can redo." },
-  ]),
+  ...editGroup("analysis", false),
   ...group("analysis", "Zoom to", [
     { id: "analysis.zoom-part", label: "Zoom to part", icon: ScanSearch, status: "ready", run: zoomToAnalysisPart, size: "large", hint: "Fit the analysed part in the view." },
     { id: "analysis.zoom-area", label: "Zoom to area", icon: ScanLine, status: "ready", run: viewTool("zoom-area"), viewTool: "zoom-area", size: "large", hint: "Drag a rectangle in the view to zoom into it." },
   ]),
   ...group("analysis", "Analyze", [
-    { id: "analysis.measure", label: "Measure", icon: Ruler, status: "ready", run: () => openMeasure(), size: "large", hint: MEASURE_HINT },
+    { id: "analysis.measure", ...MEASURE, ...BIG },
   ]),
   ...group("analysis", "Exit part analysis", [
     { id: "analysis.ok", label: "OK", icon: Check, status: "ready", run: closeAnalysisView, size: "large", hint: "Leave the analysis. It stays in the parts tree under its part." },
@@ -1212,9 +1419,9 @@ export const FEATURES: Feature[] = [
 
   // Label generation (contextual tab, shown while the mode is open) ---------------------------
   ...group("label", "Edit", [
-    { id: "label.save", label: "Save project (.3mf)", icon: Save, status: "ready", run: saveProject, hint: `${SAVE_HINT} Labels not yet applied are not saved.` },
-    { id: "label.undo", label: "Undo", icon: Undo2, status: "ready", run: undo, dropdown: () => historyMenu("undo"), hint: "Undo the last change to the labels. The arrow lists the recent changes." },
-    { id: "label.redo", label: "Redo", icon: Redo2, status: "ready", run: redo, dropdown: () => historyMenu("redo"), hint: "Redo the change you undid." },
+    { id: "label.save", label: "Save", shortcut: mod("S"), icon: Save, status: "ready", run: saveProject, hint: `${SAVE_HINT} Labels not yet applied are not saved.` },
+    { id: "label.undo", label: "Undo", shortcut: mod("Z"), icon: Undo2, status: "ready", run: undo, dropdown: () => historyMenu("undo"), hint: "Undo the last change to the labels. The arrow lists the recent changes." },
+    { id: "label.redo", label: "Redo", shortcut: IS_MAC ? mod("Shift+Z") : mod("Y"), icon: Redo2, status: "ready", run: redo, dropdown: () => historyMenu("redo"), hint: "Redo the change you undid." },
   ]),
   ...group("label", "Generate label", [
     { id: "label.select", label: "Select", icon: MousePointer2, status: "ready", run: () => pickLabelTool("select"), labelActive: (l) => l.session?.tool === "select", size: "large", hint: "Click a label to change it; drag its handles to move, size and turn it." },
@@ -1224,6 +1431,7 @@ export const FEATURES: Feature[] = [
     { id: "label.add-image", label: "Image", icon: Stamp, status: "ready", run: () => placeKind("image"), parent: "label.generate", labelActive: kindIs("image"), hint: LABEL_HINTS.image },
     { id: "label.add-tag", label: "Tag", icon: Tags, status: "ready", run: () => placeKind("tag"), parent: "label.generate", labelActive: kindIs("tag"), hint: LABEL_HINTS.tag },
     { id: "label.add-list", label: "Text from list", icon: ListOrdered, status: "ready", run: () => placeKind("list"), parent: "label.generate", labelActive: kindIs("list"), hint: LABEL_HINTS.list },
+    { id: "label.lua", ...soon("Generate Lua snippet", FileCode), ...BIG },
   ]),
   ...group("label", "Zoom to", [
     { id: "label.zoom-part", label: "Zoom to part", icon: ScanSearch, status: "ready", run: zoomToLabelPart, size: "large", hint: "Fit the part being labelled in the view." },
@@ -1235,6 +1443,31 @@ export const FEATURES: Feature[] = [
     { id: "label.close", label: "Close label generation", icon: X, status: "ready", run: () => void closeLabelMode(), size: "large", hint: "Leave without applying the labels." },
   ]),
 
+  // Mesh manipulation (contextual tab, shown while the Manipulate mesh panel is open on a part) --
+  ...editGroup("manipulate", false),
+  ...group("manipulate", "Manipulation", [
+    { id: "manipulate.shear", ...SHEAR, run: () => { closeManipulate(); openShear(); }, outsideRepair: undefined, ...BIG },
+    { id: "modify.extrude", ...EXTRUDE, ...BIG },
+    { id: "modify.distort", ...soon("Distort vertices", HandGrab), ...BIG },
+  ]),
+  ...group("manipulate", "Zoom to", [
+    { id: "manipulate.zoom-part", ...ZOOM_SELECTED, label: "Zoom to part", ...BIG },
+    { id: "manipulate.zoom-area", ...ZOOM_AREA, label: "Zoom to area", ...BIG },
+  ]),
+  ...group("manipulate", "Exit mesh manipulation", [
+    { id: "manipulate.apply", ...cmd("Apply to part", Check, () => void applyManipulate(), "Put the result into the part and leave Manipulate mesh."), ...BIG },
+    { id: "manipulate.close", ...cmd("Exit mesh manipulation", X, closeManipulate, "Leave without changing the part."), ...BIG },
+  ]),
+  ...group("manipulate", MORE, [
+    { id: "modify.reduce-triangles", ...REDUCE },
+    { id: "modify.smooth", ...cmd("Smooth", WavesHorizontal, () => openManipulate("smooth"), "Flatten rough surfaces without shrinking the part; sharp edges can stay sharp.") },
+    { id: "modify.refine", ...cmd("Refine", Grid3x3, () => openManipulate("refine"), "Split triangles until no edge is longer than a length you set.") },
+    { id: "modify.remesh", ...REMESH },
+    { id: "modify.offset-surface", ...OFFSET, label: "Offset selected surface" },
+    { id: "modify.offset-holes", ...OFFSET_HOLES },
+    { id: "modify.surface-pattern", ...soon("Generate surface structure", Grid2x2) },
+  ]),
+
   // Part library (contextual tab, shown while the library is open) -----------------------------
   ...group("library", "Create", [
     { id: "library.create", label: "Create part", icon: PackagePlus, status: "ready", run: () => void createPart(), size: "large", hint: "Add the part on the middle of the platform (or, made from the selection, where it is), and close the library." },
@@ -1243,88 +1476,70 @@ export const FEATURES: Feature[] = [
     { id: "library.cancel", label: "Cancel", icon: X, status: "ready", run: closePartLibrary, size: "large", hint: "Close the part library without adding a part." },
   ]),
 
-  // Repair context menu (right-click on the working copy), top to bottom ----------------------
-  ...group("repair-context", "This triangle", [
+  // Repair context menu (right-click on the working copy), top to bottom: the reference's entries, then ours ---
+  ...group("repair-context", "Selection", [
     { id: "repair-ctx.add-triangle", label: "Add this triangle to selection", icon: Triangle, status: "ready", run: addUnderCursor("triangle"), underCursor: true, hint: "Add the triangle under the cursor to the selection." },
     { id: "repair-ctx.add-surface", label: "Add this surface to selection", icon: VectorSquare, status: "ready", run: addUnderCursor("surface"), underCursor: true, hint: "Add the surface under the cursor to the selection, up to the View tab's tolerance angle." },
     { id: "repair-ctx.add-shell", label: "Add this shell to selection", icon: Cuboid, status: "ready", run: addUnderCursor("shell"), underCursor: true, hint: "Add the shell under the cursor to the selection." },
-  ]),
-  ...group("repair-context", "Selection", [
+    { id: "repair-ctx.drop-triangle", label: "Remove this triangle from selection", icon: Triangle, status: "ready", run: dropUnderCursor("triangle"), underCursor: true, needsTriangles: true, hint: "Take the triangle under the cursor out of the selection." },
+    { id: "repair-ctx.drop-surface", label: "Remove this surface from selection", icon: VectorSquare, status: "ready", run: dropUnderCursor("surface"), underCursor: true, needsTriangles: true, hint: "Take the surface under the cursor out of the selection." },
+    { id: "repair-ctx.drop-shell", label: "Remove this shell from selection", icon: Cuboid, status: "ready", run: dropUnderCursor("shell"), underCursor: true, needsTriangles: true, hint: "Take the shell under the cursor out of the selection." },
     { id: "repair-ctx.expand", label: "Expand selection", icon: SquarePlus, status: "ready", run: expandSelection, shortcut: "=", needsTriangles: true, hint: "Add every triangle that shares a corner with the selection." },
     { id: "repair-ctx.shrink", label: "Shrink selection", icon: SquareMinus, status: "ready", run: shrinkSelection, shortcut: "-", needsTriangles: true, hint: "Drop the selected triangles that share a corner with an unselected one." },
-    { id: "repair-ctx.select-criteria", label: "Select damaged triangles", icon: ListFilter, status: "ready", run: () => void selectByCriteria(), hint: "Select every damaged triangle." },
-    { id: "repair-ctx.hide-triangles", label: "Hide selected triangles", icon: EyeOff, status: "ready", run: () => void hideTriangles(), hint: "Hide the selected triangles, or show them all again." },
   ]),
   ...group("repair-context", "Mesh", [
-    { id: "repair-ctx.reduce", label: "Reduce triangles", icon: Minimize2, status: "ready", run: () => openManipulate("reduce"), hint: "Open Manipulate mesh on the working copy: reduce, smooth or refine the selected triangles or all of them." },
-    { id: "repair-ctx.refine", label: "Refine triangle mesh", icon: Grid3x3, status: "ready", run: () => void refineTriangles(), hint: "Split each selected triangle, or every triangle, into four." },
-    { id: "repair-ctx.insert-point", label: "Add point", icon: Plus, status: "ready", run: () => void addPoint(), needsTriangles: true, hint: "Add a point in the middle of each selected triangle." },
-    { id: "repair-ctx.smooth", label: "Smooth triangles", icon: WavesHorizontal, status: "ready", run: repairAction("smooth_triangles"), hint: "Move each point inside the selection, or of the whole part, to the average of its neighbours." },
-    { id: "repair-ctx.z-compensation", label: "Z-compensation", icon: ChevronsDownUp, status: "ready", run: () => openManipulate("zcomp"), hint: "Move the surfaces facing down up a little, to make up for a printer that cures too deep." },
-    { id: "repair-ctx.remesh", label: "Remesh", icon: LayoutGrid, status: "ready", run: () => openManipulate("remesh"), hint: "Rebuild the working copy, or the selected triangles, with new, even triangles." },
-    { id: "repair-ctx.offset", label: "Offset selection", icon: Expand, status: "ready", run: () => openManipulate("offset"), hint: "Move the selected triangles along their normals." },
+    { id: "repair-ctx.reduce", ...REDUCE },
+    { id: "repair-ctx.refine", ...REFINE },
+    { id: "repair-ctx.smooth", ...SMOOTH },
+    { id: "repair-ctx.z-compensation", ...Z_COMP, label: "Z-compensation" },
+    { id: "repair-ctx.remesh", ...REMESH },
+    { id: "repair-ctx.offset", ...OFFSET, label: "Offset selection" },
   ]),
   ...group("repair-context", "Holes", [
     { id: "repair-ctx.close-trivial", label: "Close trivial holes", icon: CircleSmall, status: "ready", run: repairAction("close_trivial_holes"), hint: "Fill holes bordered by 3 edges, or by 4 edges that are nearly flat." },
     { id: "repair-ctx.close-defined", label: "Close defined holes", icon: CircleDashed, status: "ready", run: repairAction("close_defined_holes"), needsTriangles: true, hint: "Fill the holes that border the selected triangles." },
     { id: "repair-ctx.close-all", label: "Close all holes", icon: CircleDot, status: "ready", run: repairAction("close_all_holes"), hint: "Fill every hole." },
-    { id: "repair-ctx.close-curved", label: "Close holes along the curvature", icon: Spline, status: "ready", run: () => void closeHolesCurved(), hint: "Fill the holes with patches that carry on the curve of the surface round them, flat holes too." },
-    { id: "repair-ctx.fill-three-edge", label: "Fill three-edge holes", icon: TriangleRight, status: "ready", run: () => void addTriangle(), hint: "Fill each hole bordered by three edges with one triangle; with none, close the trivial holes." },
-    { id: "repair-ctx.grow-band", label: "Grow a band from a hole edge", icon: CircleFadingPlus, status: "ready", run: () => void offsetHoleEdge(), hint: "Add a band of triangles along an open edge." },
-    { id: "repair-ctx.offset-holes", label: "Offset hole edges…", icon: CircleFadingPlus, status: "ready", run: () => openManipulate("holes"), hint: "Grow a band of new triangles from each hole's edge, as far as you set." },
-    { id: "repair-ctx.bridge-gap", label: "Bridge a gap", icon: Bridge, status: "soon" },
     { id: "repair-ctx.stitch", label: "Stitch triangles", icon: Link, status: "ready", run: repairAction("stitch_triangles"), hint: "Join open edges that lie within 0.010 mm, closing gaps and cracks." },
   ]),
   ...group("repair-context", "Clean up", [
-    { id: "repair-ctx.remove-duplicates", label: "Remove duplicate triangles", icon: CopyX, status: "ready", run: () => void removeDuplicateFaces(), hint: "Remove triangles that repeat the same three points." },
-    { id: "repair-ctx.remove-degenerate", label: "Collapse degenerate triangles", icon: TriangleDashed, status: "ready", run: () => void removeDegenerate(), hint: "Collapse triangles that have no area." },
-    { id: "repair-ctx.merge-points", label: "Merge duplicate points", icon: Dot, status: "ready", run: () => void mergeDuplicatePoints(), hint: "Merge points that sit on top of each other." },
-    { id: "repair-ctx.remove-tiny-shells", label: "Delete small shells", icon: Shrink, status: "ready", run: () => void removeTinyShells(), hint: "Delete shells that are too small to keep." },
-    { id: "repair-ctx.self-intersections", label: "Fix self-intersections", icon: SquaresIntersect, status: "ready", run: () => void fixSelfIntersections(), hint: "Remove triangles that cut through the part." },
-    { id: "repair-ctx.remove-problem-areas", label: "Cut out damaged areas", icon: Eraser, status: "ready", run: () => void removeProblemAreas(), hint: "Cut out the damaged parts of the surface." },
-    { id: "repair-ctx.wrap-surface", label: "Keep only the outer surface", icon: Package, status: "ready", run: () => void wrapSurface(), hint: "Replace the part with its outer surface." },
+    { id: "repair-ctx.detect-intersections", label: "Detect self-intersections", icon: ScanSearch, status: "ready", run: repairAction("detect_self_intersections"), hint: "Find the triangles that cut through the part and highlight them." },
+    { id: "repair-ctx.split-intersections", label: "Split off self-intersections", icon: Split, status: "ready", run: repairAction("split_off_self_intersections"), hint: "Cut the surface where it crosses itself." },
+    { id: "repair-ctx.self-intersections", label: "Remove self-intersections", icon: SquaresIntersect, status: "ready", run: () => void fixSelfIntersections(), hint: "Remove triangles that cut through the part." },
+    { id: "repair-ctx.wrap-surface", label: "Wrap part surface", icon: Package, status: "ready", run: () => void wrapSurface(), hint: "Replace the part with its outer surface." },
+    { id: "repair-ctx.remove-problem-areas", label: "Remove problem areas", icon: Eraser, status: "ready", run: () => void removeProblemAreas(), hint: "Cut out the damaged parts of the surface." },
   ]),
   ...group("repair-context", "Triangles", [
     { id: "repair-ctx.remove-selected", label: "Remove selected triangles", icon: Trash, status: "ready", run: removeTriangles, shortcut: "Del", needsTriangles: true, hint: "Delete the selected triangles." },
     { id: "repair-ctx.flip-selected", label: "Flip selected triangles", icon: RefreshCcw, status: "ready", run: flipTriangles, needsTriangles: true, hint: "Turn the selected triangles to face the other way." },
     { id: "repair-ctx.fix-flipped", label: "Fix flipped triangles", icon: ArrowDownUp, status: "ready", run: repairAction("fix_flipped_triangles"), hint: "Turn triangles that face the wrong way, then make each closed shell face outward." },
-    { id: "repair-ctx.invert-shells", label: "Turn inside-out shells", icon: IterationCcw, status: "ready", run: () => void invertShells(), hint: "Turn shells whose volume is negative." },
     { id: "repair-ctx.split-non-oriented", label: "Split non-oriented edges", icon: Unlink, status: "ready", run: repairAction("split_non_oriented_edges"), hint: "Separate edges whose two triangles face opposite ways." },
+    { id: "repair-ctx.remove-duplicates", label: "Remove double triangles", icon: CopyX, status: "ready", run: () => void removeDuplicateFaces(), hint: "Remove triangles that repeat the same three points." },
+    { id: "repair-ctx.remove-degenerate", label: "Remove degenerate faces", icon: TriangleDashed, status: "ready", run: () => void removeDegenerate(), hint: "Collapse triangles that have no area." },
   ]),
   ...group("repair-context", "Extract", [
     { id: "repair-ctx.extract-copy", label: "Extract selected triangles as part", icon: SquareArrowOutUpRight, status: "ready", run: extractCopy, needsTriangles: true, hint: "Add the selected triangles as a new part and keep them here too." },
     { id: "repair-ctx.extract-separate", label: "Separate selection as part", icon: PackageOpen, status: "ready", run: extractSeparate, needsTriangles: true, hint: "Move the selected triangles out into a new part." },
-    { id: "repair-ctx.extract-shells", label: "Selected shells to new part", icon: PackageOpen, status: "ready", run: () => void extractSelectedShells(), hint: "Copy the shells the selected triangles belong to into a new part." },
+    { id: "repair-ctx.extrude", ...EXTRUDE, label: "Extrude surfaces" },
+    { id: "repair-ctx.show-triangles", label: "Show hidden triangles", icon: Eye, status: "ready", run: showHidden, shortcut: "V", hint: "Show every triangle hidden in this repair again." },
+    { id: "repair-ctx.hide-triangles", label: "Hide triangles", icon: EyeOff, status: "ready", run: () => void hideTriangles(), shortcut: "I", needsTriangles: true, hint: "Hide the selected triangles from the view." },
   ]),
-];
-
-/** Part context menu, top to bottom. "-" is a separator. Ids refer to FEATURES. */
-export const CONTEXT_MENU: string[] = [
-  "context.export",
-  "-",
-  "context.copy",
-  "context.paste",
-  "context.duplicate",
-  "context.rename",
-  "context.repair",
-  "context.batch-repair",
-  "context.packing-settings",
-  "context.delete",
-  "-",
-  "context.centre-view",
-  "-",
-  "arrange.move",
-  "arrange.rotate",
-  "modify.scale",
-  "-",
-  "context.toggle-visible",
-  "context.toggle-transparent",
-  "context.hide-unselected",
-  "context.show-all",
-  "-",
-  "modify.split-shells",
-  "modify.merge-parts",
-  "modify.boolean",
+  ...group("repair-context", "tricky3D", [{ id: "repair-ctx.more", label: "More repairs", icon: Wrench, status: "ready", hint: "Repair tools tricky3D has besides the usual ones." }]),
+  ...group("repair-context", "Fill", moreRepairs([
+    { id: "repair-ctx.fill-cavities", label: "Fill cavities", icon: Droplet, status: "ready", run: repairAction("fill_cavities"), hint: "Fill the closed hollows inside the part." },
+    { id: "repair-ctx.close-curved", label: "Close holes along the curvature", icon: Spline, status: "ready", run: () => void closeHolesCurved(), hint: "Fill the holes with patches that carry on the curve of the surface round them, flat holes too." },
+    { id: "repair-ctx.fill-three-edge", label: "Fill three-edge holes", icon: TriangleRight, status: "ready", run: () => void addTriangle(), hint: "Fill each hole bordered by three edges with one triangle; with none, close the trivial holes." },
+    { id: "repair-ctx.grow-band", label: "Grow a band from a hole edge", icon: CircleFadingPlus, status: "ready", run: () => void offsetHoleEdge(), hint: "Add a band of triangles along an open edge." },
+    { id: "repair-ctx.offset-holes", ...OFFSET_HOLES, label: "Offset hole edges…" },
+    { id: "repair-ctx.bridge-gap", ...soon("Bridge a gap", Bridge) },
+  ])),
+  ...group("repair-context", "Points and shells", moreRepairs([
+    { id: "repair-ctx.select-criteria", label: "Select damaged triangles", icon: ListFilter, status: "ready", run: () => void selectByCriteria(), hint: "Select every damaged triangle." },
+    { id: "repair-ctx.insert-point", label: "Add point", icon: Plus, status: "ready", run: () => void addPoint(), needsTriangles: true, hint: "Add a point in the middle of each selected triangle." },
+    { id: "repair-ctx.merge-points", label: "Merge duplicate points", icon: Dot, status: "ready", run: () => void mergeDuplicatePoints(), hint: "Merge points that sit on top of each other." },
+    { id: "repair-ctx.remove-tiny-shells", label: "Delete small shells", icon: Shrink, status: "ready", run: () => void removeTinyShells(), hint: "Delete shells that are too small to keep." },
+    { id: "repair-ctx.invert-shells", label: "Turn inside-out shells", icon: IterationCcw, status: "ready", run: () => void invertShells(), hint: "Turn shells whose volume is negative." },
+    { id: "repair-ctx.extract-shells", label: "Selected shells to new part", icon: PackageOpen, status: "ready", run: () => void extractSelectedShells(), hint: "Copy the shells the selected triangles belong to into a new part." },
+  ])),
 ];
 
 const byId = new Map(FEATURES.map((f) => [f.id, f]));
@@ -1346,14 +1561,17 @@ export function isMenu(f: Feature): boolean {
   return childMap.has(f.id);
 }
 
-/** A menu row that opens a submenu: entries name it as their parent, or it builds its rows itself. */
+/**
+ * A row or button that opens a menu: entries name it as their parent, or it builds its rows itself. A menu with
+ * nothing but Soon entries is one Soon line instead, so nobody opens it for nothing.
+ */
 export function hasSubmenu(f: Feature): boolean {
-  return isMenu(f) || f.submenu !== undefined;
+  return (isMenu(f) || f.submenu !== undefined) && effectiveStatus(f) === "ready";
 }
 
 /** A menu is ready when at least one child is ready; anything else uses its own status. */
 export function effectiveStatus(f: Feature): FeatureStatus {
-  const kids = childrenOf(f.id);
+  const kids = f.submenu ? f.submenu().filter((r) => r !== "-") : childrenOf(f.id);
   if (kids.length === 0) return f.status;
   return kids.some((k) => effectiveStatus(k) === "ready") ? "ready" : "soon";
 }
@@ -1427,7 +1645,7 @@ export function runFeature(id: string) {
 
 /** The tabs whose entries only show in repair mode, and those of either mode. */
 const REPAIR_TABS: readonly TabId[] = ["repair", "repair-context"];
-const MODE_TABS: readonly TabId[] = [...REPAIR_TABS, "boolean", "library", "measure", "label"];
+const MODE_TABS: readonly TabId[] = [...REPAIR_TABS, "boolean", "manipulate", "library", "measure", "label"];
 
 /** Registry mistakes that would otherwise only show up by clicking around. Logged in development. */
 export function registryProblems(): string[] {
@@ -1445,16 +1663,13 @@ export function registryProblems(): string[] {
     if (f.measureActive && f.tab !== "measure") problems.push(`${f.id}: Measure state outside its tab`);
     if (f.labelActive && f.tab !== "label") problems.push(`${f.id}: label generation state outside its tab`);
     if (MODE_TABS.includes(f.tab) && f.outsideRepair) problems.push(`${f.id}: a mode's entry cannot be blocked in its mode`);
-    if (hasSubmenu(f)) {
+    if (isMenu(f) || f.submenu) {
       if (f.run) problems.push(`${f.id}: a menu cannot have run`);
       if (isMenu(f) && f.submenu) problems.push(`${f.id}: a menu builds its rows or has children, not both`);
       continue;
     }
     if (f.status === "ready" && !f.run) problems.push(`${f.id}: ready but has no run`);
     if (f.status === "soon" && f.run) problems.push(`${f.id}: soon but has a run`);
-  }
-  for (const id of CONTEXT_MENU) {
-    if (id !== "-" && !byId.has(id)) problems.push(`context menu: unknown id ${id}`);
   }
   return problems;
 }

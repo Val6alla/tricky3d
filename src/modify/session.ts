@@ -4,6 +4,7 @@
 // part; Show original, held, shows the part as it was; OK puts the result in as one undo step (in repair mode, one
 // inner step). Rust refuses a result that would open, turn or cross a sound part, and nothing changes then. Invert and
 // Invert negative shells run at once on the selected parts.
+import type { TabId } from "../features";
 import { create } from "zustand";
 import { closeAnalysisView } from "../analysis/session";
 import { CLOSE_BOOLEAN_FIRST, isBooleanOpen } from "../boolean/session";
@@ -19,7 +20,7 @@ import { maskToIds } from "../repair/selection";
 import { applyToolResult, enterRepair } from "../repair/session";
 import { useRepair } from "../repair/store";
 import { loadSetting, saveSetting, useStore, type MeshData, type Part, type Replacement } from "../store";
-import { toast } from "../ui";
+import { toast, useUi } from "../ui";
 import { runModify, type ModifyReply } from "./ipc";
 import { DEFAULT_SETTINGS, NEEDS_SELECTION, TAB_LABELS, TOOL_LABELS, type ModifyTab, type TabSettings, type ToolSettings } from "./types";
 
@@ -201,7 +202,23 @@ export function openManipulate(tab: ModifyTab): void {
     session: { target, tab, base, preview: null, showOriginal: false },
     settings: partSettings(m().settings, base),
   });
+  // On a part the Mesh manipulation tab opens; in repair mode the Repair tab stays.
+  const ui = useUi.getState();
+  if (target.kind === "part" && ui.ribbonTab !== "manipulate") {
+    tabBefore = ui.ribbonTab;
+    ui.setRibbonTab("manipulate");
+  }
 }
+
+/** The ribbon tab to go back to when the panel closes. */
+let tabBefore: TabId | null = null;
+
+useModify.subscribe((state, prev) => {
+  if (state.session || !prev.session) return;
+  const ui = useUi.getState();
+  if (ui.ribbonTab === "manipulate") ui.setRibbonTab(tabBefore ?? "modify");
+  tabBefore = null;
+});
 
 /** Leaves the panel; a result not applied with OK is dropped, and a run going is cancelled. */
 export function closeManipulate(): void {

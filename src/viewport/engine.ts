@@ -33,6 +33,7 @@ import { createBrackets } from "./brackets";
 import { createCameraMotion } from "./cameraMotion";
 import { applyView, createCameras, fitView, MIN_HALF_HEIGHT, PRESETS, rayFromCamera, readView, setAspect, zoomLimits, type ViewCamera, type ViewState } from "./cameras";
 import { createClipLayer } from "./clipping";
+import { createDepthReader } from "./depthReader";
 import { attachOptionDragPan, attachWheelNavigation, createControls } from "./controls";
 import { attachEditTools } from "./editTools";
 import { createGizmo } from "./gizmo";
@@ -460,7 +461,8 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
       sceneBox.union(workingBox);
     }
     sceneBox.getBoundingSphere(sceneSphere);
-    Object.assign(controls, zoomLimits(sceneSphere.radius));
+    const { minDistance, maxDistance, minZoom, maxZoom } = zoomLimits(sceneSphere.radius);
+    Object.assign(controls, { minDistance, maxDistance, minZoom, maxZoom });
   }
 
   function onStoreChange(s: AppState, prev: AppState) {
@@ -691,6 +693,15 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
     centreOn(point) {
       animateTo({ ...baseView(), target: new Vector3(point[0], point[1], point[2]) });
     },
+    zoomBy(factor) {
+      const view = baseView();
+      const limits = zoomLimits(sceneSphere.radius);
+      animateTo({ ...view, halfHeight: Math.min(limits.maxHalfHeight, Math.max(MIN_HALF_HEIGHT, view.halfHeight / factor)) });
+    },
+    holdView() {
+      const view = baseView();
+      return () => animateTo(view);
+    },
     viewDirection() {
       const d = camera.getWorldDirection(new Vector3());
       return [d.x, d.y, d.z];
@@ -802,7 +813,14 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
     },
     pickForMeasure,
   );
-  const detachWheel = attachWheelNavigation(host, controls, motion.cancel, IS_MAC);
+  const depthReader = createDepthReader(renderer);
+  /** The surface under a page point: in repair mode the working copy, else the parts drawn. */
+  function surfaceDepth(clientX: number, clientY: number): number | null {
+    const rect = canvas.getBoundingClientRect();
+    const targets = useRepair.getState().session && repair.group.visible ? [repair.surface] : parts.pickTargets();
+    return depthReader.depthAt(camera, targets, width, height, clientX - rect.left, clientY - rect.top);
+  }
+  const detachWheel = attachWheelNavigation(host, controls, motion.cancel, IS_MAC, surfaceDepth);
   const detachOptionPan = IS_MAC ? attachOptionDragPan(host, controls, () => gizmo.isActive()) : () => {};
   const unwatchPixelRatio = watchPixelRatio(resize);
   const resizeObserver = new ResizeObserver(resize);
@@ -818,6 +836,7 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
       resizeObserver.disconnect();
       unwatchPixelRatio();
       detachWheel();
+      depthReader.dispose();
       detachOptionPan();
       detachPicking();
       editTools.dispose();

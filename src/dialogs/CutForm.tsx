@@ -7,8 +7,7 @@ import { axisCutPlane, centreAlong, enabledCutPlanes, type AxisName, type PlaneC
 import type { CutOptions, CutPlane } from "../ops/types";
 import { useStore } from "../store";
 import { formatField, groupBox, MAX_MM, parseField, stepField } from "../transformTools";
-import { Dialog } from "./Dialog";
-import "./transform.css";
+import { ToolForm } from "./ToolForm";
 
 const AXES: { value: AxisName; label: string }[] = [
   { value: "x", label: "X" },
@@ -16,7 +15,7 @@ const AXES: { value: AxisName; label: string }[] = [
   { value: "z", label: "Z" },
 ];
 
-/** What the dialog's fields hold. */
+/** What the fields hold. */
 export interface CutFields {
   /** The clip plane picked in the list; only read while clip planes are on. */
   picked: ClipAxis | null;
@@ -40,11 +39,11 @@ export const defaultCutFields = (planes: readonly PlaneChoice[]): CutFields => (
 });
 
 export interface CutCheck {
-  /** What Execute runs; null keeps it disabled. */
+  /** What Cut runs; null keeps it disabled. */
   options: CutOptions | null;
   /** The plane to preview, also while a field below it is wrong. */
   plane: CutPlane | null;
-  /** Why Execute is disabled. Null when it is enabled, or when the plane list's own note says why. */
+  /** Why Cut is disabled. Null when it is enabled, or when the plane list's own note says why. */
   problem: string | null;
   /** The field the problem is in. */
   bad: "position" | "gap" | null;
@@ -54,7 +53,7 @@ export interface CutCheck {
 export const positionText = (f: CutFields, box: Bounds) => f.position ?? formatField(centreAlong(f.axis, box));
 
 /**
- * What Execute would run, or why it cannot. `planes` are the enabled clip planes: with any on, the cut
+ * What Cut would run, or why it cannot. `planes` are the enabled clip planes: with any on, the cut
  * uses the one picked; with none, the axis and position. `targets` is how many parts the scope gives.
  */
 export function checkCut(f: CutFields, planes: readonly PlaneChoice[], box: Bounds, scope: CutScope, targets: number): CutCheck {
@@ -78,8 +77,8 @@ export function checkCut(f: CutFields, planes: readonly PlaneChoice[], box: Boun
   return { options: { plane, scope, cap: f.cap, gap }, plane, problem: null, bad: null };
 }
 
-/** Cut button and the Cuts panel's Cut: the plane, which parts, capping and separation. Execute runs the cut. */
-export function CutDialog({ onClose }: { onClose(): void }) {
+/** The Plane cut tab: the plane, which parts, capping and separation. Cut runs it and leaves the tab open. */
+export function CutPanel() {
   const parts = useStore((s) => s.parts);
   const selection = useStore((s) => s.selection);
   const platform = useStore((s) => s.platform);
@@ -92,7 +91,7 @@ export function CutDialog({ onClose }: { onClose(): void }) {
   // cutTargets reads the store itself; parts and selection are listed so the targets follow it.
   const targets = useMemo(() => cutTargets(scope), [scope, parts, selection]);
   const box = useMemo(() => groupBox(targets) ?? scene, [targets, scene]);
-  return <CutForm planes={planes} box={box} scope={scope} targets={targets.length} onClose={onClose} />;
+  return <CutForm planes={planes} box={box} scope={scope} targets={targets.length} />;
 }
 
 export interface CutFormProps {
@@ -103,10 +102,9 @@ export interface CutFormProps {
   scope: CutScope;
   /** How many parts the cut would act on. */
   targets: number;
-  onClose(): void;
 }
 
-export function CutForm({ planes, box, scope, targets, onClose }: CutFormProps) {
+export function CutForm({ planes, box, scope, targets }: CutFormProps) {
   const [fields, setFields] = useState(() => defaultCutFields(planes));
   const check = checkCut(fields, planes, box, scope, targets);
   const titleId = useId();
@@ -119,13 +117,13 @@ export function CutForm({ planes, box, scope, targets, onClose }: CutFormProps) 
 
   const edit = (patch: Partial<CutFields>) => setFields((f) => ({ ...f, ...patch }));
 
-  // The position is what one usually changes; the Dialog would focus the Axis select above it.
+  // The position is what one usually changes.
   useEffect(() => {
     positionRef.current?.focus();
     positionRef.current?.select();
   }, []);
 
-  // The viewport previews the plane while the dialog is open, and drops it however the dialog closes.
+  // The viewport previews the plane while the tab is open, and drops it however the tab closes.
   // Keyed on the plane's numbers (planeKey stands for plane): checkCut builds a new object on every render.
   const plane = check.plane;
   const planeKey = plane ? `${plane.normal.join()} ${plane.offset}` : "";
@@ -136,7 +134,8 @@ export function CutForm({ planes, box, scope, targets, onClose }: CutFormProps) 
 
   function execute() {
     if (!check.options) return;
-    onClose();
+    // The next cut starts at the centre of what this one leaves selected.
+    edit({ position: null });
     void runCut(check.options);
   }
 
@@ -152,15 +151,7 @@ export function CutForm({ planes, box, scope, targets, onClose }: CutFormProps) 
   const describe = (field: CutCheck["bad"]) => (check.bad === field ? problemId : undefined);
 
   return (
-    <Dialog
-      title="Cut"
-      onClose={onClose}
-      onOk={execute}
-      okLabel="Execute"
-      okDisabled={!check.options}
-      className="dlg-cut"
-      backdropClassName="dlg-backdrop-aside"
-    >
+    <ToolForm onApply={execute} applyLabel="Cut" applyDisabled={!check.options}>
       <section className="dlg-section" aria-labelledby={titleId}>
         <h3 id={titleId} className="dlg-section-title">
           Plane
@@ -270,6 +261,6 @@ export function CutForm({ planes, box, scope, targets, onClose }: CutFormProps) 
             {check.problem}
           </p>
         ))}
-    </Dialog>
+    </ToolForm>
   );
 }

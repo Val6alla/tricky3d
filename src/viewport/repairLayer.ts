@@ -23,7 +23,7 @@ import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import type { Bounds } from "../mesh";
-import { edgeAdjacency, triangleNormals, type EdgeAdjacency } from "../repair/selection";
+import { edgeAdjacency, shellRegion, triangleNormals, type EdgeAdjacency } from "../repair/selection";
 import type { RepairState } from "../repair/store";
 import type { MeshData, Shading, Vec3 } from "../store";
 import type { ViewCamera } from "./cameras";
@@ -64,11 +64,16 @@ const ORDER = {
   edges: 8,
   halo: 9,
   line: 10,
+  piece: 60,
 };
+/** What is left of the working copy's opacity while a loose piece is on show. */
+const FADED = 0.15;
 
 type FillName = "changedLost" | "changedFilled" | "changedNew" | "slim" | "degenerate" | "inverted" | "intersecting" | "selected";
 
 export interface RepairLayer extends SceneLayer {
+  /** The working copy's surface, for the depth under the cursor. */
+  surface: Mesh;
   /**
    * Brings the drawing in line with the repair store: the session's working copy, selection and highlights, the
    * Status tab's switches and the View tab's slim faces. `color` is the repaired part's colour; `shading`
@@ -200,6 +205,16 @@ export function createRepairLayer(theme: VpTheme, parts: Pick<PartsLayer, "watch
     selected: fill("selected", theme.repairSelected),
   };
 
+  // Show piece: one loose piece, drawn last over a cleared depth buffer, so whatever stands in front leaves it in sight.
+  const piece = new Mesh(
+    empty,
+    new MeshStandardMaterial({ side: DoubleSide, flatShading: true, roughness: 0.8, metalness: 0, transparent: true, color: theme.cutPoint }),
+  );
+  piece.name = "loose piece";
+  piece.renderOrder = ORDER.piece;
+  piece.onBeforeRender = (renderer) => renderer.clearDepth();
+  let faded = false;
+
   /** A highlight over mesh edges, as thin lines on top of the wireframe. */
   const thinLines = (name: string, color: string) => {
     const lines = new LineSegments(empty, new LineBasicMaterial({ color, transparent: true, depthWrite: false }));
@@ -209,7 +224,7 @@ export function createRepairLayer(theme: VpTheme, parts: Pick<PartsLayer, "watch
   };
   const sharpLines = thinLines("sharp edges", theme.accent);
   const slimLines = thinLines("slim edges", theme.repairSlim);
-  const overlays = [...Object.values(fills), sharpLines, slimLines];
+  const overlays = [...Object.values(fills), piece, sharpLines, slimLines];
 
   const drawingBuffer = new Vector2();
   const nearest = new Vector3();
@@ -336,12 +351,25 @@ export function createRepairLayer(theme: VpTheme, parts: Pick<PartsLayer, "watch
     wire.material.color.set(wireOnly ? color : edgeColor);
     wire.material.opacity = wireOnly ? 1 : WIRE_OPACITY;
     fade.value = wireOnly ? 0 : 1;
+    if (faded && wireOnly) wire.material.opacity = FADED;
+  }
+
+  /** Fades the working copy while a loose piece is on show, or brings it back. */
+  function applyFade(on: boolean) {
+    faded = on;
+    for (const material of [front.material, back.material]) {
+      material.transparent = on;
+      material.opacity = on ? FADED : 1;
+      material.depthWrite = !on;
+      material.needsUpdate = true;
+    }
   }
 
   function applyTheme(t: VpTheme) {
     edgeColor = t.edge;
     if (!wireOnly) wire.material.color.set(t.edge);
     sharpLines.material.color.set(t.accent);
+    piece.material.color.set(t.cutPoint);
     fills.changedLost.material.color.set(t.changedLost);
     fills.changedFilled.material.color.set(t.changedFilled);
     fills.changedNew.material.color.set(t.changedNew);
@@ -374,6 +402,7 @@ export function createRepairLayer(theme: VpTheme, parts: Pick<PartsLayer, "watch
 
   return {
     group,
+    surface: front,
     applyTheme,
 
     sync(state, color, shading) {
@@ -402,7 +431,10 @@ export function createRepairLayer(theme: VpTheme, parts: Pick<PartsLayer, "watch
       step(view.surface, [hidden], () => applyHidden(view, hidden));
       step(front.material, [color], () => applyColors(color));
       step(front, [shading], () => (front.visible = back.visible = shading !== "wireframe"));
-      step(wire.material, [shading, color], () => applyWire(shading, color));
+      const loose = state.shownPiece === null ? undefined : session.shape?.loose[state.shownPiece];
+      step(piece.material, [loose !== undefined], () => applyFade(loose !== undefined));
+      step(piece, [loose], () => setIndex(piece, loose ? trianglesOf(indices, shellRegion(view.mesh, loose.triangle)) : null));
+      step(wire.material, [shading, color, loose !== undefined], () => applyWire(shading, color));
       step(fills.selected, [session.selection, hidden], () =>
         setIndex(fills.selected, session.selectedCount > 0 ? trianglesOfMask(indices, maskExcept(session.selection, hidden)) : null),
       );
@@ -458,7 +490,7 @@ export function createRepairLayer(theme: VpTheme, parts: Pick<PartsLayer, "watch
       nearest.subVectors(camera.position, sphere.center);
       if (nearest.lengthSq() > 0) nearest.setLength(Math.min(sphere.radius, nearest.length()));
       nearest.add(sphere.center);
-      wire.visible = current.widestSpacing / worldPerPixel(camera, nearest, height) > WIRE_FADE[0];
+      wire.visible = !faded && current.widestSpacing / worldPerPixel(camera, nearest, height) > WIRE_FADE[0];
     },
 
     bounds() {

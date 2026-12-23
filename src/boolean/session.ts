@@ -1,12 +1,12 @@
-// Boolean operations mode: entering and leaving, the two lists, the checks, the runs (Union, Difference,
-// Intersection), Cancel, OK and Repair first. UI code changes Boolean state only through these functions; the state
+// Boolean operations mode: entering and leaving, the two lists, the checks, the runs (Unify, Subtract,
+// Intersect), Cancel, OK and Repair first. UI code changes Boolean state only through these functions; the state
 // itself is in src/boolean/store.ts. The decisions are plain exported functions so tests run them without Tauri.
 //
 // The flow follows the reference tool: the selected parts start in the green list; the user moves the parts to
 // subtract or intersect with to the red list and picks an operation. Every input is checked first (closed and
 // oriented); a part that fails is named in the log with "Repair first", which runs Extended repair on it. The result
-// shows in the viewport in place of the inputs, and OK adds it as one undo step ("Union", "Difference",
-// "Intersection"), removing the originals unless that setting is off. Runs follow the rules of src/ops/meshOps.ts: one
+// shows in the viewport in place of the inputs, and OK adds it as one undo step ("Unify", "Subtract",
+// "Intersect"), removing the originals unless that setting is off. Runs follow the rules of src/ops/meshOps.ts: one
 // at a time, a cancelled or outdated run changes nothing, and nothing partial is ever added.
 import { isTauri } from "@tauri-apps/api/core";
 import { message } from "@tauri-apps/plugin-dialog";
@@ -54,7 +54,7 @@ import { nextJob } from "../jobs";
 export const CLOSE_BOOLEAN_FIRST = "Close Boolean operations first.";
 export const BOOLEAN_WORDS: OpWords = { verb: "combine", past: "combined" };
 export const CHECK_SUCCESSFUL = "Check successful: every part is closed and oriented.";
-export const NO_RESULT = "Run Union, Difference or Intersection first.";
+export const NO_RESULT = "Run Unify, Subtract or Intersect first.";
 export const REPAIR_FIRST_HINT = "Repair these parts first (Repair first runs Extended repair), then run the operation again.";
 export const DISCARD_QUESTION = "Discard the Boolean result?";
 /** The id the result is drawn with: never a part id (those are "part-1", "part-2"…). */
@@ -64,11 +64,13 @@ export const LOG_LINES = 200;
 /** Extended repair, run by Repair first (src-tauri/src/repair/defaults.rs EXTENDED_ID). */
 export const EXTENDED_SCRIPT = "builtin.extended";
 
-export const OP_NAMES: Record<BooleanOp, string> = { union: "Union", difference: "Difference", intersection: "Intersection" };
+export const OP_NAMES: Record<BooleanOp, string> = { union: "Unify", difference: "Subtract", intersection: "Intersect" };
+/** What each one makes, for the new part's name and the log. */
+const RESULT_NAMES: Record<BooleanOp, string> = { union: "Union", difference: "Difference", intersection: "Intersection" };
 
 /** Why `op` cannot run on lists of these sizes, or null when it can. */
 export function opProblem(op: BooleanOp, main: number, tool: number): string | null {
-  if (op === "union") return main + tool >= 2 ? null : "Union needs at least 2 parts in the lists.";
+  if (op === "union") return main + tool >= 2 ? null : "Unify needs at least 2 parts in the lists.";
   if (main === 0) return `${OP_NAMES[op]} needs at least one part in the green list.`;
   if (tool === 0) return `${OP_NAMES[op]} needs at least one part in the red list. Move a part there with the arrow button.`;
   return null;
@@ -77,7 +79,7 @@ export function opProblem(op: BooleanOp, main: number, tool: number): string | n
 /** The new part's name: "Union of A, B" for two parts, "Difference of 3 parts" for more (main list first). */
 export function booleanName(op: BooleanOp, names: readonly string[]): string {
   const of = names.length === 2 ? `${names[0]}, ${names[1]}` : names.length === 1 ? names[0] : `${names.length} parts`;
-  return `${OP_NAMES[op]} of ${of}`;
+  return `${RESULT_NAMES[op]} of ${of}`;
 }
 
 /** The log line for a part that fails the check: "Bracket is not closed: 4 holes." */
@@ -99,7 +101,7 @@ export function resultMessage(op: BooleanOp, measured: AnalyzedMesh): string {
   const { volume, triangles, shells } = measured.stats;
   const tris = `${formatCount(triangles)} ${triangles === 1 ? "triangle" : "triangles"}`;
   const shellText = `${formatCount(shells)} ${shells === 1 ? "shell" : "shells"}`;
-  return `${OP_NAMES[op]} ready: ${cm3(volume)} cm³, ${tris}, ${shellText}. Click OK to add it as a part.`;
+  return `${RESULT_NAMES[op]} ready: ${cm3(volume)} cm³, ${tris}, ${shellText}. Click OK to add it as a part.`;
 }
 
 export function noiseMessage(count: number, volume: number): string {
@@ -412,7 +414,7 @@ async function checksOf(parts: readonly Part[]): Promise<RepairCheck[]> {
 }
 
 /**
- * Union, Difference or Intersection: checks the parts, computes the result in the worker, then (when set) removes
+ * Unify, Subtract or Intersect: checks the parts, computes the result in the worker, then (when set) removes
  * degenerate faces in Rust and measures it, and shows it for OK. Every step logs; nothing changes in the parts.
  */
 export async function runBoolean(op: BooleanOp): Promise<void> {

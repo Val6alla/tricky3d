@@ -1,13 +1,13 @@
 //! The save dialog behind Export. Its type list holds every format tricky3D writes, always in the
-//! same order (`EXPORT_TYPES`), and the window names the type to select: the format of the file
-//! the parts came from, else STL.
+//! same order (`EXPORT_TYPES`), and the window names the type to select: the File type picked in
+//! Export's own options.
 //!
 //! On Windows Rust shows the system dialog itself, since the dialog plugin always selects the
 //! first type. A default extension makes the dialog add the selected type's extension to a name
 //! typed without one, and swap it when another type is picked, so the name the dialog returns is
 //! the file written; the system asks before replacing a file that is there, unless told not to
-//! (`confirm_replace`). Elsewhere the plugin shows it: the list is in the same order, but its first
-//! type is selected, the file name's extension decides, and the system always asks.
+//! (`confirm_replace`). Elsewhere the plugin shows it, which always selects the first type: the
+//! type to select goes first there, the file name's extension decides, and the system always asks.
 
 use std::path::{Path, PathBuf};
 
@@ -58,7 +58,7 @@ pub fn type_index(id: &str) -> usize {
         .unwrap_or(0)
 }
 
-/// The Export dialog for parts whose format is `format` (an extension), asking before it replaces
+/// The Export dialog that opens on the type `format` (an extension), asking before it replaces
 /// a file (commands::pick_export_file leaves that out for one file per part).
 pub fn export_request(
     title: String,
@@ -96,6 +96,16 @@ fn type_of(path: &Path, types: &[Filter], selected: usize) -> usize {
         .unwrap_or(selected)
 }
 
+/// The types with the one to select first and the others in their own order, for the plugin's dialog.
+#[cfg(any(test, not(windows)))]
+fn selected_first(types: &[Filter], selected: usize) -> impl Iterator<Item = &Filter> {
+    let rest = types
+        .iter()
+        .enumerate()
+        .filter(move |&(i, _)| i != selected);
+    types.get(selected).into_iter().chain(rest.map(|(_, f)| f))
+}
+
 /// Shows the dialog over `window` and waits until it closes: the file picked, or None when it was
 /// cancelled. Blocks, so call it off the main thread.
 pub fn show(window: &Window, request: &SaveRequest) -> Result<Option<Saved>, String> {
@@ -103,7 +113,7 @@ pub fn show(window: &Window, request: &SaveRequest) -> Result<Option<Saved>, Str
     #[cfg(windows)]
     let picked = windows_dialog::show(window, request, selected)?;
     #[cfg(not(windows))]
-    let picked = plugin_show(window, request);
+    let picked = plugin_show(window, request, selected);
     Ok(picked.map(|(path, chosen)| {
         let chosen = chosen.filter(|&i| i < request.types.len());
         let type_index = chosen.unwrap_or_else(|| type_of(&path, &request.types, selected));
@@ -113,7 +123,11 @@ pub fn show(window: &Window, request: &SaveRequest) -> Result<Option<Saved>, Str
 
 /// macOS and Linux: the dialog plugin, which selects its first type and reports none.
 #[cfg(not(windows))]
-fn plugin_show(window: &Window, request: &SaveRequest) -> Option<(PathBuf, Option<usize>)> {
+fn plugin_show(
+    window: &Window,
+    request: &SaveRequest,
+    selected: usize,
+) -> Option<(PathBuf, Option<usize>)> {
     use tauri_plugin_dialog::DialogExt;
 
     let mut dialog = window
@@ -121,7 +135,7 @@ fn plugin_show(window: &Window, request: &SaveRequest) -> Option<(PathBuf, Optio
         .file()
         .set_parent(window)
         .set_title(&request.title);
-    for filter in &request.types {
+    for filter in selected_first(&request.types, selected) {
         dialog = dialog.add_filter(&filter.name, &filter.extensions);
     }
     if let Some(folder) = &request.folder {
@@ -300,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn the_parts_own_format_is_selected_else_stl() {
+    fn the_format_asked_for_is_selected_else_stl() {
         for (format, want) in [
             ("stl", 0),
             ("3mf", 1),
@@ -319,6 +333,23 @@ mod tests {
                 "{format}"
             );
         }
+    }
+
+    #[test]
+    fn the_plugins_dialog_lists_the_type_to_select_first() {
+        let types = export_request("Export".into(), None, None, "obj").types;
+        let order = |selected| -> Vec<&str> {
+            selected_first(&types, selected)
+                .map(|f| f.extensions[0])
+                .collect()
+        };
+        assert_eq!(
+            order(2),
+            [
+                "obj", "stl", "3mf", "ply", "amf", "off", "wrl", "x3d", "3ds", "gts"
+            ]
+        );
+        assert_eq!(order(0), EXPORT_TYPES.map(|(ext, _)| ext));
     }
 
     #[test]
@@ -347,13 +378,13 @@ mod tests {
         assert_eq!(type_of(Path::new("/o/gun.txt"), &types, 5), 5);
     }
 
-    /// The real Windows dialog, set up but not shown: the type the part came in is selected, the
+    /// The real Windows dialog, set up but not shown: the type asked for is selected, the
     /// name and folder are filled in, and the system asks before replacing (one file) or leaves it
     /// to the window (one file per part). The folder goes in by its short 8.3 name and the dialog
     /// answers with the long one, so the two are compared as folders, not as text.
     #[cfg(windows)]
     #[test]
-    fn the_windows_dialog_selects_the_parts_format_and_asks_before_replacing() {
+    fn the_windows_dialog_selects_the_format_and_asks_before_replacing() {
         use windows::Win32::UI::Shell::{FOS_OVERWRITEPROMPT, SIGDN_FILESYSPATH};
 
         let root = crate::test_dir::temp_dir("save-dialog");

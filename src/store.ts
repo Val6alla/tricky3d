@@ -3,7 +3,8 @@ import { emptyHistory, pushEntry, redoStep, undoStep, type History, type Snapsho
 import { cachedProblemEdges, cachedStats, primeMeshCaches } from "./meshCache";
 import { boundsOf, IDENTITY, makeBox, translation, unionBounds } from "./mesh";
 import { IS_MAC, selectHint } from "./platform";
-import type { MeshStats } from "./io/ipc";
+import { EXPORT_TYPES } from "./io/exportTypes";
+import type { ExportType, MeshStats } from "./io/ipc";
 import type { Measurement } from "./measure/types";
 import type { PartAnalysis } from "./analysis/types";
 
@@ -83,8 +84,10 @@ export type GizmoMode = "combined" | "scale";
 /** What to do with "Place on platform?" when importing a file. */
 export type ImportPlacement = "ask" | "always" | "never";
 
-/** Export's options, remembered between runs: how STL is written, and where several parts go. */
+/** Export's options, remembered between runs: the file type, how STL is written, and where several parts go. */
 export interface ExportOptions {
+  /** The format, which is also the file's extension. STL until another one is picked. */
+  type: ExportType;
   stl: "binary" | "ascii";
   /** All parts in one file, one file per part named after it, or one file per shell (loose piece) of each part. */
   parts: "one-file" | "per-part" | "per-shell";
@@ -184,6 +187,7 @@ const HIDE_SOON_KEY = "tricky3d.hideSoon";
 const IMPORT_PLACEMENT_KEY = "tricky3d.importPlacement";
 const EXPORT_STL_KEY = "tricky3d.exportStl";
 const EXPORT_PARTS_KEY = "tricky3d.exportParts";
+const EXPORT_TYPE_KEY = "tricky3d.exportType";
 const IMPORT_UNITS_KEY = "tricky3d.importUnits";
 const IMPORT_OBJECTS_KEY = "tricky3d.importObjects";
 const AUTOSAVE_KEY = "tricky3d.autosaveMinutes";
@@ -213,10 +217,12 @@ function loadImportPlacement(): ImportPlacement {
   return value === "always" || value === "never" ? value : "ask";
 }
 
-/** The export options remembered from an earlier run; the default (binary STL, one file) for any missing or unknown. */
+/** The export options remembered from an earlier run; the default (STL, binary, one file) for any missing or unknown. */
 export function loadExportOptions(): ExportOptions {
   const parts = loadSetting(EXPORT_PARTS_KEY);
+  const type = loadSetting(EXPORT_TYPE_KEY);
   return {
+    type: EXPORT_TYPES.find((t) => t === type) ?? "stl",
     stl: loadSetting(EXPORT_STL_KEY) === "ascii" ? "ascii" : "binary",
     parts: parts === "per-part" || parts === "per-shell" ? parts : "one-file",
   };
@@ -774,9 +780,10 @@ export const useStore = create<AppState>()((set, get) => {
     },
 
     setExportOptions(options) {
+      saveSetting(EXPORT_TYPE_KEY, options.type);
       saveSetting(EXPORT_STL_KEY, options.stl);
       saveSetting(EXPORT_PARTS_KEY, options.parts);
-      set({ exportOptions: { stl: options.stl, parts: options.parts } });
+      set({ exportOptions: { type: options.type, stl: options.stl, parts: options.parts } });
     },
 
     setImportOptions(options) {

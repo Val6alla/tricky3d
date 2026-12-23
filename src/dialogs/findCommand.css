@@ -1,0 +1,47 @@
+.dlg-find {
+  width: 520px;
+}
+
+.find-list {
+  height: 320px;
+  overflow-y: auto;
+}
+
+.find-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  cursor: default;
+}
+
+.find-row.is-active {
+  background: var(--accent-soft);
+}
+
+.find-row svg {
+  flex: none;
+}
+
+.find-name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.find-name .soon-pill {
+  margin-left: 6px;
+}
+
+.find-path {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.find-key {
+  flex: none;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: var(--fs-sm);
+}

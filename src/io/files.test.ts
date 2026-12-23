@@ -15,8 +15,6 @@ import {
   exportedMessage,
   exportParts,
   exportTarget,
-  exportType,
-  EXPORT_TYPES,
   extensionOf,
   fileColor,
   fileName,
@@ -42,6 +40,7 @@ import {
   type ExportEnv,
   type ImportEnv,
 } from "./files";
+import { EXPORT_TYPES } from "./exportTypes";
 import type { EachResult, ExportPick, ImportResult, LoadedMesh } from "./ipc";
 
 describe("paths", () => {
@@ -160,18 +159,6 @@ describe("export and save dialogs", () => {
     });
     // Parts without a source of their own take the first one that has one.
     expect(exportDialogDefault([{ name: "Box" }, ...parts], "stl", "Untitled", null).defaultPath).toBe(String.raw`D:\Models\Kits\gun.stl`);
-  });
-
-  it("selects the original format in the Export dialog, else STL", () => {
-    // An imported STL exports as STL, an imported OBJ as OBJ, a Part library part (no file) as STL.
-    expect(exportType([{ source: String.raw`D:\Models\gun.stl` }])).toBe("stl");
-    expect(exportType(parts)).toBe("obj");
-    expect(exportType([{}])).toBe("stl");
-    expect(exportType([{ source: String.raw`C:\a\plate.3MF` }])).toBe("3mf");
-    expect(exportType([{ source: "/a/mesh.off" }])).toBe("off");
-    expect(exportType([{ source: "/a/scan.amf" }])).toBe("amf");
-    expect(exportType([{ source: "/a/scan.PLY" }])).toBe("ply");
-    expect(exportType([{ source: "/a/no-extension" }])).toBe("stl");
   });
 
   it("opens one file per part in the source folder with the first part's own name", () => {
@@ -704,7 +691,7 @@ describe("exportParts", () => {
     locked: false,
     ...(source ? { source } : {}),
   });
-  const binaryOneFile: ExportOptions = { stl: "binary", parts: "one-file" };
+  const binaryOneFile: ExportOptions = { type: "stl", stl: "binary", parts: "one-file" };
   const context = (options: ExportOptions = binaryOneFile) => ({ options, projectName: "Plate", lastFolder: String.raw`E:\Last\ `.trim() });
 
   /** A fake export whose dialogs answer as given; `existing` names files that are there until a write replaces them. */
@@ -726,11 +713,11 @@ describe("exportParts", () => {
     return env satisfies ExportEnv;
   }
 
-  it("asks for the options first, remembers them, and offers every type with the source format selected", async () => {
-    const env = fakeEnv({ options: { stl: "ascii", parts: "one-file" } });
+  it("asks for the options first, remembers them, and opens the Export dialog on the type picked", async () => {
+    const env = fakeEnv({ options: { type: "stl", stl: "ascii", parts: "one-file" } });
     const done = await exportParts([part("gun", String.raw`D:\Models\gun.stl`)], context(), env);
     expect(env.askOptions).toHaveBeenCalledWith(1, binaryOneFile, 1);
-    expect(env.remember).toHaveBeenCalledWith({ stl: "ascii", parts: "one-file" });
+    expect(env.remember).toHaveBeenCalledWith({ type: "stl", stl: "ascii", parts: "one-file" });
     // The source's own name and folder, so saving as is replaces it, which the system asks about (each: false).
     expect(env.pick).toHaveBeenCalledWith({
       title: "Export 1 part",
@@ -743,16 +730,33 @@ describe("exportParts", () => {
     expect(done).toEqual({ folder, files: ["gun.stl"] });
   });
 
-  it("selects OBJ for an imported OBJ and STL for a Part library part, and writes the type picked", async () => {
-    const obj = fakeEnv({});
-    await exportParts([part("gun - stand", String.raw`D:\Models\gun.obj`)], context(), obj);
-    expect(obj.pick.mock.calls[0][0].format).toBe("obj");
-    expect(obj.writeOne).toHaveBeenCalledWith(String.raw`D:\Models\gun.obj`, "obj", expect.any(Array));
+  it("writes a part that came from an .obj as .stl by default, and as .obj when OBJ is picked", async () => {
+    const parts = [part("gun - stand", String.raw`D:\Models\gun.obj`)];
+    const plain = fakeEnv({});
+    await exportParts(parts, context(), plain);
+    expect(plain.pick.mock.calls[0][0]).toMatchObject({ format: "stl", defaultPath: String.raw`D:\Models\gun.stl` });
+    expect(plain.writeOne).toHaveBeenCalledWith(String.raw`D:\Models\gun.stl`, "stl-binary", parts);
 
+    const obj = fakeEnv({ options: { ...binaryOneFile, type: "obj" } });
+    await exportParts(parts, context(), obj);
+    expect(obj.pick.mock.calls[0][0]).toMatchObject({ format: "obj", defaultPath: String.raw`D:\Models\gun.obj` });
+    expect(obj.writeOne).toHaveBeenCalledWith(String.raw`D:\Models\gun.obj`, "obj", parts);
+    expect(obj.remember).toHaveBeenCalledWith({ ...binaryOneFile, type: "obj" });
+  });
+
+  it("lets a known extension that was typed win over the type picked, for every type", async () => {
+    for (const type of EXPORT_TYPES) {
+      const env = fakeEnv({ options: { ...binaryOneFile, type }, pick: (format) => ({ path: "/out/gun.ply", format }) });
+      await exportParts([part("gun")], context(), env);
+      expect(env.pick.mock.calls[0][0].format).toBe(type);
+      expect(env.writeOne).toHaveBeenCalledWith("/out/gun.ply", "ply", expect.any(Array));
+    }
+  });
+
+  it("gives a name without an extension the type that was selected when the dialog closed", async () => {
     const library = fakeEnv({ pick: () => ({ path: String.raw`E:\Last\Gear wheel`, format: "ply" }) });
     await exportParts([part("Gear wheel")], context(), library);
     expect(library.pick.mock.calls[0][0]).toMatchObject({ format: "stl", defaultPath: String.raw`E:\Last\Gear wheel.stl` });
-    // A name without an extension takes the type that was selected when the dialog closed.
     expect(library.writeOne).toHaveBeenCalledWith(String.raw`E:\Last\Gear wheel.ply`, "ply", expect.any(Array));
   });
 
@@ -774,7 +778,7 @@ describe("exportParts", () => {
     expect(one.askOptions).toHaveBeenCalledWith(2, binaryOneFile, 2);
     expect(one.writeOne).toHaveBeenCalledWith(String.raw`D:\Models\gun.stl`, "stl-binary", parts);
     const single = fakeEnv({});
-    await exportParts([parts[0]], context({ stl: "binary", parts: "per-part" }), single);
+    await exportParts([parts[0]], context({ type: "stl", stl: "binary", parts: "per-part" }), single);
     expect(single.pick.mock.calls[0][0].each).toBe(false);
     expect(single.writeEach).not.toHaveBeenCalled();
   });
@@ -782,7 +786,7 @@ describe("exportParts", () => {
   it("writes one file per shell when asked, for one part too", async () => {
     const parts = [part("pair", String.raw`D:\Models\gun.stl`)];
     const env = fakeEnv({ pick: () => ({ path: String.raw`D:\Out\anything`, format: "stl" }) });
-    await exportParts(parts, context({ stl: "binary", parts: "per-shell" }), env);
+    await exportParts(parts, context({ type: "stl", stl: "binary", parts: "per-shell" }), env);
     expect(env.pick.mock.calls[0][0]).toMatchObject({ title: "Export 1 part, one file per shell", each: true });
     expect(env.writeEach).toHaveBeenCalledWith(String.raw`D:\Out\anything`, "stl-binary", false, parts, true);
     expect(env.writeOne).not.toHaveBeenCalled();
@@ -791,7 +795,7 @@ describe("exportParts", () => {
   it("writes one file per part in the folder picked, named after the parts", async () => {
     const parts = [part("barrel", String.raw`D:\Models\gun.stl`), part("stand", String.raw`D:\Models\gun.stl`)];
     const env = fakeEnv({ pick: () => ({ path: String.raw`D:\Out\anything`, format: "stl" }) });
-    const done = await exportParts(parts, context({ stl: "ascii", parts: "per-part" }), env);
+    const done = await exportParts(parts, context({ type: "stl", stl: "ascii", parts: "per-part" }), env);
     expect(env.pick.mock.calls[0][0]).toMatchObject({
       title: "Export 2 parts, one file each",
       each: true,
@@ -805,7 +809,7 @@ describe("exportParts", () => {
 
   it("never replaces a file of one file per part without asking", async () => {
     const parts = [part("barrel"), part("stand")];
-    const options: ExportOptions = { stl: "binary", parts: "per-part" };
+    const options: ExportOptions = { type: "stl", stl: "binary", parts: "per-part" };
     const pick = () => ({ path: "/out/x.stl", format: "stl" as const });
 
     const declined = fakeEnv({ pick, existing: ["stand.stl"], replace: false });
@@ -827,7 +831,7 @@ describe("exportParts", () => {
 });
 
 describe("new formats", () => {
-  it("reads VRML, X3D, 3DS and GTS by any of their extensions, and exports a gzipped VRML as VRML", () => {
+  it("reads VRML, X3D, 3DS and GTS by any of their extensions", () => {
     for (const [path, format] of [
       ["a.wrl", "wrl"],
       ["a.VRML", "wrl"],
@@ -841,8 +845,5 @@ describe("new formats", () => {
     ] as const) {
       expect([path, importFormatOf(path)]).toEqual([path, format]);
     }
-    expect(exportType([{ source: String.raw`D:\m\ship.wrz` }])).toBe("wrl");
-    expect(exportType([{ source: String.raw`D:\m\ship.x3dz` }])).toBe("x3d");
-    expect(exportType([{ source: String.raw`D:\m\ship.3ds` }])).toBe("3ds");
   });
 });

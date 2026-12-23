@@ -379,7 +379,7 @@ describe("gizmo tool around a command", () => {
     useStore.getState().setView({ alwaysShowGizmo: true });
   });
 
-  it("Move and Rotate pick the move and rotate gizmo, Scale the scale gizmo, and each opens its dialog", () => {
+  it("Move and Rotate pick the move and rotate gizmo, Scale the scale gizmo, and each opens its tab in the right panel", () => {
     useStore.getState().addParts([{ name: "cube", mesh: makeBox([10, 10, 10]) }]);
     const table: [TransformMode, GizmoMode][] = [
       ["translate", "combined"],
@@ -388,10 +388,10 @@ describe("gizmo tool around a command", () => {
     ];
     for (const [mode, gizmo] of table) {
       useStore.getState().setGizmoMode(null);
-      useUi.getState().closeDialog();
+      useUi.getState().setPanelTool(null);
       startTransform(mode);
       expect(useStore.getState().gizmoMode).toBe(gizmo);
-      expect(useUi.getState().dialog).toEqual({ kind: "transform", mode });
+      expect(useUi.getState().panelTool).toBe(mode);
     }
   });
 

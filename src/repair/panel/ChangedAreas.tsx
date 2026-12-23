@@ -2,9 +2,9 @@
 // (the shape check, src-tauri/src/repair/shape.rs), in one or two lines, with "Show changed areas" and the places.
 import { TriangleAlert } from "lucide-react";
 import { formatCount } from "../../info";
-import { viewport } from "../../viewport/api";
+import { togglePiece, zoomToBox } from "../pieces";
 import { useRepair } from "../store";
-import type { ShapeKind, ShapePlace } from "../types";
+import type { LoosePiece, ShapeKind, ShapePlace } from "../types";
 import { cx } from "./controls";
 
 /** Per kind: its name in the list, and its colour (repair.css). */
@@ -20,11 +20,13 @@ export function placeText(place: ShapePlace): string {
   return `${KINDS[place.kind].label} ${place.area.toFixed(2)} mm², ${place.distance.toFixed(2)} mm away`;
 }
 
-/** Zooms the view to a place, with a margin so a tiny one does not fill it edge to edge. */
 export function zoomToPlace(place: ShapePlace): void {
-  const [lo, hi] = place.bounds;
-  const pad = Math.max(0.5, ...[0, 1, 2].map((k) => (hi[k] - lo[k]) / 4));
-  viewport.zoomToBounds({ min: [lo[0] - pad, lo[1] - pad, lo[2] - pad], max: [hi[0] + pad, hi[1] + pad, hi[2] + pad] });
+  zoomToBox(place.bounds);
+}
+
+/** "3.00 × 4.00 × 20.00 mm, 240.00 mm³". */
+export function pieceText({ volume, bounds: [lo, hi] }: LoosePiece): string {
+  return `${[0, 1, 2].map((k) => (hi[k] - lo[k]).toFixed(2)).join(" × ")} mm, ${volume.toFixed(2)} mm³`;
 }
 
 const LEGEND = [
@@ -36,6 +38,7 @@ const LEGEND = [
 export function ChangedAreas() {
   const shape = useRepair((s) => s.session?.shape ?? null);
   const show = useRepair((s) => s.showChanged);
+  const shownPiece = useRepair((s) => s.shownPiece);
   const setShowChanged = useRepair((s) => s.setShowChanged);
   if (!shape) return null;
   const more = shape.placeCount - shape.places.length;
@@ -47,6 +50,21 @@ export function ChangedAreas() {
           {line}
         </p>
       ))}
+      {shape.loose.length > 0 && (
+        <ul className="rp-places rp-pieces" aria-label="Pieces that came loose">
+          {shape.loose.map((piece, i) => (
+            <li key={i}>
+              <span>
+                <span className="rp-swatch rp-swatch-piece" aria-hidden="true" />
+                {pieceText(piece)}
+              </span>
+              <button type="button" className="clip-btn" aria-pressed={shownPiece === i} title="Zoom to this piece and colour it; click again to go back" onClick={() => togglePiece(i)}>
+                Show piece
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       <label className="clip-check rp-check" title="Colour every place that moved more than 0.05 mm, and list them">
         <input type="checkbox" checked={show} onChange={(e) => setShowChanged(e.target.checked)} />
         Show changed areas

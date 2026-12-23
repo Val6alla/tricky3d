@@ -4,8 +4,8 @@ import {
   activate,
   blockedReason,
   effectiveStatus,
+  hasSubmenu,
   hoverHintFor,
-  isMenu,
   ribbonTabs,
   shownTab,
   tooltipFor,
@@ -13,6 +13,7 @@ import {
   type RibbonTab,
   type TabId,
 } from "../features";
+import { refreshRecent } from "../io/recent";
 import { submenuEntries, type MenuEntry } from "../menus/entries";
 import { Menu } from "../menus/Menu";
 import { shownAnalysis, useAnalysis } from "../analysis/session";
@@ -20,10 +21,11 @@ import { useBoolean } from "../boolean/store";
 import { useLibrary } from "../library/store";
 import { useMeasure } from "../measure/store";
 import { useLabel } from "../label/store";
+import { useModify } from "../modify/session";
 import { useRepair } from "../repair/store";
 import { useStore } from "../store";
 import { useUi } from "../ui";
-import { FileMenu } from "./FileMenu";
+import { TabMenu } from "./TabMenu";
 import { collapsedGroups, groupsFor, type RibbonGroup } from "./layout";
 import "./ribbon.css";
 
@@ -44,7 +46,8 @@ export function Ribbon() {
   const labelOpen = useLabel((l) => l.session !== null);
   const shown = useAnalysis((a) => a.shown);
   const analysisOpen = useStore((s) => shownAnalysis(shown, s.parts) !== null);
-  const tabs = ribbonTabs(repairing, booleanOpen, libraryOpen, measureOpen, labelOpen, analysisOpen);
+  const manipulating = useModify((m) => m.session?.target.kind === "part");
+  const tabs = ribbonTabs(repairing, booleanOpen, libraryOpen, measureOpen, labelOpen, analysisOpen, manipulating);
   const tab = shownTab(selected, tabs);
   const groups = useMemo(() => groupsFor(tab, hideSoon), [tab, hideSoon]);
   const { stripRef, collapsed } = useCollapsedGroups(groups);
@@ -52,9 +55,15 @@ export function Ribbon() {
   return (
     <header className="ribbon">
       <div className="rb-tabbar">
-        <FileMenu />
+        {/* Recent files' submenu shows the list as Rust has it now. */}
+        <TabMenu tab="file" label="File" strong onOpen={() => void refreshRecent()} />
         <span className="rb-tabbar-sep" aria-hidden />
-        <TabList tabs={tabs} tab={tab} />
+        <TabList tabs={tabs.filter((t) => !t.contextual)} tab={tab} />
+        <TabMenu tab="view" label="View" />
+        <TabList tabs={tabs.filter((t) => t.contextual)} tab={tab} label="Open tool" />
+        <span className="rb-tabbar-end" />
+        <TabMenu tab="settings" label="Settings" />
+        <TabMenu tab="help" label="Help" />
       </div>
       <div
         key={tab}
@@ -79,9 +88,7 @@ export function Ribbon() {
                   </div>
                 ))}
               </div>
-              <div className="rb-group-label" aria-hidden>
-                {g.name}
-              </div>
+              <GroupCaption group={g} />
             </section>
           ),
         )}
@@ -90,23 +97,54 @@ export function Ribbon() {
   );
 }
 
+/** The line under a group: its name, a button that opens the Edit menu, or nothing under a lone button of that name. */
+function GroupCaption({ group }: { group: RibbonGroup }) {
+  const [menuAt, setMenuAt] = useState<HTMLElement | null>(null);
+  const { caption, entries, name } = group;
+  if (!caption) {
+    return (
+      <div className="rb-group-label" aria-hidden>
+        {entries.length === 1 && entries[0].label === name ? "" : name}
+      </div>
+    );
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className={cx("rb-group-label", "rb-group-menu", menuAt !== null && "is-open")}
+        aria-haspopup="menu"
+        aria-expanded={menuAt !== null}
+        title={tooltipFor(caption)}
+        onClick={(e) => setMenuAt(menuAt ? null : e.currentTarget)}
+      >
+        {name}
+        <ChevronDown size={11} aria-hidden />
+      </button>
+      {menuAt && <Menu entries={submenuEntries(caption.id)} anchor={{ el: menuAt }} label={name} onClose={() => setMenuAt(null)} />}
+    </>
+  );
+}
+
 const selectTab = (id: TabId) => useUi.getState().setRibbonTab(id);
 
 /** The tab buttons, `tab` selected. A contextual tab comes after a separator, tinted and with its icon. */
-export function TabList({ tabs, tab }: { tabs: readonly RibbonTab[]; tab: TabId }) {
+export function TabList({ tabs, tab, label = "Ribbon" }: { tabs: readonly RibbonTab[]; tab: TabId; label?: string }) {
   // Arrow keys move between tabs, as in any tab list.
   function onTabKey(e: KeyboardEvent<HTMLDivElement>) {
     const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
     if (step === 0) return;
     e.preventDefault();
+    if (tabs.length === 0) return;
     const i = tabs.findIndex((t) => t.id === tab);
     const next = tabs[(i + step + tabs.length) % tabs.length].id;
     selectTab(next);
     document.getElementById(`rb-tab-${next}`)?.focus();
   }
 
+  if (tabs.length === 0) return null;
   return (
-    <div className="rb-tablist" role="tablist" aria-label="Ribbon" onKeyDown={onTabKey}>
+    <div className="rb-tablist" role="tablist" aria-label={label} onKeyDown={onTabKey}>
       {tabs.map(({ id, label, contextual, icon: Icon }) => (
         <Fragment key={id}>
           {contextual && <span className="rb-tabbar-sep" aria-hidden />}
@@ -196,7 +234,7 @@ export function RibbonButton({ f, entries }: { f: Feature; entries?: MenuEntry[]
   const blocked = useRepair((r) => blockedReason(f, r, null, booleanOpen));
   const [menuAt, setMenuAt] = useState<HTMLElement | null>(null);
   const soon = effectiveStatus(f) === "soon";
-  const submenu = entries !== undefined || isMenu(f);
+  const submenu = entries !== undefined || hasSubmenu(f);
   const large = f.size === "large";
   const toggle =
     f.isActive !== undefined || f.repairActive !== undefined || f.booleanActive !== undefined || f.viewTool !== undefined || f.measureActive !== undefined || f.labelActive !== undefined;
@@ -210,6 +248,7 @@ export function RibbonButton({ f, entries }: { f: Feature; entries?: MenuEntry[]
         className={cx(
           "rb-btn",
           large ? "rb-large" : "rb-small",
+          large && f.label.length > 20 && "is-wide",
           soon && "is-soon",
           blocked !== null && "is-disabled",
           pressed && "is-active",
@@ -226,7 +265,7 @@ export function RibbonButton({ f, entries }: { f: Feature; entries?: MenuEntry[]
             setMenuAt(null);
             return;
           }
-          // Runs a button, and toasts for any Soon or blocked one; a Soon menu still opens so its plans can be read.
+          // Runs a button, and toasts for any Soon or blocked one.
           activate(f);
           if (submenu) setMenuAt(e.currentTarget);
         }}

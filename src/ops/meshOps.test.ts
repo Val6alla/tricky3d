@@ -603,7 +603,7 @@ describe("operations", () => {
     expect(manifold.manifoldSplit).not.toHaveBeenCalled();
   });
 
-  it("open the Cut dialog only when the panel's scope has parts", () => {
+  it("open the Plane cut panel only when the panel's scope has parts", () => {
     useClip.getState().setCutScope("all");
     openCutDialog();
     expect(toasts()).toEqual(["There are no parts to cut."]);
@@ -612,10 +612,10 @@ describe("operations", () => {
     useClip.getState().setCutScope("selected");
     openCutDialog();
     expect(lastToast()).toBe("Select the parts to cut first.");
-    expect(useUi.getState().dialog).toBeNull();
+    expect(useUi.getState().panelTool).toBeNull();
     useClip.getState().setCutScope("all");
     openCutDialog();
-    expect(useUi.getState().dialog).toEqual({ kind: "cut" });
+    expect(useUi.getState().panelTool).toBe("cut");
   });
 
   it("are wired into the feature registry", () => {

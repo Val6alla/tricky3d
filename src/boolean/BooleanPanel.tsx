@@ -1,6 +1,6 @@
 // Boolean operations' part of the right panel, under the Clip planes section: the green list (main parts, kept) and
 // the red list (parts to subtract or intersect with) side by side with the arrow buttons between them, the log, the
-// settings, and Union, Difference, Intersection and Cancel fixed at the bottom.
+// settings, and Unify, Subtract, Intersect and Cancel fixed at the bottom.
 import { useEffect, useId, useRef } from "react";
 import { ArrowLeft, ArrowRight, Wrench } from "lucide-react";
 import { NumberField } from "../repair/panel/controls";
@@ -68,13 +68,13 @@ export function BooleanPanel() {
       </div>
       <div className="rp-footer bp-footer">
         <button type="button" className="clip-btn" disabled={running} title="Fuse every part in both lists" onClick={() => void runBoolean("union")}>
-          Union
+          Unify
         </button>
         <button type="button" className="clip-btn" disabled={running} title="Subtract the red parts from the green parts" onClick={() => void runBoolean("difference")}>
-          Difference
+          Subtract
         </button>
         <button type="button" className="clip-btn" disabled={running} title="Keep only the volume the green and red parts share" onClick={() => void runBoolean("intersection")}>
-          Intersection
+          Intersect
         </button>
         <button
           type="button"

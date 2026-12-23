@@ -1,4 +1,4 @@
-import { CONTEXT_MENU, FEATURES, childrenOf, featureById, isHidden, type Feature } from "../features";
+import { FEATURES, childrenOf, isHidden, type Feature, type TabId } from "../features";
 
 /** A menu row: a feature, or "-" for a separator. */
 export type MenuEntry = Feature | "-";
@@ -31,21 +31,7 @@ export function submenuEntries(id: string): MenuEntry[] {
   return sectioned(childrenOf(id));
 }
 
-/** The File dropdown: every top-level "file" entry, one section per group. */
-export function fileMenuEntries(): MenuEntry[] {
-  return sectioned(FEATURES.filter((f) => f.tab === "file" && !f.parent));
-}
-
-export function contextMenuEntries(): MenuEntry[] {
-  const out: MenuEntry[] = [];
-  for (const id of CONTEXT_MENU) {
-    const entry = id === "-" ? "-" : featureById(id);
-    if (entry) out.push(entry);
-  }
-  return out;
-}
-
-/** The repair context menu (right-click on the working copy): every "repair-context" entry, one section per group. */
-export function repairContextMenuEntries(): MenuEntry[] {
-  return sectioned(FEATURES.filter((f) => f.tab === "repair-context" && !f.parent));
+/** A menu of the tab row (File, View, Settings, Help): its top-level entries, one section per group. */
+export function tabMenuEntries(tab: TabId): MenuEntry[] {
+  return sectioned(FEATURES.filter((f) => f.tab === tab && !f.parent));
 }

@@ -4,9 +4,9 @@ import { isTauri } from "@tauri-apps/api/core";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { closeRepair } from "../repair/session";
 import { useUi } from "../ui";
-import { confirmDiscard, importPaths } from "./files";
+import { mayCloseWindow } from "./exit";
+import { importPaths } from "./files";
 
 /**
  * Keeps a Tauri event listener while an effect is mounted; returns the effect's cleanup. Listening
@@ -55,15 +55,6 @@ export function useFileDrop(): void {
       }),
     );
   }, []);
-}
-
-/**
- * What a close request asks before the window may close: about unapplied repair work first, as New and Open do
- * (closeRepair; repair mode never changes the parts, so the unsaved-changes check alone would let it go), then about
- * unsaved changes. False keeps the window open: Cancel to either question, or a repair run still going.
- */
-export async function mayCloseWindow(): Promise<boolean> {
-  return (await closeRepair()) && (await confirmDiscard());
 }
 
 /**

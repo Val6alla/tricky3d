@@ -204,6 +204,16 @@ export interface ShapePlace {
   bounds: [Vec3, Vec3];
 }
 
+/** A piece that was joined to the part and came loose (`Loose` in src-tauri/src/repair/shape.rs). */
+export interface LoosePiece {
+  /** mm³. */
+  volume: number;
+  /** [min, max] corners, mm. */
+  bounds: [Vec3, Vec3];
+  /** One of its triangles; its shell is the piece. */
+  triangle: number;
+}
+
 /** What a script or Wrap did to the part's shape (`Shape` in src-tauri/src/repair/shape.rs). */
 export interface ShapeCheck {
   /** More changed than the damage explains, or a piece came loose: Apply repair asks first. */
@@ -213,6 +223,8 @@ export interface ShapeCheck {
   /** The most important first; at most 200 of `placeCount`. */
   places: ShapePlace[];
   placeCount: number;
+  /** The pieces that came loose, the largest first. */
+  loose: LoosePiece[];
   /** Per triangle of the result: 0 as it was, 1 added, 2 over a hole, 3 beside lost surface. */
   codes: Uint32Array;
 }

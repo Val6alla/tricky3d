@@ -14,8 +14,7 @@ const RenameDialog = onDemand(() => import("./RenameDialog").then((m) => m.Renam
 const SettingsDialog = onDemand(() => import("./SettingsDialog").then((m) => m.SettingsDialog));
 const AboutDialog = onDemand(() => import("./AboutDialog").then((m) => m.AboutDialog));
 const FormatsDialog = onDemand(() => import("./FormatsDialog").then((m) => m.FormatsDialog));
-const TransformDialog = onDemand(() => import("./TransformDialog").then((m) => m.TransformDialog));
-const CutDialog = onDemand(() => import("./CutDialog").then((m) => m.CutDialog));
+const FindCommandDialog = onDemand(() => import("./FindCommandDialog").then((m) => m.FindCommandDialog));
 const PlatformStatsDialog = onDemand(() => import("../stats/PlatformStatsDialog").then((m) => m.PlatformStatsDialog));
 const GenerateShellDialog = onDemand(() => import("../shell/GenerateShellDialog").then((m) => m.GenerateShellDialog));
 const DuplicateDialog = onDemand(() => import("../arrange/DuplicateDialog").then((m) => m.DuplicateDialog));
@@ -66,10 +65,8 @@ function OpenDialog({ dialog }: { dialog: Exclude<Dialog, null> }) {
       return <AboutDialog onClose={close} />;
     case "formats":
       return <FormatsDialog onClose={close} />;
-    case "transform":
-      return <TransformDialog key={dialog.mode} mode={dialog.mode} onClose={close} />;
-    case "cut":
-      return <CutDialog onClose={close} />;
+    case "find-command":
+      return <FindCommandDialog onClose={close} />;
     case "platform-stats":
       return <PlatformStatsDialog onClose={close} />;
     case "generate-shell":

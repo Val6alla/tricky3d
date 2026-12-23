@@ -476,3 +476,11 @@
   min-width: 0;
   white-space: nowrap;
 }
+
+/* Export options: File type, the first choice. */
+.dlg-type {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
