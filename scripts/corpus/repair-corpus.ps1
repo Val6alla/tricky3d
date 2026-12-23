@@ -29,17 +29,15 @@ New-Item -ItemType Directory -Force -Path (Join-Path $OutDir "logs") | Out-Null
 $results = Join-Path $OutDir "results.jsonl"
 
 function Build-Test {
-    # One shared target directory for every bench build; no LTO, so a rebuild takes a minute.
-    $env:CARGO_TARGET_DIR = Join-Path $tauri "target/b"
-    $env:CARGO_BUILD_JOBS = "8"
-    $env:CARGO_PROFILE_RELEASE_LTO = "false"
-    $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16"
+    # The quick profile has no LTO, so a rebuild takes a minute, and the target directory is the one
+    # every other build uses. Three jobs leave the PC usable.
+    $env:CARGO_BUILD_JOBS = "3"
     Push-Location $tauri
     try {
         foreach ($try in 1..2) {
             # The first build after a change sometimes fails on two serde_json versions; the
             # second does not.
-            $lines = & cmd.exe /c "cargo test --release --test wrap_overlap --no-run --message-format=json 2>nul"
+            $lines = & cmd.exe /c "cargo test --profile quick --test wrap_overlap --no-run --message-format=json 2>nul"
             $exe = $lines | Where-Object { $_ -like '*"executable":"*' } | ForEach-Object {
                 $_ | ConvertFrom-Json
             } | Where-Object { $_.target.name -eq "wrap_overlap" -and $_.executable } |
@@ -94,6 +92,9 @@ function Write-Summary {
             $ex = ($_.Group | Select-Object -First 5 | ForEach-Object { $_.file }) -join ", "
             $md += "| $($_.Name -replace '\|', '/') | $($_.Count) | $ex |"
         }
+    $alarms = @($rows | Where-Object { $_.shapeAlarm })
+    $md += @("", "## Shape check", "", "More changed than the damage explains on $($alarms.Count) files.", "")
+    foreach ($r in $alarms) { $md += "- $($r.file): $($r.shape)" }
     $md += @("", "## Per file", "",
         "| File | Tris in | Outcome | Closed | Oriented | Crossings | 1-tri shells | Shells | Repair s | Wall s | Peak GB | Failed step / cause |",
         "|---|---:|---|---|---|---:|---:|---:|---:|---:|---:|---|")
@@ -138,6 +139,7 @@ foreach ($name in $names) {
         crossings = $null; oneTriangleShells = $null; shells = $null; trianglesOut = $null
         seconds = $null; wall = $cap.seconds; peakGB = $cap.peakGB; stage = $stage
         failedStep = $null; wrapWhy = $null; error = $null; panic = $null; warnings = @()
+        shapeAlarm = $null; shape = $null
     }
     $imported = $lines | Where-Object { $_.stage -eq "imported" } | Select-Object -First 1
     if ($imported) { $row.trianglesIn = $imported.triangles }
@@ -146,6 +148,7 @@ foreach ($name in $names) {
         $row.oneTriangleShells = $res.oneTriangleShells; $row.shells = $res.shells
         $row.trianglesOut = $res.triangles; $row.seconds = [math]::Round([double]$res.seconds, 2)
         $row.error = $res.error
+        $row.shapeAlarm = $res.shapeAlarm; $row.shape = @($res.shape) -join " "
         foreach ($rep in @($res.reports)) {
             foreach ($w in @($rep.warnings)) { if ($w) { $row.warnings += "$($rep.action): $w" } }
             if ($rep.action -eq "wrap_part_surface") {

@@ -62,6 +62,11 @@
   --vp-repair-degenerate: #e04ce0;
   --vp-repair-selected: #33c25a;
   --vp-repair-slim: #3d8bf2;
+  /* Show changed areas, on the part in both themes: surface that was added, holes that were closed, and the surface
+     beside what was lost. */
+  --vp-changed-new: #e8202a;
+  --vp-changed-filled: #b48cff;
+  --vp-changed-lost: #8fd0ff;
   /* Repair's edit tools, on the part in both themes: Cut surfaces' points (the current one deeper) and its line, and the
      point Move nodes would drag. */
   --vp-cut-point: #ff5cb1;

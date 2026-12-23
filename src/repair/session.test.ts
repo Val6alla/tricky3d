@@ -762,6 +762,37 @@ describe("apply repair", () => {
     expect(useStore.getState().parts).toBe(parts);
   });
 
+  it("asks first when a script changed more than the damage explains, also after later edits", async () => {
+    await enter();
+    const shape = { alarming: true, summary: ["More changed than the damage explains: 9 mm² lost."], places: [], placeCount: 0, codes: new Uint32Array(12) };
+    const script = { id: "own.1", name: "Fix", builtIn: false, actions: [{ type: "close_all_holes" as const, enabled: true, params: {} }] };
+    ipc.runRepair.mockResolvedValueOnce(changed(makeBox([30, 30, 30]), { shape }));
+    await runScript(script);
+    expect(ipc.runRepair.mock.calls[ipc.runRepair.mock.calls.length - 1][2]).toMatchObject({ checkShape: true });
+    expect(session().shape).toBe(shape);
+    expect(toasts()).toContain(shape.summary[0]);
+    ipc.runRepair.mockResolvedValueOnce(changed(makeBox([31, 30, 30])));
+    await runAction("fix_flipped_triangles");
+    expect(session().shape).toBeNull();
+    dialog.message.mockResolvedValueOnce("Cancel");
+    requestApply();
+    await vi.waitFor(() => expect(dialog.message).toHaveBeenCalled());
+    expect(dialog.message.mock.calls[dialog.message.mock.calls.length - 1][0]).toContain(shape.summary[0]);
+    await Promise.resolve();
+    expect(useUi.getState().dialog).toBeNull();
+    dialog.message.mockResolvedValueOnce("Apply anyway");
+    requestApply();
+    await vi.waitFor(() => expect(useUi.getState().dialog).toEqual({ kind: "repair-apply" }));
+    // Undone: the check comes back with the script's result, and goes with it.
+    useUi.getState().closeDialog();
+    undoRepair();
+    expect(session().shape).toBe(shape);
+    undoRepair();
+    expect(session().shape).toBeNull();
+    requestApply();
+    expect(useUi.getState().dialog).toEqual({ kind: "repair-apply" });
+  });
+
   it("keep: the repaired part goes right after the old one, named (repaired), in a fresh colour", async () => {
     const { id, mesh } = await repaired({ color: PART_COLORS[0] });
     addPart("Other");

@@ -33,6 +33,7 @@ describe("the buttons", () => {
       "Remove double triangles",
       "Remove degenerate faces",
       "Wrap part surface",
+      "Fill cavities",
       "Remove problem areas",
       "Split non-oriented edges",
     ]);
@@ -51,6 +52,7 @@ describe("the buttons", () => {
       "remove_double_triangles",
       "remove_degenerate_faces",
       "wrap_part_surface",
+      "fill_cavities",
       "remove_problem_areas",
       "split_non_oriented_edges",
     ]);

@@ -21,7 +21,10 @@
 //!    turned to face the zero side.
 //! 4. `surface`: where bodies touch along an edge, the faces round it are paired so that each pair
 //!    bounds one wedge of solid (their order round the edge comes from the planes' normals,
-//!    exactly), and every vertex gets one copy per fan. Cavities and dust go (`without_dust`).
+//!    exactly), and every vertex gets one copy per fan. The air the pieces shut in
+//!    between them and dust go (`without_dust`); a cavity of the part itself, a closed shell facing
+//!    in, stays. Then `simplified` takes out the points that only the splitting needed, so flat
+//!    walls keep about as many triangles as they came with.
 //! 5. `snap_round` rounds the surface to the grid as snap rounding does in the plane: an edge that
 //!    passes through a cell holding a vertex is routed through that cell's centre, and each face
 //!    becomes the walk through those cells with its back-and-forth parts taken out, so features
@@ -38,12 +41,13 @@
 //!    densely stacked faces cannot keep it busy.
 //! 7. Crossings still left are covered (`covered`): each cluster inside a small axis-aligned block,
 //!    joined to the surface by wrapping the whole again, so what crossed there is inside the part.
-//! 8. What is still wrong, or a part that could not be wrapped at all, is rebuilt on a grid
-//!    (`rebuilt`, `levelset`): the shells holding it, from the prepared part's solid, closed,
-//!    oriented and without crossings by construction; the other shells stay as they are. The
-//!    warning names the grid step, below which detail may be softened. Wrap part surface never
-//!    returns a result that is open, misoriented or crossing itself, unless the part has no
-//!    solid to rebuild.
+//! 8. `tidy_blades` trims razors: where pieces that nearly lie in one plane overlap, the exact
+//!    surface has blades and slits microns thick and up to millimetres long, which show as spikes
+//!    and cannot be printed.
+//! 9. Crossings that are left even then stay, and the warning says how many and where. A part that
+//!    could not be wrapped at all keeps its surface. Nothing is rebuilt on a grid here: that
+//!    softens detail thinner than a cell all over the part, so it is the user's choice (Modify,
+//!    Remesh).
 
 use std::cmp::Ordering;
 use std::sync::atomic::{AtomicBool, Ordering as Atomic};
@@ -55,7 +59,8 @@ use super::arrangement::{self, Arrangement, E3, Failure, Pt, exp};
 use super::bvh::{self, Aabb, Bvh};
 use super::exact::{self, P2, P3};
 use super::holes::{self, Which};
-use super::levelset;
+use super::surface_cut;
+use super::tiny_shells;
 use super::topology::{self, Edges, Link};
 use super::winding;
 use super::{
@@ -63,22 +68,21 @@ use super::{
 };
 use crate::mesh::{Mesh, Welder, fmt_count};
 
-/// Crossing pairs per face, and in all, above which the part is rebuilt on a grid without trying
-/// the exact arrangement: a part of 171k faces with 5 million pairs (30 per face) ran the
-/// arrangement past 8 GB, while small parts with more than 10 per face and large ones with about 4
-/// wrap exactly in seconds.
+/// Crossing pairs per face, and in all, above which the exact arrangement is not tried: a part of
+/// 171k faces with 5 million pairs (30 per face) ran it past 8 GB, while small parts with more than
+/// 10 per face and large ones with about 4 wrap exactly in seconds.
 const TOO_MANY_CROSSINGS: usize = 10;
 const TOO_MANY_CROSSINGS_MIN: usize = 1_000_000;
 /// Crossing pairs per face, and in all (`TOO_MANY_CROSSINGS_MIN`), above which a whole pass's
-/// rounded result is rebuilt on the grid instead of wrapped again spot by spot: its spots run into
+/// rounded result is given up instead of wrapped again spot by spot: its spots run into
 /// each other, so each region is about as big as the part (7.3 million pairs on 2.5 million faces
 /// gave a region of 406,000 faces, still wrapping after 90 s). Successful parts leave a few
 /// hundredths of a pair per face.
 const TOO_MANY_LEFT: usize = 1;
 
-/// Why a part went straight to the grid (`rebuilt`): its own crossings, or the ones rounding a whole
-/// pass left, are too many to resolve exactly.
-const TOO_DENSE: &str = "The surface crosses itself too densely to wrap exactly";
+/// Why a part was not wrapped: its own crossings, or the ones rounding a whole pass left, are too
+/// many to resolve exactly.
+const TOO_DENSE: &str = "it crosses itself too densely";
 
 /// Closed shells with less volume than this × the bounding-box diagonal³ are flat: they go.
 const FLAT_SHELL: f64 = 1e-12;
@@ -150,28 +154,15 @@ pub(crate) fn wrap(
     // a wrapped result is closed.
     let warnings = holes_left(prepared.open_holes);
     let holes = warnings.len();
+    let sheets = prepared.sheets.clone();
     let clock = Instant::now();
     control.stage("Finding intersections");
     let pairs = tritri::intersecting_pairs(&prepared.mesh, &mut control.sub(0.1, 0.15))?;
     timings.pairs = clock.elapsed();
     // Far more crossings than faces, by the million, would take the arrangement more memory than
     // a machine has.
-    if pairs.len() > TOO_MANY_CROSSINGS * prepared.mesh.triangle_count()
-        && pairs.len() > TOO_MANY_CROSSINGS_MIN
-    {
-        let whole = rebuilt(
-            mesh,
-            &prepared.mesh,
-            &prepared.origin,
-            &[],
-            &prepared.mesh,
-            TOO_DENSE,
-            control,
-        )?;
-        if let Some(out) = whole {
-            return Ok(out);
-        }
-    }
+    let too_dense = pairs.len() > TOO_MANY_CROSSINGS * prepared.mesh.triangle_count()
+        && pairs.len() > TOO_MANY_CROSSINGS_MIN;
     // Shells that touch along an edge, or holes the preparation could not close, take the whole
     // path even without crossings: it pairs the faces round such edges and closes the rest.
     let shape = shape_check(&prepared.mesh);
@@ -191,8 +182,9 @@ pub(crate) fn wrap(
                 finish(mesh, out, follow(&prepared.origin, &map), warnings)
             }
         };
-        return Ok(about(out, holes));
+        return Ok(noting(about(out, holes), sheets));
     }
+    let crossing_at = crossing_places(&prepared.mesh, &pairs);
     drop(pairs);
     // The first pass wraps the whole. Where rounding to the grid made faces cross, or collapses
     // left an edge that is not closed, the spots round them are wrapped again on their own,
@@ -202,8 +194,8 @@ pub(crate) fn wrap(
     // The closed and oriented whole pass that left the fewest crossings: the fallback should the
     // spots' leave something wrong.
     let mut whole: Option<Wrapped> = None;
-    let mut failure = None;
-    for pass in 0..PASSES {
+    let mut failure = too_dense.then_some(TOO_DENSE);
+    for pass in 0..if too_dense { 0 } else { PASSES } {
         let start = 0.15 + 0.85 * (1.0 - 0.5f64.powi(pass as i32));
         let end = 0.15 + 0.85 * (1.0 - 0.5f64.powi(pass as i32 + 1));
         let input = wrapped.as_ref().map_or(&prepared.mesh, |w| &w.0);
@@ -222,18 +214,8 @@ pub(crate) fn wrap(
         if problems.intersecting > TOO_MANY_LEFT * out.triangle_count()
             && problems.intersecting > TOO_MANY_CROSSINGS_MIN
         {
-            let whole = rebuilt(
-                mesh,
-                &prepared.mesh,
-                &prepared.origin,
-                &[],
-                &prepared.mesh,
-                TOO_DENSE,
-                control,
-            )?;
-            if let Some(out) = whole {
-                return Ok(out);
-            }
+            failure = Some(TOO_DENSE);
+            break;
         }
         let result = (out, origin, problems, spots);
         if problems.acceptable()
@@ -298,43 +280,25 @@ pub(crate) fn wrap(
         wrapped = Some(better);
         notes.push(cover_note(size));
     }
-    // What is still not right, or no wrap at all: the shells it is in are rebuilt on a grid,
-    // which cannot fail.
-    if let Some((out, origin, problems, spots)) = &wrapped
-        && problems.intersecting > 0
+    if let Some(w) = &mut wrapped
+        && let Some((tidied, map)) = tidy_blades(&w.0, mesh, false, control)?
     {
-        let bad: Vec<u32> = spots.iter().flat_map(|&(a, b)| [a, b]).collect();
-        let why = "The exact wrap left intersections or holes";
-        if let Some(mut out) = rebuilt(mesh, out, origin, &bad, &prepared.mesh, why, control)? {
-            out.warnings.extend(notes);
-            return Ok(out);
-        }
-    }
-    let why = "The exact wrap failed";
-    if wrapped.is_none()
-        && let Some(out) = rebuilt(
-            mesh,
-            &prepared.mesh,
-            &prepared.origin,
-            &[],
-            &prepared.mesh,
-            why,
-            control,
-        )?
-    {
-        return Ok(out);
+        w.3 = still_crossing(&w.3, &map, w.0.triangle_count(), &tidied);
+        w.2.intersecting = w.3.len();
+        w.1 = follow(&w.1, &map);
+        w.0 = tidied;
     }
     control.progress(1.0);
     match (wrapped, failure) {
-        (Some((out, origin, problems, _)), _) => {
+        (Some((out, origin, problems, spots)), _) => {
+            let mut warnings = problems.warnings(&crossing_places(&out, &spots));
             let out = crate::ops::compact(&out.positions, out.indices);
-            let mut warnings = problems.warnings();
             let crossing = warnings.len();
             warnings.extend(notes);
             let mut out = about(finish(mesh, out, origin, warnings), 0);
             // The note about blocks is no concern a later action could resolve.
             out.concerns.truncate(crossing);
-            Ok(out)
+            Ok(noting(out, sheets))
         }
         (None, why) => {
             let why = why.unwrap_or("no pass finished");
@@ -344,9 +308,10 @@ pub(crate) fn wrap(
             };
             let mut warnings = holes_left(kept.open_holes);
             let holes = warnings.len();
+            let sheets = kept.sheets.clone();
             warnings.push(format!(
                 "Wrap part surface could not resolve the intersections ({why}), so the part keeps \
-                 them."
+                 them{crossing_at}."
             ));
             let out = if kept.changed {
                 let shape = shape_check(&kept.mesh);
@@ -365,16 +330,32 @@ pub(crate) fn wrap(
                     ..Outcome::unchanged(mesh, "Could not wrap the surface.")
                 }
             };
-            Ok(about(out, holes))
+            Ok(noting(about(out, holes), sheets))
         }
     }
 }
 
-/// The outer surface of `mesh` (closed, outward-facing shells, some of which intersect): near
-/// contacts snapped exact, the arrangement, the classification, the surface without cavities and
-/// dust, rounded to the grid, cleanup, and the whole check. The result, per triangle the triangle
-/// of `mesh` it came from, what is still wrong with it and its spots; Err when the arrangement
-/// failed.
+/// Per triangle: whether it belongs to a cavity, a closed shell (joined through edges) that encloses
+/// negative volume. Empty when no triangle does.
+fn cavities(mesh: &Mesh) -> Vec<bool> {
+    let (shell_of, shells) = topology::components(mesh, &Edges::new(mesh), Link::Edge);
+    let mut volume = vec![0.0f64; shells];
+    let mut apex: Vec<Option<P3>> = vec![None; shells];
+    for (tri, &s) in mesh.indices.as_chunks::<3>().0.iter().zip(&shell_of) {
+        let o = *apex[s as usize].get_or_insert(mesh.point(tri[0]));
+        volume[s as usize] += volume6(o, tri.map(|v| mesh.point(v)));
+    }
+    if volume.iter().all(|&v| v >= 0.0) {
+        return Vec::new();
+    }
+    shell_of.iter().map(|&s| volume[s as usize] < 0.0).collect()
+}
+
+/// The outer surface of `mesh` (closed shells facing out, or in where they are cavities, some of
+/// which intersect): near contacts snapped exact, the arrangement, the classification, the surface
+/// without the air it shut in, dust and needless points, rounded to the grid, cleanup, and the whole
+/// check. The result, per triangle the triangle of `mesh` it came from, what is still wrong with it
+/// and its spots; Err when the arrangement failed.
 fn surround(
     mesh: &Mesh,
     control: &mut Control,
@@ -382,6 +363,7 @@ fn surround(
 ) -> RepairResult<Result<Wrapped, Failure>> {
     let clock = Instant::now();
     control.stage("Snapping near contacts");
+    let cavity = cavities(mesh);
     let (work, work_origin) = arrangement_input(mesh);
     let (work, work_origin) = match snap_contacts(&work, control)? {
         Some((snapped, map)) => {
@@ -411,18 +393,25 @@ fn surround(
     let surf = surface(&arr, &decision);
     drop(arr);
     control.check()?;
-    let surf = surf.without_cavities();
-    control.check()?;
+    let hollow = |t: u32| cavity.get(work_origin[t as usize] as usize) == Some(&true);
+    let surf = surf.without_voids(&hollow);
+    let on_plane = |t: u32| work.point(work.indices[t as usize * 3]);
+    let surf = surf.simplified(work.vertex_count() as u32, &on_plane, control)?;
     timings.assembly += clock.elapsed();
     let clock = Instant::now();
     control.stage("Rounding to the grid");
     let (rounded, round_origin, _) = round_surface(&surf, &|_| false, &mut control.sub(0.7, 0.85))?;
     timings.rounding += clock.elapsed();
     let clock = Instant::now();
-    let (out, keep_map) = drop_dust(rounded, &mut control.sub(0.85, 0.86))?;
+    let source = |t: usize| surf.source[round_origin[t] as usize];
+    let (out, keep_map) = drop_dust(
+        rounded,
+        &|t| hollow(source(t)),
+        &mut control.sub(0.85, 0.86),
+    )?;
     let origin: Vec<u32> = keep_map
         .iter()
-        .map(|&t| work_origin[surf.source[round_origin[t as usize] as usize] as usize])
+        .map(|&t| work_origin[source(t as usize) as usize])
         .collect();
     timings.cleanup += clock.elapsed();
     // The whole check: even faces whose corners did not move can cross, where the exact surface
@@ -448,7 +437,8 @@ fn settled(w: Wrapped, control: &mut Control) -> RepairResult<Wrapped> {
     let (out, origin, _, spots) = w;
     control.stage("Checking the result");
     let n = out.triangle_count();
-    let (clean, keep) = drop_dust(out, &mut control.sub(0.99, 1.0))?;
+    // The voids left are cavities: `surround` filled the others.
+    let (clean, keep) = drop_dust(out, &|_| true, &mut control.sub(0.99, 1.0))?;
     let mut kept_id = vec![u32::MAX; n];
     for (i, &t) in keep.iter().enumerate() {
         kept_id[t as usize] = i as u32;
@@ -528,15 +518,17 @@ fn covered(
 /// cross (`crossing_box`), grown by `reach`, and boxes that touch merged into the box round both,
 /// until none touch.
 fn cover_boxes(mesh: &Mesh, pairs: &[(u32, u32)], reach: f64) -> Vec<Aabb> {
-    let mut boxes: Vec<Aabb> = pairs
-        .iter()
-        .map(|&(a, b)| {
-            grown(
-                crossing_box(exact::corners(mesh, a), exact::corners(mesh, b)),
-                reach,
-            )
-        })
-        .collect();
+    let boxes = pairs.iter().map(|&(a, b)| {
+        grown(
+            crossing_box(exact::corners(mesh, a), exact::corners(mesh, b)),
+            reach,
+        )
+    });
+    merged(boxes.collect())
+}
+
+/// Boxes that touch merged into the box round both, until none touch.
+fn merged(mut boxes: Vec<Aabb>) -> Vec<Aabb> {
     loop {
         let tree = Bvh::new(&boxes);
         let mut parent: Vec<u32> = (0..boxes.len() as u32).collect();
@@ -568,7 +560,7 @@ fn crossing_box(p: [P3; 3], q: [P3; 3]) -> Aabb {
         for k in 0..3 {
             let (o, e) = (s[k], s[(k + 1) % 3]);
             let dir = exact::sub(e, o);
-            if let Some(f) = levelset::segment_hit(o, dir, t[0], t[1], t[2]) {
+            if let Some(f) = super::levelset::segment_hit(o, dir, t[0], t[1], t[2]) {
                 bvh::include(&mut b, exact::add(o, exact::scale(dir, f)));
             }
         }
@@ -593,6 +585,15 @@ fn cover_note(size: f64) -> String {
         "The exact wrap left a few spots where the surface crossed itself; they were filled with \
          small blocks up to {size} mm across, so detail below {size} mm may be softened there."
     )
+}
+
+/// Where the faces of `pairs` cross, for a warning (`topology::whereabouts`).
+fn crossing_places(mesh: &Mesh, pairs: &[(u32, u32)]) -> String {
+    let places = pairs.iter().map(|&(a, b)| {
+        let c = crossing_box(exact::corners(mesh, a), exact::corners(mesh, b));
+        [0, 1, 2].map(|k| (c[0][k] + c[1][k]) / 2.0)
+    });
+    topology::whereabouts(mesh, places)
 }
 
 /// How many of `spots` are faces on edges that are not closed, (t, t), and how many there are.
@@ -660,6 +661,12 @@ fn about(mut out: Outcome, holes: usize) -> Outcome {
     out
 }
 
+/// `out` with a warning no later action resolves.
+fn noting(mut out: Outcome, warning: Option<String>) -> Outcome {
+    out.warnings.extend(warning);
+    out
+}
+
 /// The warning about holes the preparation could not close, if there are any.
 fn holes_left(open_holes: usize) -> Vec<String> {
     if open_holes == 0 {
@@ -702,6 +709,8 @@ struct Prepared {
     changed: bool,
     /// Holes that Close all holes could not close.
     open_holes: usize,
+    /// The warning about sheets that went, if any did.
+    sheets: Option<String>,
     /// The preparation as it was before `balance` patched it, when it did: what the part keeps if
     /// it cannot be wrapped. The patches only make the winding numbers defined; across an edge
     /// whose two sides run the same way (a shell that cannot be oriented) they are single
@@ -770,12 +779,15 @@ fn prepare(mesh: &Mesh, control: &mut Control) -> RepairResult<Prepared> {
             origin: std::mem::replace(&mut origin, next),
             changed,
             open_holes,
+            sheets: None,
             unbalanced: None,
         }));
         changed = true;
         open_holes = unfilled;
     }
-    if let Some((kept, map)) = without_sheets(&current) {
+    let mut sheets = None;
+    if let Some((kept, map, areas)) = without_sheets(&current) {
+        sheets = tiny_shells::sheets_gone(&areas);
         (current, origin) = (kept, follow(&origin, &map));
         changed = true;
     }
@@ -784,6 +796,7 @@ fn prepare(mesh: &Mesh, control: &mut Control) -> RepairResult<Prepared> {
         origin,
         changed,
         open_holes,
+        sheets,
         unbalanced,
     })
 }
@@ -812,9 +825,9 @@ fn sheet_size(points: impl Iterator<Item = P3>) -> f64 {
 /// Without sheets: closed shells (joined through edges, every edge balanced) whose mean thickness,
 /// twice the volume over the area, is below `sheet_size`. Their two layers lie within float noise
 /// of each other, so they would cross each other everywhere at grazing angles and leave dust that
-/// rounding breaks; they hold nothing printable. The mesh and its origin map; None when there are
-/// none.
-fn without_sheets(mesh: &Mesh) -> Option<(Mesh, Vec<u32>)> {
+/// rounding breaks; they hold nothing printable. The mesh, its origin map and the area of each sheet
+/// that went (mm², both layers); None when there are none.
+fn without_sheets(mesh: &Mesh) -> Option<(Mesh, Vec<u32>, Vec<f64>)> {
     let edges = Edges::new(mesh);
     let (shell_of, shells) = topology::components(mesh, &edges, Link::Edge);
     let mut closed = vec![true; shells];
@@ -847,20 +860,29 @@ fn without_sheets(mesh: &Mesh) -> Option<(Mesh, Vec<u32>)> {
         return None;
     }
     let keep: Vec<bool> = shell_of.iter().map(|&s| !sheet[s as usize]).collect();
-    Some(topology::keep_triangles(mesh, &keep))
+    let (kept, map) = topology::keep_triangles(mesh, &keep);
+    let areas = (0..shells).filter(|&s| sheet[s]).map(|s| area[s]).collect();
+    Some((kept, map, areas))
 }
 
 /// A closed shell that touches a shell holding this many times its volume is a crumb, unless it is
-/// at least `CRUMB_SIZE` of the bounding box's diagonal across (as a cube of its volume).
+/// at least `CRUMB_SIZE` of the bounding box's diagonal across (as a cube of its volume), or holds
+/// as much as Remove tiny shells keeps: on a big part, 1% of the diagonal is a detail.
 const CRUMB: f64 = 1e4;
 const CRUMB_SIZE: f64 = 1e-2;
 
 /// Which triangles stay when the shells (joined through edges) that hold no printable material go:
-/// closed shells enclosing no positive volume (cavities inside the union, or dust that rounding
-/// turned over), sheets (mean thickness, twice the volume over the area, below `sheet_size`), and
-/// crumbs: small closed shells sharing a corner position with a shell that holds `CRUMB` times
-/// their volume, the dust left where bodies meet along a pinch. None when every shell stays.
-fn without_dust(tris: &[[u32; 3]], point: &impl Fn(u32) -> P3, count: usize) -> Option<Vec<bool>> {
+/// closed shells enclosing no positive volume (air the union shut in, or dust that rounding turned
+/// over) unless a face of theirs is a cavity's (`cavity`, per triangle), sheets (mean thickness,
+/// twice the volume over the area, below `sheet_size`), and crumbs: small closed shells sharing a
+/// corner position with a shell that holds `CRUMB` times their volume, the dust left where bodies
+/// meet along a pinch. None when every shell stays.
+fn without_dust(
+    tris: &[[u32; 3]],
+    point: &impl Fn(u32) -> P3,
+    count: usize,
+    cavity: &impl Fn(usize) -> bool,
+) -> Option<Vec<bool>> {
     let index = index_mesh(count, tris);
     let edges = Edges::new(&index);
     let (shell_of, shells) = topology::components(&index, &edges, Link::Edge);
@@ -891,6 +913,7 @@ fn without_dust(tris: &[[u32; 3]], point: &impl Fn(u32) -> P3, count: usize) -> 
     }
     let sheet = sheet_size(bounds.into_iter());
     let crumb = (CRUMB_SIZE * exact::length(exact::sub(bounds[1], bounds[0]))).powi(3);
+    let crumb = crumb.min(super::defaults::TINY_SHELLS.min_volume);
     // Per shell, the largest volume among the shells it shares a corner position with.
     let mut owner: std::collections::HashMap<[u64; 3], u32> = Default::default();
     let mut beside = vec![0.0f64; shells];
@@ -905,12 +928,17 @@ fn without_dust(tris: &[[u32; 3]], point: &impl Fn(u32) -> P3, count: usize) -> 
             }
         }
     }
+    let mut hollow = vec![false; shells];
+    for (t, &s) in shell_of.iter().enumerate() {
+        if volume[s as usize] < 0.0 && !hollow[s as usize] {
+            hollow[s as usize] = cavity(t);
+        }
+    }
     let gone: Vec<bool> = (0..shells)
         .map(|s| {
+            let v = if hollow[s] { -volume[s] } else { volume[s] };
             closed[s]
-                && (volume[s] <= 0.0
-                    || 2.0 * volume[s] < sheet * area[s]
-                    || (volume[s] < crumb && beside[s] >= CRUMB * volume[s]))
+                && (v <= 0.0 || 2.0 * v < sheet * area[s] || (v < crumb && beside[s] >= CRUMB * v))
         })
         .collect();
     if !gone.contains(&true) {
@@ -2012,9 +2040,10 @@ fn volume6(o: P3, [a, b, c]: [P3; 3]) -> f64 {
     )
 }
 
-/// Which triangles stay when closed shells inside other closed shells, and closed shells with no
-/// volume, go; None when nothing goes. Shells are triangles joined through shared vertices; closed
-/// means every edge has two opposite sides.
+/// Which triangles stay when closed shells buried in the solid of others, and closed shells with no
+/// volume, go; None when nothing goes. A shell facing out is buried where the others' winding
+/// number is not zero; one facing in is a cavity, and stays where that number is one. Shells are
+/// triangles joined through shared vertices; closed means every edge has two opposite sides.
 fn inner_or_flat_shells(mesh: &Mesh, control: &mut Control) -> RepairResult<Option<Vec<bool>>> {
     let edges = Edges::new(mesh);
     let (shell_of, count) = topology::components(mesh, &edges, Link::Vertex);
@@ -2039,18 +2068,26 @@ fn inner_or_flat_shells(mesh: &Mesh, control: &mut Control) -> RepairResult<Opti
         .iter()
         .map(|&s| std::mem::take(&mut members[s]))
         .collect();
-    let depths = winding::nesting_depths(mesh, &lists, control)?;
     let flat = FLAT_SHELL * topology::bbox_diagonal(mesh).powi(3);
     let tris = mesh.indices.as_chunks::<3>().0;
+    let volumes: Vec<f64> = lists
+        .iter()
+        .map(|list| {
+            let o = mesh.point(tris[list[0] as usize][0]);
+            list.iter()
+                .map(|&t| volume6(o, tris[t as usize].map(|v| mesh.point(v))))
+                .sum::<f64>()
+                / 6.0
+        })
+        .collect();
+    let turn: Vec<i32> = volumes
+        .iter()
+        .map(|&v| if v < 0.0 { -1 } else { 1 })
+        .collect();
+    let around = winding::nesting_windings(mesh, &lists, &turn, control)?;
     let mut gone = vec![false; count];
     for (k, &s) in closed_ids.iter().enumerate() {
-        let o = mesh.point(tris[lists[k][0] as usize][0]);
-        let volume: f64 = lists[k]
-            .iter()
-            .map(|&t| volume6(o, tris[t as usize].map(|v| mesh.point(v))))
-            .sum::<f64>()
-            / 6.0;
-        gone[s] = depths[k] > 0 || volume.abs() <= flat;
+        gone[s] = volumes[k].abs() <= flat || around[k] != i32::from(turn[k] < 0);
     }
     if !gone.contains(&true) {
         return Ok(None);
@@ -2434,14 +2471,195 @@ impl Surface {
         }
     }
 
-    /// Without cavities: shells (joined through edges) that are closed and enclose negative
-    /// volume, voids inside the union that wrapping fills.
-    fn without_cavities(self) -> Surface {
-        match without_dust(&self.tris, &|v| self.points[v as usize], self.points.len()) {
+    /// Without the air the union shut in: shells (joined through edges) that are closed and enclose
+    /// negative volume, which wrapping fills. A cavity of the part itself stays: a void with a face
+    /// from an input triangle that `cavity` marks.
+    fn without_voids(self, cavity: &impl Fn(u32) -> bool) -> Surface {
+        let point = |v: u32| self.points[v as usize];
+        let hollow = |t: usize| cavity(self.source[t]);
+        match without_dust(&self.tris, &point, self.points.len(), &hollow) {
             Some(keep) => self.keep(&keep),
             None => self,
         }
     }
+}
+
+/// mm: how far simplifying may leave the plane of an input triangle, a tenth of the grid.
+const OFF_PLANE: f64 = GRID / 10.0;
+/// Rounds of simplifying at most; it stops when a round takes out less than one point in this many.
+const SIMPLIFY_ROUNDS: usize = 60;
+const SIMPLIFY_LEAST: usize = 1000;
+/// Points with more faces round them than this stay.
+const SIMPLIFY_DEGREE: usize = 200;
+
+impl Surface {
+    /// Without the points that only the splitting made: where many faces crossed on one flat wall,
+    /// it leaves far more triangles than the wall needs. A point that is no input vertex (those are
+    /// the ids below `inputs`) moves onto a neighbour that lies in the plane of every face round
+    /// it, so flat faces stay flat and creases straight; `on_plane` gives a point on the plane of an
+    /// input triangle. Every triangle keeps within `OFF_PLANE` of its input triangle's plane however
+    /// many rounds there are, because the planes are always the input's.
+    ///
+    /// Each round finds the best move of every point in parallel and makes those that do not touch
+    /// each other.
+    fn simplified(
+        mut self,
+        inputs: u32,
+        on_plane: &(impl Fn(u32) -> P3 + Sync),
+        control: &mut Control,
+    ) -> RepairResult<Surface> {
+        let count = self.points.len();
+        let mut open: Vec<bool> = self.ids.iter().map(|&id| id >= inputs).collect();
+        for _ in 0..SIMPLIFY_ROUNDS {
+            control.check()?;
+            let (start, around) = vertex_rings(count, &self.tris);
+            let ring = |v: u32| &around[start[v as usize] as usize..start[v as usize + 1] as usize];
+            let moves: Vec<(u32, Option<u32>)> = (0..count as u32)
+                .into_par_iter()
+                .filter(|&v| open[v as usize] && !ring(v).is_empty())
+                .map(|v| (v, self.best_move(v, &ring, on_plane)))
+                .collect();
+            // Points next to one that moves, and points that move or are moved onto.
+            let mut beside = vec![false; count];
+            let mut moved = vec![false; count];
+            let mut chosen: Vec<(u32, u32)> = Vec::new();
+            for &(v, to) in &moves {
+                let Some(u) = to else {
+                    open[v as usize] = false;
+                    continue;
+                };
+                let near = || ring(v).iter().flat_map(|&t| self.tris[t as usize]);
+                if beside[v as usize] || beside[u as usize] || near().any(|w| moved[w as usize]) {
+                    continue;
+                }
+                near().for_each(|w| beside[w as usize] = true);
+                moved[v as usize] = true;
+                moved[u as usize] = true;
+                chosen.push((v, u));
+            }
+            let mut keep = vec![true; self.tris.len()];
+            for &(v, u) in &chosen {
+                for &t in ring(v) {
+                    let tri = &mut self.tris[t as usize];
+                    for &w in tri.iter() {
+                        open[w as usize] = self.ids[w as usize] >= inputs;
+                    }
+                    keep[t as usize] = !tri.contains(&u);
+                    tri.iter_mut().filter(|w| **w == v).for_each(|w| *w = u);
+                }
+            }
+            retain(&mut self.tris, &keep);
+            retain(&mut self.source, &keep);
+            retain(&mut self.normals, &keep);
+            if chosen.len() * SIMPLIFY_LEAST <= count {
+                break;
+            }
+        }
+        let all = vec![true; self.tris.len()];
+        Ok(self.keep(&all))
+    }
+
+    /// The neighbour point `v` can move onto with the best-shaped triangles, or None: every plane
+    /// round `v` passes through it, no triangle turns over or gets thinner than the thinnest there
+    /// was (or than two grid steps), and the surface stays a manifold.
+    fn best_move<'a>(
+        &self,
+        v: u32,
+        ring: &impl Fn(u32) -> &'a [u32],
+        on_plane: &impl Fn(u32) -> P3,
+    ) -> Option<u32> {
+        let faces = ring(v);
+        if faces.len() > SIMPLIFY_DEGREE {
+            return None;
+        }
+        // Per face round v: its other two corners, in order.
+        let sides: Vec<[u32; 2]> = faces
+            .iter()
+            .map(|&t| {
+                let tri = self.tris[t as usize];
+                let k = tri.iter().position(|&w| w == v).unwrap_or(0);
+                [tri[(k + 1) % 3], tri[(k + 2) % 3]]
+            })
+            .collect();
+        let point = |w: u32| self.points[w as usize];
+        // Twice the area along the face's plane, and the height over its longest side.
+        let shape = |i: usize, p: P3| {
+            let [a, b] = sides[i].map(point);
+            let n = exact::cross(exact::sub(a, p), exact::sub(b, p));
+            let longest = [exact::sub(a, p), exact::sub(b, a), exact::sub(p, b)]
+                .map(exact::length)
+                .into_iter()
+                .fold(0.0, f64::max);
+            let up = exact::dot(n, self.normals[faces[i] as usize]);
+            (up, exact::length(n) / longest, longest)
+        };
+        // Slivers under two grid steps high may stay, but not grow longer: rounding would fold them
+        // into blades.
+        let floor = 2.0 * GRID;
+        let (mut thinnest, mut reach) = (floor, 0.0f64);
+        for (_, height, longest) in (0..sides.len()).map(|i| shape(i, point(v))) {
+            thinnest = thinnest.min(height);
+            if height < floor {
+                reach = reach.max(longest);
+            }
+        }
+        let mut best: Option<(f64, u32)> = None;
+        'to: for &[u, _] in &sides {
+            let p = point(u);
+            let mut worst = f64::INFINITY;
+            for (i, side) in sides.iter().enumerate() {
+                let t = faces[i] as usize;
+                let n = self.normals[t];
+                let off = exact::dot(n, exact::sub(p, on_plane(self.source[t])));
+                if off.abs() > OFF_PLANE * exact::length(n) {
+                    continue 'to;
+                }
+                if side.contains(&u) {
+                    continue;
+                }
+                let (up, height, longest) = shape(i, p);
+                if up <= 0.0 || height < thinnest || (height < floor && longest > reach) {
+                    continue 'to;
+                }
+                worst = worst.min(height / longest);
+            }
+            if worst.is_finite()
+                && best.is_none_or(|(b, _)| worst > b)
+                && self.joins(u, &sides, ring)
+            {
+                best = Some((worst, u));
+            }
+        }
+        best.map(|(_, u)| u)
+    }
+
+    /// True when moving a point with the faces `sides` round it onto its neighbour `u` keeps the
+    /// surface a manifold: the two share just the two corners beside their edge.
+    fn joins<'a>(&self, u: u32, sides: &[[u32; 2]], ring: &impl Fn(u32) -> &'a [u32]) -> bool {
+        let beside = sides.iter().filter(|s| s.contains(&u)).count();
+        beside == 2
+            && sides.iter().all(|&[w, _]| {
+                // Every corner comes first in one face.
+                let shared = sides.iter().any(|s| s.contains(&u) && s.contains(&w));
+                if w == u || shared {
+                    return true;
+                }
+                let (few, other) = if ring(u).len() < ring(w).len() {
+                    (u, w)
+                } else {
+                    (w, u)
+                };
+                !ring(few)
+                    .iter()
+                    .any(|&t| self.tris[t as usize].contains(&other))
+            })
+    }
+}
+
+/// The entries of `list` that `keep` marks.
+fn retain<T>(list: &mut Vec<T>, keep: &[bool]) {
+    let mut kept = keep.iter();
+    list.retain(|_| kept.next() == Some(&true));
 }
 
 /// The faces `decision` keeps: where bodies touch along an edge, the faces round it are paired so
@@ -3068,11 +3286,23 @@ const PATCH_MAX: usize = 4000;
 /// tries at most (the nearest).
 const NUDGE_REACH: f64 = 2.5;
 /// The most triangle pairs one mending tests for crossing, per face of the mesh and at least: where
-/// faces lie stacked so densely that each try tests thousands, the spots left go to the last
-/// resort (`rebuilt`) instead.
+/// faces lie stacked so densely that each try tests thousands, the spots left stay.
 const MEND_TESTS: u64 = 200;
 const MEND_TESTS_MIN: u64 = 20_000_000;
 const NUDGE_OPTIONS: usize = 64;
+
+/// What a collapse or a patch of the mending must keep to.
+#[derive(Clone, Copy)]
+enum Keep {
+    /// The surface stays within a nudge of where it was, both ways.
+    Surface,
+    /// The end of a blade goes: what is made lies on the old surface and the part's (within
+    /// `BLADE_THICK`), and the solid or air that goes is that thin.
+    Blade,
+    /// Degenerate faces at this tolerance go: no more are made than went, and the surface stays within
+    /// `BLADE_THICK`, both ways.
+    Flat(f64),
+}
 
 /// The cells faces beside the tree are filed by, in grid steps, and how many cells a box may cover
 /// before it goes on the list of big ones.
@@ -3127,11 +3357,13 @@ fn box_of(points: &[P3]) -> Aabb {
 /// or moved out of their boxes, are filed beside it by cells. Every change is checked before it
 /// stays: the faces it makes are not flat, face the way they faced at the start and cross nothing,
 /// so the surface only gets better.
-struct Fix {
+struct Fix<'p> {
     pos: Vec<[f32; 3]>,
     /// Per vertex: where it was when the mending started.
     exact: Vec<P3>,
     tris: Vec<[u32; 3]>,
+    /// The corners of the faces that changed, as they were when the mending started.
+    was: std::collections::HashMap<u32, [u32; 3]>,
     alive: Vec<bool>,
     /// Per face: the face of the rounded mesh whose plane it keeps (NEW for patch faces), and the
     /// normal it must keep facing.
@@ -3158,10 +3390,81 @@ struct Fix {
     unit: f64,
     /// Triangle pairs tested for crossing so far (`MEND_TESTS`).
     tests: std::sync::atomic::AtomicU64,
+    /// The part before the repair, which trimming and mending in several rounds measure from, so
+    /// that what they move does not add up.
+    part: Option<&'p Part<'p>>,
 }
 
-impl Fix {
-    fn new(mesh: &Mesh) -> Fix {
+/// A part and the tree over its triangles.
+struct Part<'p> {
+    mesh: &'p Mesh,
+    tree: Bvh,
+}
+
+/// How often a triangle is quartered at most to see whether all of it lies on the part.
+const PART_DEPTH: u32 = 8;
+
+impl Part<'_> {
+    fn new(mesh: &Mesh) -> Part<'_> {
+        let tree = Bvh::new(&bvh::triangle_boxes(mesh));
+        Part { mesh, tree }
+    }
+
+    /// True when the whole of triangle `q` lies within `reach` of the part's surface (`all_near`).
+    fn holds(&self, q: [P3; 3], reach: f64) -> bool {
+        let mut near = Vec::new();
+        self.tree.query(&grown(box_of(&q), reach), |t| {
+            near.push(exact::corners(self.mesh, t))
+        });
+        all_near(q, &near, reach, PART_DEPTH)
+    }
+}
+
+/// True when the whole of triangle `q` lies within `reach` of `faces`. The distance to one face is
+/// largest at a corner, so a face within reach of all three has it all; else each quarter must find
+/// its own. Where `depth` quarterings don't tell, false.
+fn all_near(q: [P3; 3], faces: &[[P3; 3]], reach: f64, depth: u32) -> bool {
+    let around = grown(box_of(&q), reach);
+    let mut near = [false; 3];
+    let mut left = Vec::new();
+    for f in faces.iter().filter(|f| bvh::overlap(&box_of(*f), &around)) {
+        let hit = q.map(|p| {
+            let on = surface_cut::closest_on_triangle(p, f[0], f[1], f[2]);
+            exact::length(exact::sub(p, on)) <= reach
+        });
+        if hit == [true; 3] {
+            return true;
+        }
+        (0..3).for_each(|k| near[k] |= hit[k]);
+        left.push(*f);
+    }
+    if depth == 0 || near != [true; 3] {
+        return false;
+    }
+    let m = [0, 1, 2].map(|k| exact::scale(exact::add(q[k], q[(k + 1) % 3]), 0.5));
+    [
+        m,
+        [q[0], m[0], m[2]],
+        [m[0], q[1], m[1]],
+        [m[2], m[1], q[2]],
+    ]
+    .into_iter()
+    .all(|s| all_near(s, &left, reach, depth - 1))
+}
+
+/// Points spread over a triangle, its corners included.
+fn spread([a, b, c]: [P3; 3]) -> impl Iterator<Item = P3> {
+    const STEPS: usize = 6;
+    (0..=STEPS).flat_map(move |i| {
+        (0..=STEPS - i).map(move |j| {
+            let (u, v) = (i as f64 / STEPS as f64, j as f64 / STEPS as f64);
+            [0, 1, 2].map(|k| a[k] + u * (b[k] - a[k]) + v * (c[k] - a[k]))
+        })
+    })
+}
+
+impl Fix<'_> {
+    fn new(mesh: &Mesh) -> Self {
         let tris: Vec<[u32; 3]> = mesh.indices.as_chunks::<3>().0.to_vec();
         let pos: Vec<[f32; 3]> = mesh.positions.as_chunks::<3>().0.to_vec();
         let (start, around) = vertex_rings(pos.len(), &tris);
@@ -3185,6 +3488,7 @@ impl Fix {
             origin: (0..n as u32).collect(),
             normal,
             tris,
+            was: Default::default(),
             start,
             around,
             changed: Default::default(),
@@ -3197,6 +3501,7 @@ impl Fix {
             filed: Default::default(),
             cell: LOOSE_CELL * GRID,
             unit: GRID,
+            part: None,
             tests: Default::default(),
         }
     }
@@ -3345,12 +3650,104 @@ impl Fix {
         self.loose.truncate(mark);
     }
 
-    /// The faces are well shaped and cross nothing.
-    fn all_good(&self, faces: &[u32]) -> bool {
-        if !faces
-            .iter()
-            .all(|&t| !self.bad_shape(t) && !self.crosses(t))
-        {
+    /// Gives face t other corners.
+    fn set(&mut self, t: u32, tri: [u32; 3]) {
+        let old = std::mem::replace(&mut self.tris[t as usize], tri);
+        if (t as usize) < self.boxes.len() {
+            self.was.entry(t).or_insert(old);
+        }
+    }
+
+    /// True when faces `new` in the place of faces `old` keep the surface where it was: no point of
+    /// them lies further than a nudge may go (`NUDGE_REACH`) from the surface the mending started
+    /// with, and no point of the old ones from the new; or as `keep` says. Tested at points spread over
+    /// the faces.
+    fn stays(&self, old: &[[P3; 3]], new: &[[P3; 3]], keep: Keep) -> bool {
+        let reach = match keep {
+            Keep::Surface => NUDGE_REACH * self.unit,
+            _ => BLADE_THICK,
+        };
+        if let Keep::Flat(tolerance) = keep {
+            let flat = |list: &[[P3; 3]]| {
+                let bad = |q: &&[P3; 3]| super::status::degenerate(**q, tolerance);
+                list.iter().filter(bad).count()
+            };
+            if flat(new) > flat(old) {
+                return false;
+            }
+        }
+        let near = |p: P3, q: [P3; 3]| {
+            let c = surface_cut::closest_on_triangle(p, q[0], q[1], q[2]);
+            exact::length(exact::sub(p, c)) <= reach
+        };
+        let on_start = |p: P3| {
+            let mut hit = false;
+            self.tree.query(&grown(box_of(&[p]), reach), |t| {
+                hit = hit || {
+                    let tri = self.was.get(&t).unwrap_or(&self.tris[t as usize]);
+                    near(p, tri.map(|v| self.exact[v as usize]))
+                };
+            });
+            hit
+        };
+        if matches!(keep, Keep::Blade) {
+            // Both lists have the same rim, so what lies between them is their difference.
+            let Some(o) = old.first().map(|q| q[0]) else {
+                return true;
+            };
+            let volume = |list: &[[P3; 3]]| list.iter().map(|&q| volume6(o, q)).sum::<f64>() / 6.0;
+            let area = |list: &[[P3; 3]]| {
+                let twice = |q: &[P3; 3]| exact::length(exact::normal(q[0], q[1], q[2]));
+                list.iter().map(twice).sum::<f64>() / 2.0
+            };
+            if new
+                .iter()
+                .filter(|q| super::status::degenerate(**q, GRID))
+                .count()
+                > old
+                    .iter()
+                    .filter(|q| super::status::degenerate(**q, GRID))
+                    .count()
+            {
+                return false;
+            }
+            return (volume(old) - volume(new)).abs() <= BLADE_THICK / 2.0 * area(old)
+                && new.par_iter().all(|&q| spread(q).all(on_start));
+        }
+        if !new.par_iter().all(|&q| spread(q).all(on_start)) {
+            return false;
+        }
+        let boxes: Vec<Aabb> = new.iter().map(|q| grown(box_of(q), reach)).collect();
+        let tree = Bvh::new(&boxes);
+        let on_new = |p: P3| {
+            let mut hit = false;
+            tree.query(&[p, p], |i| hit = hit || near(p, new[i as usize]));
+            hit
+        };
+        old.par_iter().all(|&q| spread(q).all(on_new))
+    }
+
+    /// True when all of faces `new` lies on the part (within `BLADE_THICK`): `stays` looks at points
+    /// only, and a long face can leave the part between them. Plain mending has no part to keep to.
+    fn on_part(&self, new: &[[P3; 3]], keep: Keep) -> bool {
+        matches!(keep, Keep::Surface)
+            || (self.part).is_none_or(|part| new.par_iter().all(|&q| part.holds(q, BLADE_THICK)))
+    }
+
+    /// `bad_shape` under `keep`: outside plain mending, slivers thinner than `BLADE_THICK` may turn
+    /// over, as their normals hardly mean anything; what crosses nothing still bounds the solid.
+    fn unfit(&self, t: u32, keep: Keep) -> bool {
+        let p = self.corners(t);
+        self.bad_shape(t)
+            && (matches!(keep, Keep::Surface)
+                || exact::collinear(p[0], p[1], p[2])
+                || thinness(p, self.normal[t as usize]).abs() >= BLADE_THICK)
+    }
+
+    /// The faces are well shaped (`unfit`) and cross nothing.
+    fn all_good(&self, faces: &[u32], keep: Keep) -> bool {
+        // The cheap test of all of them first.
+        if faces.iter().any(|&t| self.unfit(t, keep)) || faces.iter().any(|&t| self.crosses(t)) {
             return false;
         }
         // Changed faces the tree still holds where they were can miss each other there.
@@ -3364,7 +3761,7 @@ impl Fix {
     /// fine (moved or not).
     fn nudge(&mut self, v: u32) -> bool {
         let faces = self.ring(v);
-        if self.all_good(&faces) {
+        if self.all_good(&faces, Keep::Surface) {
             return true;
         }
         let x = self.exact[v as usize];
@@ -3400,7 +3797,7 @@ impl Fix {
         options.truncate(NUDGE_OPTIONS);
         for o in options {
             self.pos[v as usize] = o;
-            if self.all_good(&faces) {
+            if self.all_good(&faces, Keep::Surface) {
                 for &t in &faces {
                     self.moved(t);
                 }
@@ -3413,8 +3810,9 @@ impl Fix {
 
     /// Collapses the edge from vertex v to its neighbour u: the two faces on the edge go, the
     /// others round v take u instead. Only when the surface stays manifold (v and u share exactly
-    /// the two neighbours across the edge) and no face repeats.
-    fn collapse(&mut self, v: u32, u: u32) -> bool {
+    /// the two neighbours across the edge, or outside plain mending `pinch` cuts the necks they
+    /// share others round), no face repeats and the surface stays where it was (`stays`).
+    fn collapse(&mut self, v: u32, u: u32, keep: Keep) -> bool {
         if v == u {
             return false;
         }
@@ -3449,49 +3847,148 @@ impl Fix {
             n
         };
         let (nu, nv) = (neighbours(u), neighbours(v));
-        if nv.iter().filter(|x| nu.binary_search(x).is_ok()).count() != 2 {
+        // Neighbours of both that no face of the edge has: the surface has a neck there, round the
+        // loop v, u, w, which the collapse pinches off.
+        let necks: Vec<u32> = nv
+            .iter()
+            .copied()
+            .filter(|x| nu.binary_search(x).is_ok() && !on_edge.iter().any(|&t| apex(t) == *x))
+            .collect();
+        if !necks.is_empty() && matches!(keep, Keep::Surface) {
             return false;
         }
-        let moving: Vec<u32> = around_v
+        let mut moving: Vec<u32> = around_v
             .iter()
             .copied()
             .filter(|t| !on_edge.contains(t))
             .collect();
-        let old: Vec<[u32; 3]> = moving.iter().map(|&t| self.tris[t as usize]).collect();
-        let made: Vec<[u32; 3]> = old
+        let mut old: Vec<[u32; 3]> = moving.iter().map(|&t| self.tris[t as usize]).collect();
+        let mut was: Vec<[P3; 3]> = around_v.iter().map(|&t| self.corners(t)).collect();
+        let mut made: Vec<[u32; 3]> = old
             .iter()
             .map(|f| f.map(|x| if x == v { u } else { x }))
             .collect();
-        let existing: Vec<[u32; 3]> = self
-            .ring(u)
-            .iter()
-            .map(|&t| sorted(self.tris[t as usize]).0)
-            .collect();
-        if made.iter().any(|&f| existing.contains(&sorted(f).0)) {
-            return false;
+        // A face that lands on one round u, facing it, closes a bubble without inside: both go.
+        let mut dead = on_edge.clone();
+        for &t in &self.ring(u) {
+            let (key, even) = sorted(self.tris[t as usize]);
+            let Some(i) = made.iter().position(|&f| sorted(f).0 == key) else {
+                continue;
+            };
+            if matches!(keep, Keep::Surface) || sorted(made[i]).1 == even {
+                return false;
+            }
+            was.push(self.corners(t));
+            dead.extend([t, moving[i]]);
+            moving.remove(i);
+            old.remove(i);
+            made.remove(i);
         }
         let mark = self.loose.len();
-        for &t in &on_edge {
+        for &t in &dead {
             self.alive[t as usize] = false;
         }
         for (&t, &f) in moving.iter().zip(&made) {
-            self.tris[t as usize] = f;
+            self.set(t, f);
         }
         for &t in &moving {
             self.moved(t);
         }
-        if !self.all_good(&moving) {
+        let now: Vec<[P3; 3]> = moving.iter().map(|&t| self.corners(t)).collect();
+        if !self.stays(&was, &now, keep)
+            || !self.all_good(&moving, keep)
+            || !self.on_part(&now, keep)
+        {
             for (&t, &f) in moving.iter().zip(&old) {
                 self.tris[t as usize] = f;
             }
-            for &t in &on_edge {
+            for &t in &dead {
                 self.alive[t as usize] = true;
             }
             self.unloose(mark);
             return false;
         }
         self.add_to_ring(u, &moving);
+        if !matches!(keep, Keep::Surface) {
+            for &t in &moving {
+                let p = self.corners(t);
+                self.normal[t as usize] = exact::normal(p[0], p[1], p[2]);
+            }
+        }
+        if !necks.is_empty() || dead.len() > 2 {
+            self.pinch(u, &necks, &moving);
+        }
         true
+    }
+
+    /// Slides vertex v to p, when the faces round it stay fit and the surface keeps to `keep`.
+    fn slide(&mut self, v: u32, p: P3, keep: Keep) -> bool {
+        let here = self.pos[v as usize];
+        let to = p.map(|x| x as f32);
+        let faces = self.ring(v);
+        let was: Vec<[P3; 3]> = faces.iter().map(|&t| self.corners(t)).collect();
+        self.pos[v as usize] = to;
+        let now: Vec<[P3; 3]> = faces.iter().map(|&t| self.corners(t)).collect();
+        if to == here
+            || !self.stays(&was, &now, keep)
+            || !self.all_good(&faces, keep)
+            || !self.on_part(&now, keep)
+        {
+            self.pos[v as usize] = here;
+            return false;
+        }
+        for (&t, p) in faces.iter().zip(&now) {
+            self.moved(t);
+            self.normal[t as usize] = exact::normal(p[0], p[1], p[2]);
+        }
+        true
+    }
+
+    /// After a collapse onto u pinched the surface along the edges from u to `necks`: each of those
+    /// edges has two sides that came from v's faces (`moved`) and two that were u's, so each of the
+    /// former goes with the latter that runs the other way; then every fan of faces round u and the
+    /// necks gets a copy of the vertex, and the surface is a manifold that touches itself there.
+    fn pinch(&mut self, u: u32, necks: &[u32], moved: &[u32]) {
+        for &x in std::iter::once(&u).chain(necks) {
+            let ring = self.ring(x);
+            let mut parent: Vec<u32> = (0..ring.len() as u32).collect();
+            // Per corner after x in a face, that side runs away from x; the one before runs to it.
+            let ends = |t: u32| {
+                let tri = self.tris[t as usize];
+                let k = tri.iter().position(|&w| w == x).unwrap_or(0);
+                (tri[(k + 1) % 3], tri[(k + 2) % 3])
+            };
+            for i in 0..ring.len() {
+                for j in 0..ring.len() {
+                    let (next, last) = (ends(ring[i]).0, ends(ring[j]).1);
+                    let neck = (x == u && necks.contains(&next)) || (x != u && next == u);
+                    let across = moved.contains(&ring[i]) != moved.contains(&ring[j]);
+                    if i != j && next == last && (!neck || across) {
+                        join(&mut parent, i as u32, j as u32);
+                    }
+                }
+            }
+            let roots: Vec<u32> = (0..ring.len() as u32)
+                .map(|i| root(&mut parent, i))
+                .collect();
+            let mut fans = roots.clone();
+            fans.sort_unstable();
+            fans.dedup();
+            for &fan in fans.iter().skip(1) {
+                let copy = self.pos.len() as u32;
+                self.pos.push(self.pos[x as usize]);
+                self.exact.push(self.exact[x as usize]);
+                let faces: Vec<u32> = (ring.iter().zip(&roots))
+                    .filter(|(_, r)| **r == fan)
+                    .map(|(t, _)| *t)
+                    .collect();
+                for &t in &faces {
+                    let tri = self.tris[t as usize];
+                    self.set(t, tri.map(|w| if w == x { copy } else { w }));
+                }
+                self.add_to_ring(copy, &faces);
+            }
+        }
     }
 
     /// Flips the longest side of face t with the face across it, when t is a cap (its apex over
@@ -3503,6 +4000,40 @@ impl Fix {
         let k = (0..3)
             .max_by(|&x, &y| side[x].total_cmp(&side[y]))
             .unwrap_or(0);
+        let (a, b, m) = (tri[k], tri[(k + 1) % 3], tri[(k + 2) % 3]);
+        let dir = exact::sub(self.point(b), self.point(a));
+        let s = exact::dot(exact::sub(self.point(m), self.point(a)), dir) / exact::dot(dir, dir);
+        s > 0.0 && s < 1.0 && self.flip_side(t, k, Keep::Surface)
+    }
+
+    /// Face t and those across its side k.
+    fn beside(&self, t: u32, k: usize) -> Vec<u32> {
+        let tri = self.tris[t as usize];
+        let mut faces = self.ring(tri[k]);
+        faces.retain(|&f| self.tris[f as usize].contains(&tri[(k + 1) % 3]));
+        faces.sort_unstable();
+        faces
+    }
+
+    /// Cuts the end of a blade (`faces`) off, with as few rings round it as will do (`patch`). The
+    /// vertices that were there; none when no cut will do. New ones are left out, as cutting those
+    /// off too could go on for ever.
+    fn cut_off(&mut self, faces: &[u32]) -> Vec<u32> {
+        for k in 0..=BLADE_GROWTH {
+            let region = self.region(faces, k);
+            if self.patch(&region, Keep::Blade) {
+                let there = region.iter().flat_map(|&t| self.tris[t as usize]);
+                return there.collect();
+            }
+        }
+        Vec::new()
+    }
+
+    /// Flips side k of face t with the face across it. Nothing moves; in plain mending the two new
+    /// faces must face both old faces' way. Across the rim of a blade this cuts the rim back to the
+    /// line between its two faces' far corners.
+    fn flip_side(&mut self, t: u32, k: usize, keep: Keep) -> bool {
+        let tri = self.tris[t as usize];
         let (a, b, m) = (tri[k], tri[(k + 1) % 3], tri[(k + 2) % 3]);
         let Some(n) = self.ring(b).into_iter().find(|&f| {
             f != t && {
@@ -3525,24 +4056,25 @@ impl Fix {
         {
             return false;
         }
-        let dir = exact::sub(self.point(b), self.point(a));
-        let s = exact::dot(exact::sub(self.point(m), self.point(a)), dir) / exact::dot(dir, dir);
-        if !(s > 0.0 && s < 1.0) {
-            return false;
-        }
         let (old_t, old_n) = (self.tris[t as usize], self.tris[n as usize]);
         let (normal_t, normal_n) = (self.normal[t as usize], self.normal[n as usize]);
         let mark = self.loose.len();
-        self.tris[t as usize] = [b, m, d];
-        self.tris[n as usize] = [m, a, d];
+        let was = [self.corners(t), self.corners(n)];
+        self.set(t, [b, m, d]);
+        self.set(n, [m, a, d]);
         self.moved(t);
         self.moved(n);
-        let faces_both = [t, n].iter().all(|&f| {
-            let q = self.corners(f);
-            let normal = exact::normal(q[0], q[1], q[2]);
-            exact::dot(normal, normal_t) > 0.0 && exact::dot(normal, normal_n) > 0.0
-        });
-        if !faces_both || !self.all_good(&[t, n]) {
+        let now = [self.corners(t), self.corners(n)];
+        let normal = now.map(|q| exact::normal(q[0], q[1], q[2]));
+        let plain = matches!(keep, Keep::Surface);
+        let faces_both = normal
+            .iter()
+            .all(|&x| exact::dot(x, normal_t) > 0.0 && exact::dot(x, normal_n) > 0.0);
+        if (plain && !faces_both)
+            || !self.all_good(&[t, n], keep)
+            || !self.stays(&was, &now, keep)
+            || !self.on_part(&now, keep)
+        {
             self.tris[t as usize] = old_t;
             self.tris[n as usize] = old_n;
             self.unloose(mark);
@@ -3550,6 +4082,9 @@ impl Fix {
         }
         self.origin[t as usize] = self.origin[n as usize];
         self.normal[t as usize] = normal_n;
+        if !plain {
+            (self.normal[t as usize], self.normal[n as usize]) = (normal[0], normal[1]);
+        }
         self.add_to_ring(m, &[n]);
         self.add_to_ring(d, &[t]);
         true
@@ -3557,8 +4092,9 @@ impl Fix {
 
     /// Cuts the region (faces) out and fills each hole it leaves anew from its border
     /// (`fill_loop`; a fan's centre goes on the grid). The patch faces must not be flat, cross
-    /// nothing (each other included) and make no edge the surface round has already.
-    fn patch(&mut self, region: &[u32]) -> bool {
+    /// nothing (each other included), make no edge the surface round has already and keep the surface
+    /// where it was (`stays`).
+    fn patch(&mut self, region: &[u32], keep: Keep) -> bool {
         let in_region = |t: u32| region.binary_search(&t).is_ok();
         // The sides of the faces round the region across its faces' sides, as they run.
         let mut border: Vec<(u32, u32)> = Vec::new();
@@ -3647,6 +4183,10 @@ impl Fix {
                 return false;
             }
         }
+        let was: Vec<[P3; 3]> = region.iter().map(|&t| self.corners(t)).collect();
+        if !self.stays(&was, &faces, keep) || !self.on_part(&faces, keep) {
+            return false;
+        }
         // It holds: the region goes, the patch comes.
         for &t in region {
             self.alive[t as usize] = false;
@@ -3672,6 +4212,15 @@ impl Fix {
         true
     }
 
+    /// The mesh as it is now, and per face the face it keeps the plane of (NEW for patches).
+    fn finish(self) -> (Mesh, Vec<u32>) {
+        let live = (0..self.tris.len()).filter(|&t| self.alive[t]);
+        let origin = live.clone().map(|t| self.origin[t]).collect();
+        let indices = live.flat_map(|t| self.tris[t]).collect();
+        let positions = self.pos.into_flattened();
+        (Mesh { positions, indices }, origin)
+    }
+
     /// The spot round broken faces: they and the faces sharing a vertex with them, grown by
     /// `rings` more rings (sorted).
     fn region(&self, faces: &[u32], rings: usize) -> Vec<u32> {
@@ -3691,6 +4240,307 @@ impl Fix {
         out.dedup();
         out
     }
+}
+
+/// How narrow the cone round a blade's tip is (the cosine of its half angle), and how thick (mm)
+/// the blade may be at its tip's furthest neighbour: thinner than a printer can print.
+const BLADE_CONE: f64 = 0.966;
+const BLADE_THICK: f64 = 0.02;
+/// The shortest blade worth trimming (mm).
+const BLADE_LENGTH: f64 = 0.05;
+
+/// How thick (mm) a sheet may be round a corner on its rim for the rim to be a blade's, how much its
+/// faces may lean against it (cosine), and how far (radians) they may turn round the corner.
+const SHEET_THICK: f64 = 0.01;
+const SHEET_LEAN: f64 = 0.966;
+const SHEET_TURN: f64 = 1.0;
+
+/// The shortest way worth sliding a blade's tip back at once (mm).
+const SLIDE: f64 = 2.0 * GRID;
+/// How often one tip slides at most.
+const SLIDES: usize = 8;
+
+/// True when a corner with faces between consecutive edges `sides` (from the corner) lies on the rim
+/// of a sheet, or of a slit: the faces lie over each other, back to back, `SHEET_THICK` apart at
+/// most.
+fn blade_rim(sides: &[[P3; 2]]) -> bool {
+    let area: Vec<P3> = sides.iter().map(|s| exact::cross(s[0], s[1])).collect();
+    let size: Vec<f64> = area.iter().map(|&n| exact::length(n)).collect();
+    let far = sides
+        .iter()
+        .map(|s| exact::length(s[0]))
+        .fold(0.0, f64::max);
+    let Some(k) = (0..size.len()).max_by(|&x, &y| size[x].total_cmp(&size[y])) else {
+        return false;
+    };
+    if far < BLADE_LENGTH || size[k] == 0.0 {
+        return false;
+    }
+    let up = exact::scale(area[k], 1.0 / size[k]);
+    // How far the faces turn round the corner, seen from above: once round where the surface goes
+    // on, not at all where it folds back.
+    let turn: f64 = (sides.iter())
+        .map(|&[a, b]| exact::dot(exact::cross(a, b), up).atan2(exact::dot(a, b)))
+        .sum();
+    turn.abs() < SHEET_TURN
+        && sides
+            .iter()
+            .all(|s| exact::dot(s[0], up).abs() < SHEET_THICK)
+        && (area.iter().zip(&size))
+            .all(|(&n, &l)| exact::dot(n, up).abs() >= SHEET_LEAN * l || l < SHEET_THICK * far)
+}
+
+/// True when a corner with edges `dirs` is the tip of a blade (or, facing in, the end of a slit):
+/// all its edges run one way, and it is thinner there than `BLADE_THICK`, or a mere thread.
+fn blade_tip(dirs: &[P3]) -> bool {
+    let len: Vec<f64> = dirs.iter().map(|&d| exact::length(d)).collect();
+    let far = len.iter().copied().fold(0.0, f64::max);
+    if far < BLADE_LENGTH || len.contains(&0.0) {
+        return false;
+    }
+    let mut axis = [0.0; 3];
+    for (d, l) in dirs.iter().zip(&len) {
+        axis = exact::add(axis, exact::scale(*d, 1.0 / l));
+    }
+    let l = exact::length(axis);
+    if l == 0.0 {
+        return false;
+    }
+    let axis = exact::scale(axis, 1.0 / l);
+    if (dirs.iter().zip(&len)).any(|(&d, l)| exact::dot(d, axis) <= BLADE_CONE * l) {
+        return false;
+    }
+    // Where the edges cross a plane one mm along the axis: how wide and how thick.
+    let flat: Vec<P3> = dirs
+        .iter()
+        .map(|&d| exact::sub(exact::scale(d, 1.0 / exact::dot(d, axis)), axis))
+        .collect();
+    let wide = flat.iter().copied().fold([0.0; 3], |a, b| {
+        if exact::length(b) > exact::length(a) {
+            b
+        } else {
+            a
+        }
+    });
+    let width = exact::length(wide);
+    if width * far < 2.0 * GRID {
+        return true;
+    }
+    let up = exact::cross(axis, exact::scale(wide, 1.0 / width));
+    let thick = flat
+        .iter()
+        .map(|&q| exact::dot(q, up).abs())
+        .fold(0.0, f64::max);
+    thick * far < BLADE_THICK
+}
+
+/// True when vertex v, with the faces `ring` round it, is the end of a blade or a slit.
+fn is_blade(v: u32, ring: &[u32], tris: &[[u32; 3]], point: &dyn Fn(u32) -> P3) -> bool {
+    let p = point(v);
+    // Every neighbour comes first in one of the faces, as the surface is closed.
+    let side = |&t: &u32| {
+        let tri = tris[t as usize];
+        let k = tri.iter().position(|&w| w == v).unwrap_or(0);
+        [1, 2].map(|j| exact::sub(point(tri[(k + j) % 3]), p))
+    };
+    let sides: Vec<[P3; 2]> = ring.iter().map(side).collect();
+    let dirs: Vec<P3> = sides.iter().map(|s| s[0]).collect();
+    !dirs.is_empty() && (blade_tip(&dirs) || blade_rim(&sides))
+}
+
+/// The vertices of a closed mesh at the end of a blade or a slit (`is_blade`), sorted.
+fn blades(mesh: &Mesh) -> Vec<u32> {
+    let tris = mesh.indices.as_chunks::<3>().0;
+    let (start, around) = vertex_rings(mesh.vertex_count(), tris);
+    (0..mesh.vertex_count() as u32)
+        .into_par_iter()
+        .filter(|&v| {
+            let ring = &around[start[v as usize] as usize..start[v as usize + 1] as usize];
+            is_blade(v, ring, tris, &|v| mesh.point(v))
+        })
+        .collect()
+}
+
+/// The crossings `pairs` of a mesh of `count` faces, as `mesh` numbers its faces after a step with
+/// the origin map `map`, where they still cross.
+fn still_crossing(pairs: &[(u32, u32)], map: &[u32], count: usize, mesh: &Mesh) -> Vec<(u32, u32)> {
+    let mut now = vec![NEW; count];
+    for (i, &t) in map.iter().enumerate().filter(|(_, t)| **t != NEW) {
+        now[t as usize] = i as u32;
+    }
+    (pairs.iter())
+        .map(|&(a, b)| (now[a as usize], now[b as usize]))
+        .filter(|&(a, b)| {
+            let p = |t: u32| exact::corners(mesh, t);
+            a != NEW && b != NEW && a != b && tritri::intersect(&p(a), &p(b))
+        })
+        .collect()
+}
+
+/// The edges of a closed mesh along the rim of a blade or a slit, as their ends: the two faces lie
+/// over each other, back to back, less than `SHEET_THICK` apart, and reach `BLADE_LENGTH` or more.
+fn blade_edges(mesh: &Mesh) -> Vec<[u32; 2]> {
+    let edges = Edges::new(mesh);
+    let normal = |side: u32| {
+        let p = exact::corners(mesh, side / 3);
+        exact::normal(p[0], p[1], p[2])
+    };
+    (0..edges.len() as u32)
+        .into_par_iter()
+        .filter_map(|e| {
+            let &[s, r] = edges.sides(e) else {
+                return None;
+            };
+            let (m, n) = (normal(s), normal(r));
+            let (lm, ln) = (exact::length(m), exact::length(n));
+            if exact::dot(m, n) >= -SHEET_LEAN * lm * ln {
+                return None;
+            }
+            let [a, b] = edges.ends(e);
+            let reach = lm.min(ln) / exact::length(exact::sub(mesh.point(a), mesh.point(b)));
+            let apart = reach * exact::length(exact::cross(m, n)) / (lm * ln);
+            (reach >= BLADE_LENGTH && apart < SHEET_THICK).then_some([a, b])
+        })
+        .collect()
+}
+
+/// Where blades end that are to stay, as f32 bits.
+type Known = std::collections::HashSet<[u32; 3]>;
+
+/// The most rings that go with the end of a blade that is cut off.
+const BLADE_GROWTH: usize = 3;
+/// Rounds of trimming blades at most.
+const TIDY_ROUNDS: usize = 6;
+
+/// Removes the ends of blades and slits thinner than a printer can print from a closed, oriented
+/// mesh (`trim_blades`, in rounds: each may free the next), within `BLADE_THICK` of `part`, the mesh
+/// before the repair. When `keep`, those `part` has at the same place stay. The mesh and its origin
+/// map; None when nothing changed.
+pub(super) fn tidy_blades(
+    mesh: &Mesh,
+    part: &Mesh,
+    keep: bool,
+    control: &mut Control,
+) -> RepairResult<Option<(Mesh, Vec<u32>)>> {
+    let at = |m: &Mesh, v: u32| m.vertex(v).map(f32::to_bits);
+    let known: Option<Known> =
+        keep.then(|| blades(part).into_iter().map(|v| at(part, v)).collect());
+    let part = &Part::new(part);
+    let mut done: Option<(Mesh, Vec<u32>)> = None;
+    for round in 0..TIDY_ROUNDS {
+        let now = done.as_ref().map_or(mesh, |d| &d.0);
+        let Some((next, map)) = trim_blades(now, part, known.as_ref(), round > 0, control)? else {
+            break;
+        };
+        let origin = done
+            .as_ref()
+            .map_or_else(|| map.clone(), |d| follow(&d.1, &map));
+        done = Some((next, origin));
+    }
+    Ok(done.map(|d| swept(mesh, d)))
+}
+
+/// Pulls the ends of blades and slits back (`is_blade`), corner by corner, to where they are no
+/// longer that thin or narrow, except the `known` ones: pieces that nearly lie in one plane leave
+/// such razors where they overlap, far thinner than a printer can print. Every step is checked as
+/// the mending is (`Fix`). Ends that no move shortens are cut off when `cut`, which takes longer.
+/// The mesh and its origin map; None when nothing was trimmed.
+fn trim_blades(
+    mesh: &Mesh,
+    part: &Part,
+    known: Option<&Known>,
+    cut: bool,
+    control: &mut Control,
+) -> RepairResult<Option<(Mesh, Vec<u32>)>> {
+    let mut tips = blades(mesh);
+    let mut rims = Vec::new();
+    match known {
+        Some(known) => tips.retain(|&v| !known.contains(&mesh.vertex(v).map(f32::to_bits))),
+        None => rims = blade_edges(mesh),
+    }
+    if tips.is_empty() && rims.is_empty() {
+        return Ok(None);
+    }
+    let mut fix = Fix::new(mesh);
+    fix.part = Some(part);
+    // How often each tip slid.
+    let mut slid: std::collections::HashMap<u32, usize> = Default::default();
+    let mut changed = false;
+    loop {
+        control.check()?;
+        let Some(v) = tips.pop() else {
+            // No corner is left to trim: rims whose ends lie on other surfaces are cut back.
+            let Some([a, b]) = rims.pop() else {
+                break;
+            };
+            let side = fix.ring(a).into_iter().find_map(|t| {
+                let tri = fix.tris[t as usize];
+                let k = (0..3).find(|&k| tri[k] == a && tri[(k + 1) % 3] == b)?;
+                Some((t, k))
+            });
+            let Some((t, k)) = side else {
+                continue;
+            };
+            let faces = fix.beside(t, k);
+            let there = if fix.flip_side(t, k, Keep::Blade) {
+                faces.iter().flat_map(|&t| fix.tris[t as usize]).collect()
+            } else if cut {
+                fix.cut_off(&faces)
+            } else {
+                Vec::new()
+            };
+            changed |= !there.is_empty();
+            tips.extend(there);
+            continue;
+        };
+        let ring = fix.ring(v);
+        if !is_blade(v, &ring, &fix.tris, &|v| fix.point(v)) {
+            continue;
+        }
+        let p = fix.point(v);
+        let mut near: Vec<u32> = ring.iter().flat_map(|&t| fix.tris[t as usize]).collect();
+        near.retain(|&u| u != v);
+        near.sort_unstable();
+        near.dedup();
+        let far = |u: u32| exact::length(exact::sub(fix.point(u), p));
+        near.sort_by(|&a, &b| far(a).total_cmp(&far(b)));
+        // Onto its nearest neighbour that will do, or part of the way there; else it is cut off and
+        // the hole filled from its border.
+        let slides = slid.entry(v).or_insert(0);
+        let shorter = near.iter().any(|&u| fix.collapse(v, u, Keep::Blade))
+            || *slides < SLIDES
+                && near.iter().any(|&u| {
+                    let d = exact::sub(fix.point(u), p);
+                    [0.75, 0.5, 0.25].iter().any(|&s| {
+                        let to = grid_point(grid_cell(exact::add(p, exact::scale(d, s))));
+                        exact::length(exact::sub(to, p)) > SLIDE && fix.slide(v, to, Keep::Blade)
+                    })
+                });
+        let there = if shorter {
+            *slides += 1;
+            near.push(v);
+            near
+        } else if cut {
+            fix.cut_off(&ring)
+        } else {
+            Vec::new()
+        };
+        changed |= !there.is_empty();
+        tips.extend(there);
+    }
+    Ok(changed.then(|| fix.finish()))
+}
+
+/// `mesh` as mended (`out`, with its origin map), without the dust that pinching necks off left (`without_dust`).
+fn swept(mesh: &Mesh, (out, origin): (Mesh, Vec<u32>)) -> (Mesh, Vec<u32>) {
+    let cavity = cavities(mesh);
+    let hollow = |t: usize| cavity.get(origin[t] as usize) == Some(&true);
+    let tris = out.indices.as_chunks::<3>().0;
+    let Some(keep) = without_dust(tris, &|v| out.point(v), out.vertex_count(), &hollow) else {
+        return (out, origin);
+    };
+    let (out, map) = topology::keep_triangles(&out, &keep);
+    (out, follow(&origin, &map))
 }
 
 /// Mends the crossings among `spots` (pairs that cross; (t, t) marks a face on an edge that is not
@@ -3773,7 +4623,7 @@ fn mend_on_grid(mesh: &Mesh, spots: &[(u32, u32)], control: &mut Control) -> Rep
             'edges: for k in by_length {
                 let (a, b) = (tri[k], tri[(k + 1) % 3]);
                 for (v, u) in [(a, b), (b, a)] {
-                    if fix.collapse(v, u) {
+                    if fix.collapse(v, u, Keep::Surface) {
                         break 'edges;
                     }
                 }
@@ -3820,7 +4670,7 @@ fn mend_on_grid(mesh: &Mesh, spots: &[(u32, u32)], control: &mut Control) -> Rep
             }
             for growth in 0..=PATCH_GROWTH {
                 let region = fix.region(&faces, growth + 1);
-                if region.len() > PATCH_MAX || fix.patch(&region) {
+                if region.len() > PATCH_MAX || fix.patch(&region, Keep::Surface) {
                     break;
                 }
             }
@@ -3837,14 +4687,9 @@ fn mend_on_grid(mesh: &Mesh, spots: &[(u32, u32)], control: &mut Control) -> Rep
     let n = mesh.triangle_count();
     let same = |t: u32| fix.alive[t as usize] && fix.corners(t) == exact::corners(mesh, t);
     let mut new_id = vec![u32::MAX; fix.tris.len()];
-    let mut indices = Vec::with_capacity(fix.tris.len() * 3);
-    let mut origin = Vec::with_capacity(fix.tris.len());
-    for (t, tri) in fix.tris.iter().enumerate() {
-        if fix.alive[t] {
-            new_id[t] = origin.len() as u32;
-            indices.extend_from_slice(tri);
-            origin.push(fix.origin[t]);
-        }
+    let live = (0..fix.tris.len()).filter(|&t| fix.alive[t]);
+    for (i, t) in live.enumerate() {
+        new_id[t] = i as u32;
     }
     // Faces on edges that are not closed stay as they were, if they are still there.
     let mut left: Vec<(u32, u32)> = spots
@@ -3861,8 +4706,8 @@ fn mend_on_grid(mesh: &Mesh, spots: &[(u32, u32)], control: &mut Control) -> Rep
         .map(|&(a, b)| (new_id[a as usize], new_id[b as usize]))
         .collect();
     left.sort_unstable();
-    let positions: Vec<f32> = fix.pos.iter().flatten().copied().collect();
-    Ok((Mesh { positions, indices }, origin, left))
+    let (mesh, origin) = fix.finish();
+    Ok((mesh, origin, left))
 }
 
 /// How thin a face is: the smaller of its shortest side and its height over its longest side;
@@ -3927,6 +4772,8 @@ struct Spots<'a> {
     start: Vec<u32>,
     around: Vec<u32>,
     tree: Bvh,
+    /// `cavities` of the mesh.
+    cavity: Vec<bool>,
 }
 
 impl Spots<'_> {
@@ -4006,6 +4853,7 @@ fn rewrap_spots(
         start,
         around,
         tree: Bvh::new(&bvh::triangle_boxes(mesh)),
+        cavity: cavities(mesh),
     };
     // The regions round all spots.
     let mut in_region = vec![false; n];
@@ -4129,36 +4977,10 @@ fn rewrap_spots(
     if better.is_empty() {
         return Ok(None);
     }
-    // Put back: the faces outside the improved regions, then theirs.
-    let mut gone = vec![false; n];
-    for (piece, _) in &better {
-        for &t in piece {
-            gone[t as usize] = true;
-        }
-    }
-    let mut kept_id = vec![u32::MAX; n];
-    let mut indices = Vec::with_capacity(mesh.indices.len());
-    let mut new_origin = Vec::with_capacity(n);
-    for t in 0..n {
-        if !gone[t] {
-            kept_id[t] = new_origin.len() as u32;
-            indices.extend_from_slice(&tris[t]);
-            new_origin.push(origin[t]);
-        }
-    }
-    let first_made = new_origin.len() as u32;
-    let mut positions = mesh.positions.clone();
-    for (_, local) in &better {
-        let base = (positions.len() / 3) as u32;
-        for p in &local.extra {
-            positions.extend_from_slice(p);
-        }
-        for f in &local.faces {
-            indices.extend(f.map(|v| if v >= FRESH { base + (v - FRESH) } else { v }));
-        }
-        new_origin.extend_from_slice(&local.origin);
-    }
-    let out = Mesh { positions, indices };
+    let (out, new_origin, kept_id) = put_back(mesh, origin, &better);
+    let gone = |t: u32| kept_id[t as usize] == u32::MAX;
+    let first_made =
+        (out.triangle_count() - better.iter().map(|b| b.1.faces.len()).sum::<usize>()) as u32;
     // What still crosses: the pairs outside the improved regions as they were, and the new faces
     // against each other and the faces round them. Faces on edges that are not closed are found
     // again on the whole when there were any: a region fits back along its cut, so an edge inside
@@ -4167,7 +4989,7 @@ fn rewrap_spots(
     // closed it stays closed.
     let mut new_pairs: Vec<(u32, u32)> = pairs
         .iter()
-        .filter(|&&(a, b)| a != b && !gone[a as usize] && !gone[b as usize])
+        .filter(|&&(a, b)| a != b && !gone(a) && !gone(b))
         .map(|&(a, b)| (kept_id[a as usize], kept_id[b as usize]))
         .collect();
     let made = (out.triangle_count() as u32 - first_made) as usize;
@@ -4179,7 +5001,7 @@ fn rewrap_spots(
                 let p = corners(i);
                 let mut found = Vec::new();
                 spots.tree.query(&box_of(&p), |u| {
-                    if !gone[u as usize] && tritri::intersect(&p, &exact::corners(mesh, u)) {
+                    if !gone(u) && tritri::intersect(&p, &exact::corners(mesh, u)) {
                         found.push((kept_id[u as usize], first_made + i as u32));
                     }
                 });
@@ -4209,6 +5031,115 @@ fn rewrap_spots(
         ..Check::default()
     };
     Ok(Some((out, new_origin, check, new_pairs)))
+}
+
+/// `mesh` with each region replaced by what it became: the faces outside the regions, then theirs.
+/// The mesh, its origin map, and per face of `mesh` its new number (`u32::MAX` when it went).
+fn put_back(mesh: &Mesh, origin: &[u32], better: &[Improved]) -> (Mesh, Vec<u32>, Vec<u32>) {
+    let n = mesh.triangle_count();
+    let mut kept_id = vec![0u32; n];
+    for &t in better.iter().flat_map(|(piece, _)| piece) {
+        kept_id[t as usize] = u32::MAX;
+    }
+    let mut indices = Vec::with_capacity(mesh.indices.len());
+    let mut new_origin = Vec::with_capacity(n);
+    for (t, tri) in mesh.indices.as_chunks::<3>().0.iter().enumerate() {
+        if kept_id[t] != u32::MAX {
+            kept_id[t] = new_origin.len() as u32;
+            indices.extend_from_slice(tri);
+            new_origin.push(origin[t]);
+        }
+    }
+    let mut positions = mesh.positions.clone();
+    for (_, local) in better {
+        let base = (positions.len() / 3) as u32;
+        positions.extend(local.extra.iter().flatten());
+        for f in &local.faces {
+            indices.extend(f.map(|v| if v >= FRESH { base + (v - FRESH) } else { v }));
+        }
+        new_origin.extend_from_slice(&local.origin);
+    }
+    (Mesh { positions, indices }, new_origin, kept_id)
+}
+
+/// Rings of faces round a degenerate face whose short edges may collapse to make room.
+const FLAT_CROWD: usize = 4;
+/// Rounds of mending degenerate faces that leave no fewer, at most.
+const FLAT_STALLS: usize = 3;
+
+/// Mends degenerate faces of a closed, oriented `mesh` (`flat`) that Remove degenerate faces could
+/// not collapse within its tolerance: each collapses an edge, or is cut out with the faces round it
+/// and the hole filled anew, where that leaves no degenerate face, crosses nothing and keeps the
+/// surface within `BLADE_THICK` of `part`, the mesh before the action. The mesh and its origin map;
+/// None when nothing could be mended.
+pub(super) fn mend_flat(
+    mesh: &Mesh,
+    part: &Mesh,
+    flat: &[u32],
+    tolerance: f64,
+    control: &mut Control,
+) -> RepairResult<Option<(Mesh, Vec<u32>)>> {
+    let part = Part::new(part);
+    let mut fix = Fix::new(mesh);
+    fix.part = Some(&part);
+    let mut changed = 0;
+    let mut left: Vec<u32> = flat.to_vec();
+    let flat_still = |fix: &Fix, t: u32| {
+        fix.alive[t as usize] && super::status::degenerate(fix.corners(t), tolerance)
+    };
+    let mut fewest = usize::MAX;
+    let mut stalled = 0;
+    while !left.is_empty() && stalled < FLAT_STALLS {
+        stalled = if left.len() < fewest { 0 } else { stalled + 1 };
+        fewest = fewest.min(left.len());
+        let before = changed;
+        for &t in &left {
+            control.check()?;
+            if !flat_still(&fix, t) {
+                continue;
+            }
+            let keep = Keep::Flat(tolerance);
+            // The crowd round it thinned out: short edges there collapse, shortest first.
+            for rings in 0..=FLAT_CROWD {
+                let mut edges: Vec<(f64, u32, u32)> = Vec::new();
+                for f in fix.region(&[t], rings) {
+                    let tri = fix.tris[f as usize];
+                    for k in 0..3 {
+                        let (v, u) = (tri[k], tri[(k + 1) % 3]);
+                        let long = exact::length(exact::sub(fix.point(v), fix.point(u)));
+                        if long < BLADE_THICK {
+                            edges.push((long, v, u));
+                        }
+                    }
+                }
+                edges.sort_by(|x, y| x.0.total_cmp(&y.0).then((x.1, x.2).cmp(&(y.1, y.2))));
+                for (_, v, u) in edges {
+                    changed += fix.collapse(v, u, keep) as usize;
+                }
+                if !flat_still(&fix, t) {
+                    break;
+                }
+            }
+            let cut = |fix: &mut Fix| {
+                (0..=2 * PATCH_GROWTH).any(|k| {
+                    let region = fix.region(&[t], k);
+                    region.len() <= PATCH_MAX && fix.patch(&region, keep)
+                })
+            };
+            if flat_still(&fix, t) && cut(&mut fix) {
+                changed += 1;
+            }
+        }
+        if changed == before {
+            break;
+        }
+        // A mended spot can leave others, no more than it had.
+        left = (0..fix.tris.len() as u32)
+            .into_par_iter()
+            .filter(|&t| flat_still(&fix, t))
+            .collect();
+    }
+    Ok((changed > 0).then(|| swept(mesh, fix.finish())))
 }
 
 /// One region of `spots` (faces `region`, marked in `in_region`) wrapped again on its own: cut out
@@ -4265,7 +5196,11 @@ fn rewrap_region(
         skip: in_region,
     };
     let decision = classify(&arr, Some(outside), control)?;
-    let surf = surface(&arr, &decision).without_cavities();
+    let hollow = |t: u32| {
+        let t = region[work_origin[t as usize] as usize];
+        spots.cavity.get(t as usize) == Some(&true)
+    };
+    let surf = surface(&arr, &decision).without_voids(&hollow);
     let vertex_count = arr.vertex_count;
     drop(arr);
     // Its vertices on the surface: the region's own corners where they were (every copy of a
@@ -4285,7 +5220,9 @@ fn rewrap_region(
         in_f32(&surf)
     };
     let ztris = zipped.indices.as_chunks::<3>().0;
-    let keep = without_dust(ztris, &|v| zipped.point(v), zipped.vertex_count())
+    let source = |t: usize| surf.source[round_origin[t] as usize];
+    let point = |v: u32| zipped.point(v);
+    let keep = without_dust(ztris, &point, zipped.vertex_count(), &|t| hollow(source(t)))
         .unwrap_or_else(|| vec![true; ztris.len()]);
     let mut global = vec![u32::MAX; zipped.vertex_count()];
     let mut taken = vec![false; global_of.len()];
@@ -4368,8 +5305,7 @@ fn rewrap_region(
     let origin: Vec<u32> = (0..ztris.len())
         .filter(|&t| keep[t])
         .map(|t| {
-            let piece =
-                region[work_origin[surf.source[round_origin[t] as usize] as usize] as usize];
+            let piece = region[work_origin[source(t) as usize] as usize];
             spots.origin[piece as usize]
         })
         .collect();
@@ -4406,13 +5342,17 @@ fn rewrap_region(
 // 7. Cleanup and validation
 
 /// The last cleanup, which only removes whole shells: dust (`without_dust`: closed shells without
-/// positive volume, sheets and crumbs that rounding left), and closed shells that ended up flat or
-/// inside others. The mesh and, per triangle, the triangle of `mesh` it came from.
-fn drop_dust(mesh: Mesh, control: &mut Control) -> RepairResult<(Mesh, Vec<u32>)> {
+/// positive volume other than cavities, sheets and crumbs that rounding left), and closed shells
+/// that ended up flat or buried in others. The mesh and, per triangle, the triangle of `mesh` it came from.
+fn drop_dust(
+    mesh: Mesh,
+    cavity: &impl Fn(usize) -> bool,
+    control: &mut Control,
+) -> RepairResult<(Mesh, Vec<u32>)> {
     let mut origin: Vec<u32> = (0..mesh.triangle_count() as u32).collect();
     let mut mesh = mesh;
     let tris = mesh.indices.as_chunks::<3>().0;
-    if let Some(keep) = without_dust(tris, &|v| mesh.point(v), mesh.vertex_count()) {
+    if let Some(keep) = without_dust(tris, &|v| mesh.point(v), mesh.vertex_count(), cavity) {
         let (next, map) = topology::keep_triangles(&mesh, &keep);
         origin = follow(&origin, &map);
         mesh = next;
@@ -4430,8 +5370,9 @@ struct Check {
     open: usize,
     /// Edges whose two triangles run the same way.
     misoriented: usize,
-    /// Shells (joined through edges) with no positive volume.
-    inside_out: usize,
+    /// Shells (joined through edges) with no volume. One facing in is a cavity: `drop_dust` leaves
+    /// no other.
+    flat: usize,
     /// Intersecting triangle pairs.
     intersecting: usize,
 }
@@ -4439,14 +5380,14 @@ struct Check {
 impl Check {
     /// Good enough to return, with warnings for what is left: closed, oriented and outward.
     fn acceptable(&self) -> bool {
-        self.open == 0 && self.misoriented == 0 && self.inside_out == 0
+        self.open == 0 && self.misoriented == 0 && self.flat == 0
     }
 
-    fn warnings(&self) -> Vec<String> {
+    fn warnings(&self, at: &str) -> Vec<String> {
         let mut out = Vec::new();
         if self.intersecting > 0 {
             out.push(format!(
-                "{} remain.",
+                "{} remain{at}.",
                 count_of(
                     self.intersecting,
                     "small self-intersection",
@@ -4465,141 +5406,6 @@ fn check(mesh: &Mesh, control: &mut Control) -> RepairResult<Check> {
         intersecting: tritri::intersecting_pairs(mesh, control)?.len(),
         ..shape_check(mesh)
     })
-}
-
-// ---------------------------------------------------------------------------------------------
-// 8. Last resort
-
-/// Cells of clearance between rebuilt and kept shells.
-const REBUILD_MARGIN: f64 = 2.0;
-
-/// Grids tried at most, each coarser when the last made far more triangles than aimed for.
-const REBUILD_TRIES: usize = 2;
-
-/// The last resort, for a result `out` (per triangle its input triangle, `origin`) whose `bad`
-/// triangles are open, misoriented or crossing: the shells holding them, and every shell whose box
-/// comes within `REBUILD_MARGIN` cells of theirs, rebuilt from the solid of `solid` (the prepared
-/// part, closed and balanced) on a grid (`levelset`), closed, oriented and without crossings
-/// whatever the input; the other shells kept as they are. Cavities and shells inside others go,
-/// as in a wrapped result. With `bad` empty, all of `out` is rebuilt. The warning starts with
-/// `why`. None when the solid holds nothing there to rebuild.
-fn rebuilt(
-    input: &Mesh,
-    out: &Mesh,
-    origin: &[u32],
-    bad: &[u32],
-    solid: &Mesh,
-    why: &str,
-    control: &mut Control,
-) -> RepairResult<Option<Outcome>> {
-    control.stage("Rebuilding the surface on a grid");
-    let (shell_of, count) = topology::components(out, &Edges::new(out), Link::Vertex);
-    let mut boxes = vec![bvh::EMPTY; count];
-    for (t, tri) in out.indices.as_chunks::<3>().0.iter().enumerate() {
-        for &v in tri {
-            bvh::include(&mut boxes[shell_of[t] as usize], exact::vertex(out, v));
-        }
-    }
-    let mut rebuild = vec![bad.is_empty(); count];
-    for &t in bad {
-        rebuild[shell_of[t as usize] as usize] = true;
-    }
-    let mut region = bvh::EMPTY;
-    if bad.is_empty() {
-        solid_bounds(solid, &mut region);
-    }
-    for s in 0..count {
-        if rebuild[s] {
-            bvh::grow(&mut region, &boxes[s]);
-        }
-    }
-    let faces = |rebuild: &[bool]| {
-        (0..out.triangle_count() as u32)
-            .filter(|&t| rebuild[shell_of[t as usize] as usize])
-            .collect::<Vec<u32>>()
-    };
-    let first = faces(&rebuild);
-    let budget = levelset::target_triangles(first.len());
-    let mut cell = levelset::cell_for(levelset::area_of(out, first.into_iter()), budget, &region);
-    let mut tries = 0;
-    let remeshed = loop {
-        tries += 1;
-        let margin = REBUILD_MARGIN * cell;
-        // Shells near those rebuilt are rebuilt with them, until none is near.
-        let mut zones: Vec<Aabb>;
-        loop {
-            zones = (0..count)
-                .filter(|&s| rebuild[s])
-                .map(|s| grown(boxes[s], margin))
-                .collect();
-            if bad.is_empty() {
-                let mut all = bvh::EMPTY;
-                solid_bounds(solid, &mut all);
-                zones.push(grown(all, margin));
-            }
-            let near: Vec<usize> = (0..count)
-                .filter(|&s| !rebuild[s] && zones.iter().any(|g| bvh::overlap(g, &boxes[s])))
-                .collect();
-            if near.is_empty() {
-                break;
-            }
-            for s in near {
-                rebuild[s] = true;
-            }
-        }
-        // The solid inside the shells' boxes, a cell round them: the rebuilt surface stays
-        // within a cell of that, clear of the kept shells.
-        let within: Vec<Aabb> = zones.iter().map(|&g| grown(g, cell - margin)).collect();
-        let Some(remeshed) =
-            levelset::remesh(solid, Some(&within), cell, &mut control.sub(0.0, 0.9))?
-        else {
-            return Ok(None);
-        };
-        // Walls thinner than a cell take more triangles than their area suggests: far over the
-        // budget, once more on a coarser grid.
-        let made = remeshed.mesh.triangle_count() as f64;
-        if tries == REBUILD_TRIES || made <= 1.25 * budget as f64 {
-            break remeshed;
-        }
-        cell *= (made / budget as f64).sqrt();
-    };
-    let fresh = match inner_or_flat_shells(&remeshed.mesh, &mut control.sub(0.9, 1.0))? {
-        Some(keep) => topology::keep_triangles(&remeshed.mesh, &keep).0,
-        None => remeshed.mesh,
-    };
-    let keep: Vec<bool> = shell_of.iter().map(|&s| !rebuild[s as usize]).collect();
-    let (kept, map) = topology::keep_triangles(out, &keep);
-    if fresh.indices.is_empty() && kept.indices.is_empty() {
-        return Ok(None);
-    }
-    let mut origin = follow(origin, &map);
-    origin.resize(kept.triangle_count() + fresh.triangle_count(), NEW);
-    let joined = crate::ops::concat(&[&kept, &fresh]).map_err(super::RepairError::Failed)?;
-    let joined = crate::ops::compact(&joined.positions, joined.indices);
-    let shells = rebuild.iter().filter(|&&r| r).count();
-    let cell_text = format!("{:.3}", remeshed.cell)
-        .trim_end_matches('0')
-        .trim_end_matches('.')
-        .to_string();
-    let what = if keep.iter().all(|&k| !k) {
-        "the whole surface was".to_string()
-    } else if shells == 1 {
-        "1 shell was".to_string()
-    } else {
-        format!("{} were", count_of(shells, "shell", "shells"))
-    };
-    let warning = format!(
-        "{why}, so {what} rebuilt on a {cell_text} mm grid: detail below {cell_text} mm may be \
-         softened."
-    );
-    Ok(Some(finish(input, joined, origin, vec![warning])))
-}
-
-/// Grows `b` to hold every vertex of `mesh`.
-fn solid_bounds(mesh: &Mesh, b: &mut Aabb) {
-    for v in 0..mesh.vertex_count() as u32 {
-        bvh::include(b, exact::vertex(mesh, v));
-    }
 }
 
 /// `check` without the intersection test.
@@ -4626,7 +5432,7 @@ fn shape_check(mesh: &Mesh) -> Check {
         let o = *apex[s].get_or_insert(mesh.point(tri[0]));
         volume[s] += volume6(o, tri.map(|v| mesh.point(v)));
     }
-    check.inside_out = volume.iter().filter(|&&v| v <= 0.0).count();
+    check.flat = volume.iter().filter(|&&v| v == 0.0).count();
     check
 }
 
@@ -4822,6 +5628,33 @@ mod tests {
     }
 
     #[test]
+    fn flat_walls_keep_few_triangles() {
+        // Bars let into a turned plate, flush with its top: the splitting makes a point wherever two
+        // sides cross on the flat top, and none of those is needed.
+        let turn = [0.9238795, 0.0, 0.0, 0.3826834];
+        let mut parts = vec![rotated_box([0.0; 3], [40.0, 20.0, 2.0], turn)];
+        for i in 0..12 {
+            let x = -33.0 + 6.0 * i as f64;
+            parts.push(rotated_box(
+                rotate(turn, [x, 0.0, 1.0]),
+                [4.0, 15.0, 1.0],
+                turn,
+            ));
+        }
+        let mesh = concat(&parts.iter().collect::<Vec<_>>()).unwrap();
+        let out = wrap(&mesh);
+        assert_printable(&out.mesh);
+        assert_union(&out.mesh, &parts, 2000, 11);
+        assert!((volume(&out.mesh) - 80.0 * 40.0 * 4.0).abs() < 0.5);
+        assert!(
+            out.mesh.triangle_count() <= mesh.triangle_count(),
+            "{} triangles from {}",
+            out.mesh.triangle_count(),
+            mesh.triangle_count()
+        );
+    }
+
+    #[test]
     fn a_cube_inside_a_cube_is_removed() {
         let outer = make_box([0.0; 3], [20.0; 3]);
         let inner = make_box([5.0; 3], [10.0; 3]);
@@ -4835,14 +5668,38 @@ mod tests {
     }
 
     #[test]
-    fn a_cavity_is_filled() {
+    fn a_cavity_stays() {
         let outer = make_box([0.0; 3], [20.0; 3]);
         let mut inner = make_box([5.0; 3], [10.0; 3]);
         for t in inner.indices.as_chunks_mut::<3>().0 {
             t.swap(1, 2);
         }
-        let out = wrap(&concat(&[&outer, &inner]).unwrap());
-        assert_eq!(out.mesh, outer);
+        let hollow = concat(&[&outer, &inner]).unwrap();
+        assert!(!wrap(&hollow).changed);
+        // Also where the surface has crossings to resolve: a peg through the wall, into the cavity.
+        let peg = make_box([-3.0, 7.0, 7.0], [7.0, 8.0, 8.0]);
+        let out = wrap(&concat(&[&hollow, &peg]).unwrap());
+        assert_printable(&out.mesh);
+        let s = stats(&out.mesh);
+        assert_eq!(s.shells, 2);
+        assert!(
+            (s.volume - (8000.0 - 125.0 + 3.0 + 2.0)).abs() < 1e-3,
+            "{}",
+            s.volume
+        );
+        assert!(!wrap(&out.mesh).changed);
+        // Air that overlapping pieces shut in is no cavity of theirs, and is filled as before.
+        let walls = [
+            make_box([0.0; 3], [10.0, 10.0, 2.0]),
+            make_box([0.0, 0.0, 8.0], [10.0; 3]),
+            make_box([0.0, 0.0, 1.0], [2.0, 10.0, 9.0]),
+            make_box([8.0, 0.0, 1.0], [10.0, 10.0, 9.0]),
+            make_box([1.0, 0.0, 1.0], [9.0, 2.0, 9.0]),
+            make_box([1.0, 8.0, 1.0], [9.0, 10.0, 9.0]),
+        ];
+        let out = wrap(&concat(&walls.iter().collect::<Vec<_>>()).unwrap());
+        assert_eq!(stats(&out.mesh).shells, 1);
+        assert!((stats(&out.mesh).volume - 1000.0).abs() < 1e-3);
     }
 
     #[test]
@@ -5095,7 +5952,8 @@ mod tests {
         let sheet = w.finish().unwrap();
         let slab = make_box([0.0, 0.0, 5.0], [10.0, 10.0, 5.1]);
         let both = concat(&[&sheet, &slab]).unwrap();
-        let (kept, _) = without_sheets(&both).expect("the sheet goes");
+        let (kept, _, areas) = without_sheets(&both).expect("the sheet goes");
+        assert!((areas[0] - 200.0).abs() < 1e-3, "{areas:?}");
         assert_eq!(kept.triangle_count(), slab.triangle_count());
         assert!(without_sheets(&slab).is_none());
     }
@@ -5114,12 +5972,120 @@ mod tests {
         }
         let all = concat(&[&big, &crumb, &small, &cavity]).unwrap();
         let tris = all.indices.as_chunks::<3>().0;
-        let keep = without_dust(tris, &|v| all.point(v), all.vertex_count()).expect("dust goes");
+        let point = |v: u32| all.point(v);
+        let keep = without_dust(tris, &point, all.vertex_count(), &|_| false).expect("dust goes");
         let n = big.triangle_count();
         assert!(keep[..n].iter().all(|&k| k), "the big box stays");
         assert!(keep[n..2 * n].iter().all(|&k| !k), "the crumb goes");
         assert!(keep[2 * n..3 * n].iter().all(|&k| k), "the small box stays");
-        assert!(keep[3 * n..].iter().all(|&k| !k), "the cavity goes");
+        assert!(keep[3 * n..].iter().all(|&k| !k), "shut-in air goes");
+        let keep = without_dust(tris, &point, all.vertex_count(), &|_| true).expect("dust goes");
+        assert!(keep[3 * n..].iter().all(|&k| k), "a cavity stays");
+    }
+
+    #[test]
+    fn a_small_piece_touching_a_big_body_is_no_crumb() {
+        // On a part 300 mm across, 1% of the diagonal is a detail of 5 mm, not dust.
+        let big = make_box([0.0; 3], [300.0; 3]);
+        let detail = make_box([300.0; 3], [300.5; 3]);
+        let both = concat(&[&big, &detail]).unwrap();
+        let tris = both.indices.as_chunks::<3>().0;
+        let keep = without_dust(tris, &|v| both.point(v), both.vertex_count(), &|_| false);
+        assert!(keep.is_none(), "the detail stays");
+    }
+
+    /// A pyramid from the square with half-sizes `half` (y, z) at x = `from` to a point at x = `to`.
+    fn spike(from: f32, to: f32, half: [f32; 2]) -> Mesh {
+        let [y, z] = half;
+        let mut positions = vec![to, 5.0, 5.0];
+        for (a, b) in [(-y, -z), (y, -z), (y, z), (-y, z)] {
+            positions.extend([from, 5.0 + a, 5.0 + b]);
+        }
+        let indices = vec![0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 1, 1, 3, 2, 1, 4, 3];
+        Mesh { positions, indices }
+    }
+
+    fn furthest(mesh: &Mesh) -> f32 {
+        crate::mesh::bounds(mesh).unwrap()[1][0]
+    }
+
+    #[test]
+    fn blades_thinner_than_a_print_go_and_real_points_stay() {
+        let body = make_box([0.0; 3], [10.0; 3]);
+        // A blade 2 mm long, 0.7 mm wide and 0.008 mm thick where it leaves the body.
+        let blade = spike(9.0, 12.0, [0.5, 0.006]);
+        assert!(volume(&blade) > 0.0);
+        let out = wrap(&concat(&[&body, &blade]).unwrap());
+        assert_printable(&out.mesh);
+        assert_eq!(blades(&out.mesh), Vec::<u32>::new());
+        assert!(furthest(&out.mesh) < 10.1, "{}", furthest(&out.mesh));
+        assert!((volume(&out.mesh) - 1000.0).abs() < 0.02);
+        assert!(!wrap(&out.mesh).changed);
+        // An antenna: as long, but 0.3 mm thick at its foot.
+        let antenna = spike(9.0, 12.0, [0.225, 0.225]);
+        let out = wrap(&concat(&[&body, &antenna]).unwrap());
+        assert_printable(&out.mesh);
+        assert_eq!(furthest(&out.mesh), 12.0);
+    }
+
+    #[test]
+    fn blades_that_were_there_before_stay_for_the_other_actions() {
+        let mesh = spike(0.0, 3.0, [0.5, 0.006]);
+        assert!(!blades(&mesh).is_empty());
+        assert!(
+            silent(|c| tidy_blades(&mesh, &mesh, true, c))
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn mending_never_moves_the_surface_out_of_place() {
+        // The point of a pyramid 1 mm high would fold down flat onto its foot.
+        let mesh = spike(0.0, 1.0, [3.0, 3.0]);
+        for keep in [Keep::Surface, Keep::Blade, Keep::Flat(1e-4)] {
+            let mut fix = Fix::new(&mesh);
+            for u in 1..5 {
+                assert!(!fix.collapse(0, u, keep));
+            }
+            assert!(!fix.slide(0, [0.5, 5.0, 5.0], keep));
+            assert_eq!(fix.finish().0, mesh);
+        }
+    }
+
+    #[test]
+    fn a_face_that_leaves_the_part_between_its_sample_points_is_caught() {
+        // Two blocks 0.1 mm apart and a face across both tops: no sample point falls in the gap.
+        let blocks = [
+            make_box([0.0; 3], [4.2, 10.0, 10.0]),
+            make_box([4.3, 0.0, 0.0], [10.0; 3]),
+        ];
+        let mesh = concat(&[&blocks[0], &blocks[1]]).unwrap();
+        let part = Part::new(&mesh);
+        let face = [[0.0, 1.0, 10.0], [10.0, 1.0, 10.0], [0.0, 9.0, 10.0]];
+        assert!(spread(face).all(|p| part.holds([p; 3], BLADE_THICK)));
+        assert!(!part.holds(face, BLADE_THICK));
+        assert!(part.holds(face, 0.1));
+        // Over one block, a face on two of the top's triangles lies on it all the same.
+        let top = [[5.0, 1.0, 10.01], [9.0, 1.0, 10.01], [5.0, 9.0, 10.01]];
+        assert!(part.holds(top, BLADE_THICK));
+    }
+
+    #[test]
+    fn crossings_left_follow_the_trimmed_mesh() {
+        let a = make_box([0.0; 3], [10.0; 3]);
+        let b = make_box([9.0, 4.0, 4.0], [20.0, 6.0, 6.0]);
+        let both = concat(&[&a, &b]).unwrap();
+        let pairs = silent(|c| tritri::intersecting_pairs(&both, c)).unwrap();
+        // The first face gone, all others one place on.
+        let keep: Vec<bool> = (0..both.triangle_count()).map(|t| t > 0).collect();
+        let (less, map) = topology::keep_triangles(&both, &keep);
+        let mut left = still_crossing(&pairs, &map, both.triangle_count(), &less);
+        let mut fresh = silent(|c| tritri::intersecting_pairs(&less, c)).unwrap();
+        left.sort_unstable();
+        fresh.sort_unstable();
+        assert!(!left.is_empty());
+        assert_eq!(left, fresh);
     }
 
     #[test]
@@ -5254,30 +6220,6 @@ mod tests {
         let b = crossing_box(p, q);
         assert!((0..3).all(|k| b[1][k] - b[0][k] < 1.0), "{b:?}");
         assert!((49.9..50.2).contains(&b[0][0]), "{b:?}");
-    }
-
-    #[test]
-    fn rebuilding_keeps_the_shells_away_from_the_bad_ones() {
-        let near = make_box([0.0; 3], [4.0; 3]);
-        let far = make_box([20.0, 0.0, 0.0], [24.0, 4.0, 4.0]);
-        let both = concat(&[&near, &far]).unwrap();
-        let origin: Vec<u32> = (0..both.triangle_count() as u32).collect();
-        let out = silent(|c| rebuilt(&both, &both, &origin, &[0], &both, "Test", c))
-            .unwrap()
-            .expect("rebuilt");
-        assert_printable(&out.mesh);
-        assert_eq!(stats(&out.mesh).shells, 2);
-        // The far box keeps its own faces, the near one is new.
-        let Origin::Map(map) = &out.origin else {
-            panic!("no origin map")
-        };
-        let kept: Vec<u32> = map.iter().copied().filter(|&t| t != NEW).collect();
-        assert_eq!(kept, (12..24).collect::<Vec<u32>>());
-        assert!(
-            out.warnings[0].contains("1 shell was rebuilt"),
-            "{:?}",
-            out.warnings
-        );
     }
 
     /// A box subdivided into an n × n grid on every face (a different triangulation from

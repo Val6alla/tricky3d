@@ -24,8 +24,10 @@ All code that reads or changes mesh geometry (repair, edits, booleans, cuts, ana
 Some tests are skipped unless you point them at model files on your computer, so you can check a change against real models without committing them. The paths only ever come from environment variables, for example:
 
 ```sh
-TRICKY3D_MODELS="a.stl|b.3mf" cargo test --release --manifest-path src-tauri/Cargo.toml --test wrap_overlap -- --ignored --nocapture extended_repair_on_model_files
+TRICKY3D_MODELS="a.stl|b.3mf" cargo test --profile quick --manifest-path src-tauri/Cargo.toml --test wrap_overlap -- --ignored --nocapture extended_repair_on_model_files
 ```
+
+The `quick` profile is a release build without the slow link step; use it for tests and benchmarks. A change to the repair code should also pass `cargo test --profile quick --manifest-path src-tauri/Cargo.toml --test repair_quality`, which CI runs too, with a ship of 4.5 million triangles.
 
 Each of these tests says in its doc comment which variable it reads. `scripts/corpus/repair-corpus.ps1` runs Extended repair over a whole folder of models, such as the [Thingi10K](https://ten-thousand-models.appspot.com/) dataset; pass the folder with `-Models` or the `TRICKY3D_CORPUS` variable. Point its `-OutDir` at `corpus-out/`, which git ignores, or at a folder outside the repository.
 

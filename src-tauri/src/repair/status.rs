@@ -83,13 +83,7 @@ pub fn analyze(mesh: &Mesh, control: &mut Control) -> RepairResult<StatusDetail>
     control.check()?;
     let patches = orientation_patches(mesh, &edges);
     control.progress(0.55);
-    let flipped = orient::inverted(
-        mesh,
-        &edges,
-        &patches,
-        orient::Nested::AsMost,
-        &mut control.sub(0.55, 0.85),
-    )?;
+    let flipped = orient::inverted(mesh, &edges, &patches, &mut control.sub(0.55, 0.85))?;
     let inverted: Vec<u32> = (0..flipped.len() as u32)
         .filter(|&t| flipped[t as usize])
         .collect();
@@ -132,16 +126,15 @@ pub fn degenerate_triangles(mesh: &Mesh, tolerance: f64) -> Vec<u32> {
         .0
         .iter()
         .enumerate()
-        .filter(|&(_, &t)| degenerate(mesh, t, tolerance))
+        .filter(|&(_, &[i, j, k])| {
+            i == j || j == k || k == i || degenerate([i, j, k].map(|v| mesh.point(v)), tolerance)
+        })
         .map(|(t, _)| t as u32)
         .collect()
 }
 
-fn degenerate(mesh: &Mesh, [i, j, k]: [u32; 3], tolerance: f64) -> bool {
-    if i == j || j == k || k == i {
-        return true;
-    }
-    let (a, b, c) = (mesh.point(i), mesh.point(j), mesh.point(k));
+/// The same for one triangle's corners.
+pub(super) fn degenerate([a, b, c]: [[f64; 3]; 3], tolerance: f64) -> bool {
     let lengths = [sub(b, a), sub(c, b), sub(a, c)].map(|d| dot(d, d));
     let shortest = lengths[0].min(lengths[1]).min(lengths[2]).sqrt();
     let longest = lengths[0].max(lengths[1]).max(lengths[2]).sqrt();
@@ -602,10 +595,8 @@ mod tests {
                 split("shells");
                 let patches = orientation_patches(m, &edges);
                 split("patches");
-                let flipped = silent(|control| {
-                    orient::inverted(m, &edges, &patches, orient::Nested::AsMost, control)
-                })
-                .unwrap();
+                let flipped =
+                    silent(|control| orient::inverted(m, &edges, &patches, control)).unwrap();
                 split("inverted");
                 let tolerance = effective_degenerate_tolerance(&DEGENERATE);
                 let degenerate = degenerate_triangles(m, tolerance);

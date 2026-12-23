@@ -37,6 +37,11 @@ pub fn run(
         tiny[l] = false;
         warnings.push(LARGEST_KEPT.to_string());
     }
+    let sheets: Vec<f64> = (0..shells.len())
+        .filter(|&s| tiny[s] && shells[s].volume.abs() < THIN * shells[s].area)
+        .map(|s| shells[s].area)
+        .collect();
+    warnings.extend(sheets_gone(&sheets));
     let count = tiny.iter().filter(|&&t| t).count();
     if count == 0 {
         let mut out = Outcome::unchanged(mesh, "No tiny shells to remove.");
@@ -62,6 +67,31 @@ pub fn run(
         select: None,
         concerns: Vec::new(),
     })
+}
+
+/// The least area (mm², both layers) for which a removed shell is worth a warning.
+const SHEET_AREA: f64 = 0.2;
+/// mm: a shell thinner than twice this has no thickness.
+const THIN: f64 = 0.0005;
+
+/// The warning about removed shells that hold no material and still have a face to see: flat plates
+/// without thickness. `areas` are the removed shells' areas, mm², both layers.
+pub(super) fn sheets_gone(areas: &[f64]) -> Option<String> {
+    let seen: Vec<f64> = areas.iter().copied().filter(|&a| a >= SHEET_AREA).collect();
+    if seen.is_empty() {
+        return None;
+    }
+    let one = seen.len() == 1;
+    Some(format!(
+        "{} with no thickness ({:.1} mm²) {} removed, as no printer can build {}. Give {} thickness \
+         first if the part needs {}.",
+        plural(seen.len(), "flat sheet", "flat sheets"),
+        seen.iter().sum::<f64>() / 2.0,
+        if one { "was" } else { "were" },
+        if one { "it" } else { "them" },
+        if one { "it" } else { "them" },
+        if one { "it" } else { "them" },
+    ))
 }
 
 fn is_tiny(shell: &Shell, params: &TinyShellParams) -> bool {
@@ -297,6 +327,25 @@ mod tests {
             },
         );
         assert!(normal.warnings.is_empty());
+    }
+
+    #[test]
+    fn a_plate_without_thickness_goes_with_a_warning() {
+        let plate = Mesh {
+            positions: vec![
+                30.0, 0.0, 0.0, 40.0, 0.0, 0.0, 40.0, 4.0, 0.0, 30.0, 4.0, 0.0,
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3, 1, 0, 3, 1, 3, 2],
+        };
+        let out = remove(&concat(&[&cube(), &plate]).unwrap(), TINY_SHELLS);
+        assert_eq!(out.mesh, cube());
+        assert_eq!(
+            out.warnings,
+            [
+                "1 flat sheet with no thickness (40.0 mm²) was removed, as no printer can build it. \
+              Give it thickness first if the part needs it."
+            ]
+        );
     }
 
     #[test]

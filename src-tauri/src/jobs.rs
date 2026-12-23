@@ -24,6 +24,7 @@ use crate::ops;
 use crate::progress::{Progress, Stage};
 use crate::project::{self, PartOut};
 use crate::repair::scripts::{self, Imported, Script, Step, StoredScripts};
+use crate::repair::shape::{self, Shape};
 use crate::repair::status::{self, StatusDetail};
 use crate::repair::{
     self, Action, ActionId, Control, RepairError, ScriptOutcome, defaults, shells,
@@ -777,12 +778,14 @@ struct RunRequest {
     /// The enabled steps as actions, each with its label.
     actions: Vec<(Action, String)>,
     with_status: bool,
+    /// Compare the result's shape with the part's (`repair::shape`): for scripts and Wrap.
+    check_shape: bool,
     mesh: Mesh,
     selection: Vec<u32>,
 }
 
-/// Reads and checks a repair_run request: meta {job, label, actions, withStatus}, one mesh with
-/// `extra.selection`. Every enabled step is parsed here, so a bad one fails the run before
+/// Reads and checks a repair_run request: meta {job, label, actions, withStatus, checkShape}, one
+/// mesh with `extra.selection`. Every enabled step is parsed here, so a bad one fails the run before
 /// anything runs.
 fn run_request(bundle: Bundle) -> Result<RunRequest, String> {
     let damaged =
@@ -797,10 +800,12 @@ fn run_request(bundle: Bundle) -> Result<RunRequest, String> {
         .and_then(Value::as_str)
         .and_then(|l| formats::clean_name(Some(l)))
         .unwrap_or_else(|| "the repair".into());
-    let with_status = match meta.get("withStatus") {
-        None | Some(Value::Null) => false,
-        Some(v) => v.as_bool().ok_or_else(damaged)?,
+    let flag = |name: &str| match meta.get(name) {
+        None | Some(Value::Null) => Ok(false),
+        Some(v) => v.as_bool().ok_or_else(damaged),
     };
+    let with_status = flag("withStatus")?;
+    let check_shape = flag("checkShape")?;
     let list = match meta.get("actions") {
         None | Some(Value::Null) => &[][..],
         Some(Value::Array(list)) => list.as_slice(),
@@ -858,6 +863,7 @@ fn run_request(bundle: Bundle) -> Result<RunRequest, String> {
         label,
         actions,
         with_status,
+        check_shape,
         mesh: input.mesh,
         selection,
     })
@@ -865,7 +871,7 @@ fn run_request(bundle: Bundle) -> Result<RunRequest, String> {
 
 /// `repair_run`: runs the request's enabled actions on its working copy (a script, one action, or
 /// none for the Update button) and answers with the bundle src/repair/ipc.ts reads: meta {changed,
-/// selected, reports, status, warnings}; mesh 0 with the new arrays, stats and problem edges when
+/// selected, reports, status, shape, warnings}; mesh 0 with the new arrays, stats and problem edges when
 /// changed, empty arrays when not; `extra.selection` carried through the run (set by an action
 /// when `selected`), the status highlights
 /// (border, nonManifold, inverted, degenerate) when asked for, and `extra.intersecting` when an
@@ -881,6 +887,9 @@ pub fn repair_run(
     // Windows would slow the run down as soon as the user switches to another app.
     let full_speed = crate::power::FullSpeed::start();
     let cancel = running.cancel_flag();
+    let checked = request.check_shape
+        || (request.actions.iter()).any(|(a, _)| matches!(a, Action::WrapPartSurface));
+    let mut checked_shape = None;
     let outcome = if request.actions.is_empty() {
         ScriptOutcome {
             mesh: request.mesh,
@@ -892,7 +901,11 @@ pub fn repair_run(
         }
     } else {
         let events = RefCell::new(ProgressEvents::new(request.job, &request.actions, emit));
-        repair::run_script(
+        let last = request.actions.len();
+        if checked {
+            events.borrow_mut().labels.push("Check the shape");
+        }
+        let outcome = repair::run_script(
             &request.actions,
             &request.mesh,
             &request.selection,
@@ -901,7 +914,14 @@ pub fn repair_run(
             |step, fraction| events.borrow_mut().progress(step, fraction),
             |step, name| events.borrow_mut().stage(step, name),
         )
-        .map_err(run_error)?
+        .map_err(run_error)?;
+        if checked && outcome.changed && outcome.mesh.check().is_ok() {
+            events.borrow_mut().started(last);
+            let mut control = Control::new(cancel, |f| events.borrow_mut().progress(last, f));
+            checked_shape =
+                Some(shape::check(&request.mesh, &outcome.mesh, &mut control).map_err(run_error)?);
+        }
+        outcome
     };
     if outcome.changed {
         // A broken action must not hand the window indices it would choke on.
@@ -919,7 +939,7 @@ pub fn repair_run(
         None
     };
     // The run stays registered until its answer is built, so a cancel still reaches it.
-    let answer = run_response(&outcome, detail.as_ref(), cancel);
+    let answer = run_response(&outcome, detail.as_ref(), checked_shape.as_ref(), cancel);
     drop(full_speed);
     drop(running);
     answer
@@ -938,6 +958,7 @@ fn run_error(e: RepairError) -> String {
 fn run_response(
     outcome: &ScriptOutcome,
     detail: Option<&StatusDetail>,
+    shape: Option<&Shape>,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, String> {
     // Every warning of the run once, in order; the reports carry them per action too.
@@ -955,6 +976,7 @@ fn run_response(
         "status".into(),
         detail.map_or(Value::Null, |d| json!(d.status)),
     );
+    meta.insert("shape".into(), json!(shape));
     meta.insert("warnings".into(), json!(warnings));
     // An unchanged working copy does not go back: the window keeps its own arrays.
     let analysis = match outcome.changed {
@@ -985,6 +1007,9 @@ fn run_response(
         extra.push(("nonManifold", BlobRef::F32(&d.non_manifold)));
         extra.push(("inverted", BlobRef::U32(&d.inverted)));
         extra.push(("degenerate", BlobRef::U32(&d.degenerate)));
+    }
+    if let Some(s) = shape {
+        extra.push(("shapeCodes", BlobRef::U32(&s.codes)));
     }
     if let Some(highlight) = &outcome.highlight {
         extra.push(("intersecting", BlobRef::U32(highlight)));

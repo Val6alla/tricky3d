@@ -31,7 +31,7 @@
 //! differences must neither overflow nor underflow f64, which holds for any model in millimetres.
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering as Atomic};
 use std::time::{Duration, Instant};
 
@@ -1856,7 +1856,7 @@ enum Loc {
 /// A triangulation of one unit's plane, seen along `axis`, over the unit's points plus the three
 /// corners of an enclosing triangle (the last three points). Built incrementally with exact
 /// orientation tests only: a point splits the triangle or the edge it lands in, a constraint is
-/// recovered by Sloan's edge flips. Not Delaunay; `improve` flips towards it afterwards for
+/// recovered by filling the strip it crosses again. Not Delaunay; `improve` flips towards it afterwards for
 /// better-shaped pieces. Triangles turn counter-clockwise; neighbour i lies across the edge from
 /// corner i to corner i + 1.
 struct Cdt<'a> {
@@ -1874,6 +1874,13 @@ struct Cdt<'a> {
     rng: u32,
     /// Set by the caller to stop long constraint recoveries early (the result is then dropped).
     cancel: Option<&'a AtomicBool>,
+}
+
+/// What a new constraint passes through (`Cdt::crossed`).
+struct Strip {
+    triangles: Vec<u32>,
+    left: Vec<u32>,
+    right: Vec<u32>,
 }
 
 impl<'a> Cdt<'a> {
@@ -1975,33 +1982,44 @@ impl<'a> Cdt<'a> {
         (0..3).find(|&i| v[i] == a && v[(i + 1) % 3] == b)
     }
 
-    /// The triangle with the directed edge a → b and its index, walking round a.
-    fn find_edge(&self, a: u32, b: u32) -> Option<(u32, usize)> {
+    /// The triangles round a, each with the index of its edge out of a: counter-clockwise from its
+    /// own, then, for a vertex on the hull, clockwise from there.
+    fn around(&self, a: u32) -> impl Iterator<Item = (u32, usize)> + '_ {
         let start = self.at[a as usize];
-        let mut t = start;
-        for _ in 0..self.tri.len() + 1 {
-            let v = self.tri[t as usize];
-            let i = (0..3).find(|&i| v[i] == a)?;
-            if v[(i + 1) % 3] == b {
-                return Some((t, i));
-            }
-            // The next triangle counter-clockwise round a lies across the edge into a.
-            t = self.nbr[t as usize][(i + 2) % 3];
-            if t == NONE || t == start {
-                break;
-            }
-        }
-        // Round the other way, for vertices on the hull.
-        let mut t = start;
-        for _ in 0..self.tri.len() + 1 {
-            let v = self.tri[t as usize];
-            let i = (0..3).find(|&i| v[i] == a)?;
-            if v[(i + 1) % 3] == b {
-                return Some((t, i));
-            }
-            t = self.nbr[t as usize][i];
-            if t == NONE || t == start {
+        let (mut t, mut ccw) = (start, true);
+        std::iter::from_fn(move || {
+            if t == NONE {
                 return None;
+            }
+            let here = t;
+            let i = (0..3).find(|&i| self.tri[here as usize][i] == a)?;
+            let link = |t: u32, i: usize| self.nbr[t as usize][i];
+            t = link(here, if ccw { (i + 2) % 3 } else { i });
+            if t == NONE && ccw {
+                ccw = false;
+                let i = (0..3).find(|&i| self.tri[start as usize][i] == a)?;
+                t = link(start, i);
+            }
+            if t == start {
+                t = NONE;
+            }
+            Some((here, i))
+        })
+    }
+
+    /// The triangle with the directed edge a → b and its index, walking round both ends in step, so
+    /// an end with many triangles costs no more than the other.
+    fn find_edge(&self, a: u32, b: u32) -> Option<(u32, usize)> {
+        let mut back = self.around(b);
+        for (t, i) in self.around(a) {
+            if self.tri[t as usize][(i + 1) % 3] == b {
+                return Some((t, i));
+            }
+            if let Some((t, i)) = back.next()
+                && self.tri[t as usize][(i + 1) % 3] == a
+            {
+                let n = self.nbr[t as usize][i];
+                return (n != NONE).then(|| Some((n, self.edge_index(n, a, b)?)))?;
             }
         }
         None
@@ -2202,67 +2220,46 @@ impl<'a> Cdt<'a> {
         Ok(())
     }
 
-    /// True when segments ab and cd cross at a point inside both.
-    fn crosses(&self, a: u32, b: u32, c: u32, d: u32) -> bool {
-        if a == c || a == d || b == c || b == d {
-            return false;
-        }
-        self.orient(a, b, c) * self.orient(a, b, d) < 0
-            && self.orient(c, d, a) * self.orient(c, d, b) < 0
-    }
-
-    /// The edges that segment ab crosses, walking from a; Err when a vertex lies on the segment or
-    /// it crosses a constraint (neither happens when the chains are complete).
-    fn crossed(&self, a: u32, b: u32) -> Result<Vec<(u32, u32)>, Failure> {
+    /// The triangles that segment ab passes through, from a to b, and the corners of the edges it
+    /// crosses on its left and on its right, in order; Err when a vertex lies on the segment or it
+    /// crosses a constraint (neither happens when the chains are complete).
+    fn crossed(&self, a: u32, b: u32) -> Result<Strip, Failure> {
         // The triangle at a whose corner contains the direction to b: b lies left of a → x and
         // right of a → y, so x lies right of the segment and y left of it.
-        // Round a counter-clockwise from its triangle and, for a vertex on the hull (a unit of one
-        // triangle has no enclosing triangle), clockwise from there too.
-        let start = self.at[a as usize];
         let mut exit = None;
-        'round: for ccw in [true, false] {
-            let mut t = start;
-            for _ in 0..self.tri.len() + 1 {
-                let v = self.tri[t as usize];
-                let i = (0..3)
-                    .find(|&i| v[i] == a)
-                    .ok_or("a vertex lost its triangle")?;
-                let (x, y) = (v[(i + 1) % 3], v[(i + 2) % 3]);
-                let (ox, oy) = (self.orient(a, x, b), self.orient(a, y, b));
-                if ox > 0 && oy < 0 {
-                    exit = Some((t, (i + 1) % 3, x, y));
-                    break 'round;
-                }
-                for (o, w) in [(ox, x), (oy, y)] {
-                    if o == 0
-                        && strictly_between(
-                            self.input,
-                            self.axis,
-                            &self.pts[a as usize],
-                            &self.pts[w as usize],
-                            &self.pts[b as usize],
-                        )
-                    {
-                        return Err("a point lies on a constraint");
-                    }
-                }
-                t = self.nbr[t as usize][if ccw { (i + 2) % 3 } else { i }];
-                if t == start {
-                    break 'round;
-                }
-                if t == NONE {
-                    break;
+        for (t, i) in self.around(a) {
+            let v = self.tri[t as usize];
+            let (x, y) = (v[(i + 1) % 3], v[(i + 2) % 3]);
+            let (ox, oy) = (self.orient(a, x, b), self.orient(a, y, b));
+            if ox > 0 && oy < 0 {
+                exit = Some((t, (i + 1) % 3, x, y));
+                break;
+            }
+            for (o, w) in [(ox, x), (oy, y)] {
+                if o == 0
+                    && strictly_between(
+                        self.input,
+                        self.axis,
+                        &self.pts[a as usize],
+                        &self.pts[w as usize],
+                        &self.pts[b as usize],
+                    )
+                {
+                    return Err("a point lies on a constraint");
                 }
             }
         }
         // The segment leaves each triangle through edge x → y, x to its right and y to its left.
         let (mut t, mut i, mut x, mut y) = exit.ok_or("a constraint leaves its unit")?;
-        let mut out = Vec::new();
+        let mut out = Strip {
+            triangles: vec![t],
+            left: vec![y],
+            right: vec![x],
+        };
         loop {
-            if (self.fixed[t as usize] >> i) & 1 == 1 {
+            if self.bit(t, i) == 1 {
                 return Err("two constraints cross");
             }
-            out.push((x, y));
             let n = self.nbr[t as usize][i];
             if n == NONE {
                 return Err("a constraint leaves its unit");
@@ -2270,6 +2267,7 @@ impl<'a> Cdt<'a> {
             // n runs y → x → z.
             let j = self.edge_index(n, y, x).ok_or("broken neighbours")?;
             let z = self.tri[n as usize][(j + 2) % 3];
+            out.triangles.push(n);
             if z == b {
                 return Ok(out);
             }
@@ -2277,60 +2275,121 @@ impl<'a> Cdt<'a> {
                 0 => return Err("a point lies on a constraint"),
                 o if o > 0 => {
                     y = z;
+                    out.left.push(z);
                     i = (j + 1) % 3;
                 }
                 _ => {
                     x = z;
+                    out.right.push(z);
                     i = (j + 2) % 3;
                 }
             }
             t = n;
-            if out.len() > self.tri.len() {
+            if out.triangles.len() > self.tri.len() {
                 return Err("a constraint walk did not end");
             }
         }
     }
 
-    /// Makes a – b an edge and a constraint, flipping the edges it crosses (Sloan).
+    /// Makes a – b an edge and a constraint: the strip of triangles it passes through is filled again
+    /// on both sides of it, and the new edges flipped towards Delaunay. (Left as they fall they are
+    /// long slivers, and on a flat face with thousands of constraints each next one crosses more.)
     fn constrain(&mut self, a: u32, b: u32) -> Result<(), Failure> {
         if a == b {
             return Ok(());
         }
+        if self.cancel.is_some_and(|c| c.load(Atomic::Relaxed)) {
+            return Err("cancelled");
+        }
         if self.find_edge(a, b).is_some() || self.find_edge(b, a).is_some() {
             return self.fix(a, b).or_else(|_| self.fix(b, a));
         }
-        let mut queue: VecDeque<(u32, u32)> = self.crossed(a, b)?.into();
-        let mut budget = 64 + 8 * queue.len() * queue.len();
-        while let Some((u, v)) = queue.pop_front() {
-            if budget == 0 {
-                return Err("a constraint could not be recovered");
-            }
-            budget -= 1;
-            if budget.is_multiple_of(CHECK_EVERY)
-                && self.cancel.is_some_and(|c| c.load(Atomic::Relaxed))
-            {
-                return Err("cancelled");
-            }
-            let Some((t, i)) = self.find_edge(u, v) else {
-                continue;
-            };
-            let n = self.nbr[t as usize][i];
-            if n == NONE {
-                return Err("a constraint leaves its unit");
-            }
-            let w1 = self.tri[t as usize][(i + 2) % 3];
-            let j = self.edge_index(n, v, u).ok_or("broken neighbours")?;
-            let w2 = self.tri[n as usize][(j + 2) % 3];
-            if self.orient(w1, w2, u) * self.orient(w1, w2, v) < 0 {
-                self.flip(t, i);
-                if self.crosses(a, b, w1, w2) {
-                    queue.push_back((w1, w2));
-                }
-            } else {
-                queue.push_back((u, v));
+        let strip = self.crossed(a, b)?;
+        let mut faces: Vec<[u32; 3]> = Vec::with_capacity(strip.triangles.len());
+        self.fill_side(b, strip.left.iter().rev().copied(), a, &mut faces)?;
+        self.fill_side(a, strip.right.iter().copied(), b, &mut faces)?;
+        if faces.len() != strip.triangles.len() {
+            return Err("a constraint could not be recovered");
+        }
+        // What lies across each side of the strip, and whether the side is a constraint: (from, to,
+        // triangle beyond, bit). The strip's own triangles stand for the inside.
+        let mut outside: Vec<(u32, u32, u32, u8)> = Vec::with_capacity(3 * faces.len());
+        for &t in &strip.triangles {
+            for i in 0..3 {
+                let v = self.tri[t as usize];
+                let beyond = self.nbr[t as usize][i];
+                outside.push((v[i], v[(i + 1) % 3], beyond, self.bit(t, i)));
             }
         }
-        self.fix(a, b)
+        outside.sort_unstable();
+        let mut sides: Vec<(u32, u32, u32)> = Vec::with_capacity(3 * faces.len());
+        for (&t, f) in strip.triangles.iter().zip(&faces) {
+            for i in 0..3 {
+                sides.push((f[i], f[(i + 1) % 3], t));
+                self.at[f[i] as usize] = t;
+            }
+        }
+        sides.sort_unstable();
+        let mut fresh = Vec::new();
+        for (&t, f) in strip.triangles.iter().zip(&faces) {
+            let (mut links, mut bits) = ([NONE; 3], 0);
+            for i in 0..3 {
+                let (u, v) = (f[i], f[(i + 1) % 3]);
+                let old = outside.partition_point(|s| (s.0, s.1) < (u, v));
+                let old = outside.get(old).filter(|s| (s.0, s.1) == (u, v));
+                let twin = sides.partition_point(|s| (s.0, s.1) < (v, u));
+                links[i] = match (sides.get(twin), old) {
+                    (Some(s), _) if (s.0, s.1) == (v, u) => s.2,
+                    (_, Some(s)) => {
+                        if s.2 != NONE
+                            && let Some(j) = self.edge_index(s.2, v, u)
+                        {
+                            self.nbr[s.2 as usize][j] = t;
+                        }
+                        s.2
+                    }
+                    _ => return Err("broken neighbours"),
+                };
+                match old {
+                    Some(s) => bits |= s.3 << i,
+                    None if u < v => fresh.push((u, v)),
+                    None => {}
+                }
+            }
+            self.tri[t as usize] = *f;
+            self.nbr[t as usize] = links;
+            self.fixed[t as usize] = bits;
+        }
+        self.fix(a, b)?;
+        self.legalize(fresh);
+        Ok(())
+    }
+
+    /// The triangles between the chain first, `chain`, last (counter-clockwise) and the edge
+    /// last → first, from which every vertex of the chain can be seen: each corner that turns left
+    /// is cut off as soon as it can be (Graham's scan), which leaves none in such a polygon.
+    fn fill_side(
+        &self,
+        first: u32,
+        chain: impl Iterator<Item = u32>,
+        last: u32,
+        faces: &mut Vec<[u32; 3]>,
+    ) -> Result<(), Failure> {
+        let mut open = vec![first];
+        for r in chain.chain([last]) {
+            while let [.., p, q] = open[..]
+                && self.orient(p, q, r) > 0
+            {
+                faces.push([p, q, r]);
+                open.pop();
+            }
+            open.push(r);
+        }
+        if open.len() == 2 {
+            Ok(())
+        } else {
+            Err("a constraint could not be recovered")
+        }
     }
 
     /// Flips unconstrained edges between real triangles towards Delaunay (judged in floating
@@ -2913,6 +2972,33 @@ pub(super) fn par_chunks<T: Send>(
     Ok(out)
 }
 
+/// `par_chunks` for items of very different sizes: `cost` gives each one's, and the costliest go
+/// first, together, so that a few large ones do not each hold up a part of their own.
+fn par_by_cost<T: Send>(
+    cost: &[usize],
+    control: &mut Control,
+    f: impl Fn(usize) -> T + Sync,
+) -> RepairResult<Vec<T>> {
+    let mut order: Vec<usize> = (0..cost.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(cost[i]));
+    let all = cost.iter().sum::<usize>().max(1);
+    let size = cost
+        .len()
+        .div_ceil(CHUNKS)
+        .max(4 * rayon::current_num_threads());
+    let mut out: Vec<(usize, T)> = Vec::with_capacity(cost.len());
+    let mut done = 0;
+    for part in order.chunks(size) {
+        control.check()?;
+        out.par_extend(part.par_iter().with_max_len(1).map(|&i| (i, f(i))));
+        done += part.iter().map(|&i| cost[i]).sum::<usize>();
+        control.progress(done as f64 / all as f64);
+    }
+    control.check()?;
+    out.sort_unstable_by_key(|x| x.0);
+    Ok(out.into_iter().map(|x| x.1).collect())
+}
+
 /// The arrangement of `mesh`'s triangles, which must be welded (one vertex per position), each
 /// with area, and no two over the same corners facing the same way. Ok(Err(why)) when it could
 /// not be built.
@@ -3079,11 +3165,14 @@ pub fn build(mesh: &Mesh, control: &mut Control) -> RepairResult<Result<Arrangem
                 .collect()
         })
         .collect();
+    let cost: Vec<usize> = (0..units.len())
+        .map(|u| units[u].len() + unit_segs[u].len() + unit_inside[u].len())
+        .collect();
     control.check()?;
     control.progress(0.3);
     // 3. Points on segments.
     let found: Vec<Result<Found, Failure>> =
-        par_chunks(units.len(), &mut control.sub(0.3, 0.45), |u| {
+        par_by_cost(&cost, &mut control.sub(0.3, 0.45), |u| {
             unit_points(
                 &input,
                 &table,
@@ -3173,7 +3262,7 @@ pub fn build(mesh: &Mesh, control: &mut Control) -> RepairResult<Result<Arrangem
     let clock = Instant::now();
     // 4. Triangulate the units.
     let faced: Vec<Result<(Vec<UnitFace>, Merges), Failure>> =
-        par_chunks(units.len(), &mut control.sub(0.55, 0.9), |u| {
+        par_by_cost(&cost, &mut control.sub(0.55, 0.9), |u| {
             let mut pairs: Vec<(u32, u32)> = unit_segs[u].iter().map(Seg::pair).collect();
             pairs.sort_unstable();
             pairs.dedup();

@@ -39,13 +39,7 @@ pub fn problem_triangles(mesh: &Mesh, control: &mut Control) -> RepairResult<Out
     control.progress(0.3);
     control.check()?;
     let patches = orientation_patches(mesh, &edges);
-    let inverted = orient::inverted(
-        mesh,
-        &edges,
-        &patches,
-        orient::Nested::AsMost,
-        &mut control.sub(0.3, 0.9),
-    )?;
+    let inverted = orient::inverted(mesh, &edges, &patches, &mut control.sub(0.3, 0.9))?;
     for (m, &flipped) in mark.iter_mut().zip(&inverted) {
         *m |= flipped;
     }

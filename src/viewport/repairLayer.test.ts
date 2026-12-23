@@ -30,6 +30,9 @@ const theme: VpTheme = {
   repairDegenerate: "#e04ce0",
   repairSelected: "#33c25a",
   repairSlim: "#3d8bf2",
+  changedNew: "#e8202a",
+  changedFilled: "#b48cff",
+  changedLost: "#8fd0ff",
   cutPoint: "#ff5cb1",
   cutCurrent: "#d4006f",
   cutLine: "#e8202a",
@@ -192,6 +195,7 @@ function sessionOf(m: MeshData, patch: Partial<RepairSession> = {}): RepairSessi
     status: null,
     highlights: null,
     intersecting: null,
+    shape: null,
     lastRun: null,
     hiddenTriangles: null,
     ...patch,
@@ -251,6 +255,21 @@ describe("createRepairLayer", () => {
     expect(repair.sync(stateOf(null), "#a9b1bc", "shaded")).toBe(false);
     expect(repair.group.visible).toBe(false);
     expect(repair.bounds()).toBeNull();
+  });
+
+  it("colours what the last run changed while Show changed areas is on", () => {
+    const { repair, drawn } = layer();
+    const codes = new Uint32Array(12);
+    codes.set([1, 2, 3], 0);
+    const session = sessionOf(BOX, { shape: { alarming: false, summary: [], places: [], placeCount: 0, codes } });
+    repair.sync(stateOf(session), "#a9b1bc", "shaded");
+    expect(drawn("changedNew triangles")).toBeNull();
+    repair.sync(stateOf(session, { showChanged: true }), "#a9b1bc", "shaded");
+    ["changedNew", "changedFilled", "changedLost"].forEach((name, t) => {
+      expect(drawn(`${name} triangles`)).toEqual(Array.from(BOX.indices.subarray(t * 3, t * 3 + 3)));
+    });
+    repair.sync(stateOf(session), "#a9b1bc", "shaded");
+    expect(drawn("changedNew triangles")).toBeNull();
   });
 
   it("draws the working copy with its wireframe, every overlay over the same position buffer", () => {

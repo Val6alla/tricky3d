@@ -71,6 +71,7 @@ describe("closeMenuOnRepairChange", () => {
       status: null,
       highlights: null,
       intersecting: null,
+      shape: null,
       lastRun: null,
       hiddenTriangles: null,
     };

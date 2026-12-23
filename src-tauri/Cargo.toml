@@ -105,3 +105,18 @@ codegen-units = 1
 lto = "fat"
 opt-level = 3
 strip = true
+
+# Tests and benchmarks: as fast as a release build to within a few percent, without its link-time
+# optimization, which takes minutes per test program. `cargo test --profile quick`.
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+
+# Line numbers in backtraces for this crate, no debug info for the others: far less to write and link.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

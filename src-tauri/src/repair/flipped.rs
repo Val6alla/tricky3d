@@ -1,17 +1,54 @@
 //! Fix flipped triangles: make the orientation consistent within each shell, then turn each closed
-//! shell to face outward. Turns the triangles the Status tab counts as inverted (orient::inverted),
-//! plus inward-facing shells inside other shells, which the status takes as cavities; with a
-//! selection, only selected ones.
+//! shell to face outward, or inward where it is a cavity inside another. Turns the triangles the
+//! Status tab counts as inverted (orient::inverted); with a selection, only selected ones.
 
-use super::topology::{Edges, orientation_patches};
-use super::{Control, Origin, Outcome, RepairResult};
+use super::topology::{Edges, is_consistent, orientation_patches, whereabouts};
+use super::{Concern, Control, Origin, Outcome, RepairResult};
 use crate::mesh::{Mesh, fmt_count};
 
 /// Turns the inverted triangles; with a selection, only the selected ones among them. Turning some
 /// of a patch's inverted triangles leaves its reference winding as it was (for a closed patch the
 /// winding with positive volume, for an open one the majority's, which only grows), so the others
 /// stay inverted and a second run with the same selection turns nothing.
+///
+/// Edges whose two triangles still run the same way afterwards (a Möbius strip, or sound pieces that
+/// stitching joined the wrong way round) get a warning that says where they are.
 pub fn run(mesh: &Mesh, selection: &[u32], control: &mut Control) -> RepairResult<Outcome> {
+    let mut out = fix(mesh, selection, control)?;
+    if selection.is_empty()
+        && let Some(warning) = disagreeing(&out.mesh)
+    {
+        out.concerns
+            .push((out.warnings.len(), Concern::Misoriented));
+        out.warnings.push(warning);
+    }
+    Ok(out)
+}
+
+/// The warning about edges whose two triangles run the same way, if there are any.
+fn disagreeing(mesh: &Mesh) -> Option<String> {
+    let edges = Edges::new(mesh);
+    let places: Vec<_> = (0..edges.len() as u32)
+        .filter(|&e| edges.degree(e) == 2 && !is_consistent(mesh, &edges, e))
+        .map(|e| {
+            let [a, b] = edges.ends(e).map(|v| mesh.point(v));
+            [0, 1, 2].map(|k| (a[k] + b[k]) / 2.0)
+        })
+        .collect();
+    let at = whereabouts(mesh, places.iter().copied());
+    match places.len() {
+        0 => None,
+        1 => Some(format!(
+            "1 edge still joins faces that face opposite ways{at}."
+        )),
+        n => Some(format!(
+            "{} edges still join faces that face opposite ways{at}.",
+            fmt_count(n as u64)
+        )),
+    }
+}
+
+fn fix(mesh: &Mesh, selection: &[u32], control: &mut Control) -> RepairResult<Outcome> {
     control.check()?;
     let mut wrong = inverted(mesh, &mut control.sub(0.0, 0.9))?;
     if !selection.is_empty() {
@@ -72,13 +109,7 @@ fn inverted(mesh: &Mesh, control: &mut Control) -> RepairResult<Vec<bool>> {
     control.check()?;
     let patches = orientation_patches(mesh, &edges);
     control.progress(0.6);
-    super::orient::inverted(
-        mesh,
-        &edges,
-        &patches,
-        super::orient::Nested::Outward,
-        &mut control.sub(0.6, 1.0),
-    )
+    super::orient::inverted(mesh, &edges, &patches, &mut control.sub(0.6, 1.0))
 }
 
 /// The mesh with the marked triangles' second and third corners swapped, and how many there were.
@@ -169,7 +200,7 @@ mod tests {
         silent(|c| analyze(mesh, c)).unwrap().inverted
     }
 
-    /// The triangles the action turns (the status's, plus inward shells inside other shells).
+    /// The triangles the action turns.
     fn turned_list(mesh: &Mesh) -> Vec<u32> {
         let wrong = silent(|c| inverted(mesh, c)).unwrap();
         (0..wrong.len() as u32)
@@ -253,16 +284,16 @@ mod tests {
     }
 
     #[test]
-    fn every_closed_shell_ends_up_facing_outward() {
+    fn closed_shells_face_outward_and_cavities_stay() {
         let outer = cube();
         let inner = make_box([5.0; 3], [10.0; 3]);
-        // A hollow part's inward inner shell turns out, like every closed shell (orient.rs),
-        // although the status does not count it.
+        // A hollow part's cavity stays, also with a stray triangle in it.
         let hollow = concat(&[&outer, &inside_out(inner.clone())]).unwrap();
-        assert!(inverted_list(&hollow).is_empty());
-        assert_eq!(turned_list(&hollow), (12..24).collect::<Vec<u32>>());
-        let fixed = check_fix(&hollow);
-        assert_eq!(stats(&fixed).volume, 8000.0 + 125.0);
+        assert!(!fix(&hollow, &[]).changed);
+        let mut stray = hollow.clone();
+        flip(&mut stray, 15);
+        assert_eq!(check_fix(&stray), hollow);
+        assert_eq!(stats(&hollow).volume, 8000.0 - 125.0);
         // Embedded and separate shells, some inside out, some with stray triangles.
         let mut many = concat(&[
             &inside_out(outer.clone()),

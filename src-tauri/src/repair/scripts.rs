@@ -82,6 +82,7 @@ pub fn parse_action(step: &Step) -> Result<Action, String> {
         ActionId::RemoveDoubleTriangles => Action::RemoveDoubleTriangles,
         ActionId::FixFlippedTriangles => Action::FixFlippedTriangles,
         ActionId::InvertNegativeShells => Action::InvertNegativeShells,
+        ActionId::FillCavities => Action::FillCavities,
         ActionId::RemoveDegenerateFaces => Action::RemoveDegenerateFaces(DegenerateParams {
             calc_tolerance: flag(step, "calc_tolerance")?,
             tolerance: number(step, "tolerance")?,

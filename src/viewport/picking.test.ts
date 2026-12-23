@@ -231,6 +231,7 @@ describe("attachPicking box selection", () => {
       status: null,
       highlights: null,
       intersecting: null,
+      shape: null,
       lastRun: null,
       hiddenTriangles: null,
     };

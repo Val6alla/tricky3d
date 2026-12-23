@@ -19,6 +19,10 @@ on:
 permissions:
   contents: read
 
+# All four cores; .cargo/config.toml holds back only on a developer's PC.
+env:
+  CARGO_BUILD_JOBS: 4
+
 # A new run for the same tag or branch cancels the old one, so two runs never upload to one draft.
 concurrency:
   group: release-${{ github.ref }}
@@ -113,8 +117,9 @@ jobs:
   build:
     name: Build (${{ matrix.name }})
     needs: [checks, draft-release]
-    # draft-release is skipped on manual runs from a branch; build anyway, but only after the checks passed.
-    if: ${{ !cancelled() && needs.checks.result == 'success' && needs.draft-release.result != 'failure' }}
+    # draft-release is skipped on manual runs from a branch; build anyway. Such a run is a test build,
+    # so it also builds when a check failed. A tagged release still needs every check to pass.
+    if: ${{ !cancelled() && (needs.checks.result == 'success' || github.ref_type != 'tag') && needs.draft-release.result != 'failure' }}
     permissions:
       contents: write
     strategy:
@@ -122,7 +127,8 @@ jobs:
       matrix:
         include:
           - name: macOS universal
-            os: macos-latest
+            # Intel Macs: GitHub is short of arm64 ones and cancels jobs that wait for them.
+            os: macos-15-intel
             # One app for Apple Silicon and Intel Macs: Tauri builds both and joins them.
             rust-targets: aarch64-apple-darwin x86_64-apple-darwin
             args: --target universal-apple-darwin --bundles dmg
@@ -164,8 +170,9 @@ jobs:
       - name: Install Rust
         shell: bash
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          # Fixed version: a newer Rust's new clippy rules would fail code that did not change.
+          rustup toolchain install 1.99.0 --profile minimal
+          rustup default 1.99.0
           rustup target add ${{ matrix.rust-targets }}
 
       - uses: Swatinem/rust-cache@v2.9.2

@@ -32,6 +32,7 @@ export const MORE_ACTIONS: ActionButton[] = [
   { id: "remove_double_triangles", label: "Remove double triangles" },
   { id: "remove_degenerate_faces", label: "Remove degenerate faces" },
   { id: "wrap_part_surface", label: "Wrap part surface" },
+  { id: "fill_cavities", label: "Fill cavities" },
   { id: "remove_problem_areas", label: "Remove problem areas" },
   { id: "split_non_oriented_edges", label: "Split non-oriented edges" },
 ];

@@ -130,7 +130,7 @@ describe("runRepair", () => {
     const [command, request] = tauri.invoke.mock.calls[0];
     expect(command).toBe("repair_run");
     const sent = decodeBundle<Record<string, unknown>, Record<string, unknown>>(request);
-    expect(sent.meta).toEqual({ job: 7, label: "Close all holes", actions: steps, withStatus: true });
+    expect(sent.meta).toEqual({ job: 7, label: "Close all holes", actions: steps, withStatus: true, checkShape: false });
     expect(Array.from(sent.meshes[0].positions)).toEqual(Array.from(input.positions));
     expect(Array.from(sent.meshes[0].indices)).toEqual(Array.from(input.indices));
     expect(Array.from(sent.meshes[0].extra.selection)).toEqual([1, 4]);

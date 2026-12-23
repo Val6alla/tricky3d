@@ -20,6 +20,7 @@ pub mod tritri;
 pub mod winding;
 
 // One file per action.
+pub mod cavities;
 pub mod degenerate;
 pub mod doubles;
 pub mod edit;
@@ -29,6 +30,7 @@ pub mod invert;
 pub mod problem_areas;
 pub mod sanitize;
 pub mod self_intersect;
+pub mod shape;
 pub mod split_edges;
 pub mod stitch;
 pub mod tiny_shells;
@@ -43,7 +45,7 @@ pub mod refine;
 pub mod smooth;
 pub mod surface_cut;
 
-// Wrap part surface's mesh arrangement, and its last resort.
+// Wrap part surface's mesh arrangement, and the grid Remesh and the shell tools build on.
 pub mod arrangement;
 pub mod levelset;
 
@@ -186,6 +188,8 @@ pub enum Concern {
     Holes,
     /// Edges whose two triangles run the same way.
     Misoriented,
+    /// Triangles that face the wrong way, as the Status tab counts them.
+    Inward,
     /// Degenerate faces at this tolerance (mm), as Remove degenerate faces finds them.
     Degenerate(f64),
     /// Triangles that cross each other.
@@ -205,6 +209,11 @@ impl Concern {
                 (0..edges.len() as u32)
                     .any(|e| edges.degree(e) == 2 && !topology::is_consistent(mesh, &edges, e))
             }
+            Concern::Inward => {
+                let edges = topology::Edges::new(mesh);
+                let patches = topology::orientation_patches(mesh, &edges);
+                orient::inverted(mesh, &edges, &patches, control)?.contains(&true)
+            }
             Concern::Degenerate(tolerance) => {
                 !status::degenerate_triangles(mesh, tolerance).is_empty()
             }
@@ -217,7 +226,7 @@ impl Concern {
     fn resolved(self, warning: &str, label: &str) -> String {
         let done = match self {
             Concern::Holes => "Closed",
-            Concern::Misoriented => "Oriented",
+            Concern::Misoriented | Concern::Inward => "Oriented",
             Concern::Degenerate(_) => "Removed",
             Concern::Crossings => "Resolved",
         };
@@ -273,6 +282,7 @@ pub enum ActionId {
     RemoveDoubleTriangles,
     FixFlippedTriangles,
     InvertNegativeShells,
+    FillCavities,
     RemoveDegenerateFaces,
     RemoveTinyShells,
     SplitNonOrientedEdges,
@@ -360,6 +370,7 @@ pub enum Action {
     RemoveDoubleTriangles,
     FixFlippedTriangles,
     InvertNegativeShells,
+    FillCavities,
     RemoveDegenerateFaces(DegenerateParams),
     RemoveTinyShells(TinyShellParams),
     SplitNonOrientedEdges,
@@ -395,6 +406,7 @@ impl Action {
             Action::RemoveDoubleTriangles => ActionId::RemoveDoubleTriangles,
             Action::FixFlippedTriangles => ActionId::FixFlippedTriangles,
             Action::InvertNegativeShells => ActionId::InvertNegativeShells,
+            Action::FillCavities => ActionId::FillCavities,
             Action::RemoveDegenerateFaces(_) => ActionId::RemoveDegenerateFaces,
             Action::RemoveTinyShells(_) => ActionId::RemoveTinyShells,
             Action::SplitNonOrientedEdges => ActionId::SplitNonOrientedEdges,
@@ -440,6 +452,7 @@ pub fn run_action(
         Action::RemoveDoubleTriangles => doubles::run(mesh, selection, control),
         Action::FixFlippedTriangles => flipped::run(mesh, selection, control),
         Action::InvertNegativeShells => invert::run(mesh, selection, control),
+        Action::FillCavities => cavities::run(mesh, selection, control),
         Action::RemoveDegenerateFaces(p) => degenerate::run(mesh, selection, p, control),
         Action::RemoveTinyShells(p) => tiny_shells::run(mesh, selection, p, control),
         Action::SplitNonOrientedEdges => split_edges::split_non_oriented(mesh, selection, control),
