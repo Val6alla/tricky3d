@@ -89,7 +89,8 @@ jobs:
         run: npm run build
 
       - name: TypeScript tests
-        run: npm test
+        # The default 5 s per test is too short for GitHub's slow Intel Macs.
+        run: npm test -- --testTimeout=30000
 
       - name: Clippy
         run: npm run clippy

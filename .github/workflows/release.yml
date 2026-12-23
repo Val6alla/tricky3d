@@ -117,8 +117,9 @@ jobs:
   build:
     name: Build (${{ matrix.name }})
     needs: [checks, draft-release]
-    # draft-release is skipped on manual runs from a branch; build anyway, but only after the checks passed.
-    if: ${{ !cancelled() && needs.checks.result == 'success' && needs.draft-release.result != 'failure' }}
+    # draft-release is skipped on manual runs from a branch; build anyway. Such a run is a test build,
+    # so it also builds when a check failed. A tagged release still needs every check to pass.
+    if: ${{ !cancelled() && (needs.checks.result == 'success' || github.ref_type != 'tag') && needs.draft-release.result != 'failure' }}
     permissions:
       contents: write
     strategy:
