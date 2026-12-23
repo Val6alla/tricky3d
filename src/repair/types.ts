@@ -1,7 +1,7 @@
 // Repair mode's shared types: the IPC shapes of src-tauri/src/repair (catalog, scripts, status,
 // reports) and the session the repair store keeps. Field names match the Rust serde output.
 import type { MeshStats } from "../io/ipc";
-import type { MeshData } from "../store";
+import type { MeshData, Vec3 } from "../store";
 
 /** Stable action ids, the serde names of `ActionId` in src-tauri/src/repair/mod.rs. */
 export type ActionId =
@@ -13,6 +13,7 @@ export type ActionId =
   | "remove_double_triangles"
   | "fix_flipped_triangles"
   | "invert_negative_shells"
+  | "fill_cavities"
   | "remove_degenerate_faces"
   | "remove_tiny_shells"
   | "split_non_oriented_edges"
@@ -189,6 +190,33 @@ export interface RepairProgress {
   fraction: number;
 }
 
+/** What a place of the shape check is (`Kind` in src-tauri/src/repair/shape.rs). */
+export type ShapeKind = "lost" | "new" | "filled" | "torn";
+
+/** One place that changed. */
+export interface ShapePlace {
+  kind: ShapeKind;
+  /** mm². */
+  area: number;
+  /** mm, the furthest it lies from the other surface. */
+  distance: number;
+  /** [min, max] corners, mm. */
+  bounds: [Vec3, Vec3];
+}
+
+/** What a script or Wrap did to the part's shape (`Shape` in src-tauri/src/repair/shape.rs). */
+export interface ShapeCheck {
+  /** More changed than the damage explains: Apply repair asks first. */
+  alarming: boolean;
+  /** One or two sentences with the numbers. */
+  summary: string[];
+  /** The most important first; at most 200 of `placeCount`. */
+  places: ShapePlace[];
+  placeCount: number;
+  /** Per triangle of the result: 0 as it was, 1 added, 2 over a hole, 3 beside lost surface. */
+  codes: Uint32Array;
+}
+
 /** A finished run (repair_run). */
 export interface RunResult {
   changed: boolean;
@@ -208,6 +236,8 @@ export interface RunResult {
   highlights: Highlights | null;
   /** Triangles to highlight as self-intersecting (Detect), when the last such action left some. */
   intersecting: Uint32Array | null;
+  /** The shape check, after a script or Wrap that changed the mesh. */
+  shape?: ShapeCheck | null;
   warnings: string[];
 }
 
@@ -246,6 +276,8 @@ export interface RepairSession {
   highlights: Highlights | null;
   /** From Detect self-intersections; cleared when the mesh changes. */
   intersecting: Uint32Array | null;
+  /** The shape check of the run that made `mesh`, when it had one. */
+  shape: ShapeCheck | null;
   /** The last run's reports, for the Repair scripts tab's "Last run" section. */
   lastRun: ActionReport[] | null;
   /** Triangles left out of the surface and out of picking. Null means every triangle is shown. */

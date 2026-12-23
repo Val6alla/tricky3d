@@ -49,7 +49,8 @@ use super::bvh::{Bvh, boxes_of};
 use super::exact::{
     P2, P3, add, collinear, corners, cross, dot, length, normal, orient2d, scale, sub, vertex,
 };
-use super::topology::{BoundaryLoop, Edges, NONE, boundary_loops, side_ends};
+use super::orient;
+use super::topology::{BoundaryLoop, Edges, NONE, boundary_loops, orientation_patches, side_ends};
 use super::tritri::intersect;
 use super::{Concern, Control, NEW, Origin, Outcome, RepairResult};
 use crate::mesh::{Mesh, fmt_count};
@@ -140,11 +141,57 @@ pub fn close_trivial(
 }
 
 /// Fills every hole: flat ones with flat patches, curved ones with patches that follow the
-/// surface. With a selection, only those that border a selected triangle.
+/// surface. With a selection, only those that border a selected triangle. Every hole is filled
+/// against the mesh as it came, so one that touches another can fail beside it and close once the
+/// other is: those are tried again for as long as that closes any, and a second run finds none.
 pub fn close_all(mesh: &Mesh, selection: &[u32], control: &mut Control) -> RepairResult<Outcome> {
     let only = (!selection.is_empty()).then_some(selection);
-    let run = close(mesh, Kind::All, only, control)?;
-    Ok(report(run, false, only.is_some()))
+    let mut at = 0.8;
+    let mut run = close(mesh, Kind::All, only, &mut control.sub(0.0, at))?;
+    let mut more = run.filled.closed > 0;
+    while more && run.filled.failed > 0 {
+        let to = (at + 0.9) / 2.0;
+        let next = close(&run.filled.mesh, Kind::All, only, &mut control.sub(at, to))?;
+        at = to;
+        more = next.filled.closed > 0;
+        run.filled = run.filled.then(next.filled);
+    }
+    let inward = turn_closed(mesh, &mut run.filled, control)?;
+    control.progress(1.0);
+    let mut out = report(run, false, only.is_some());
+    if inward {
+        out.concerns.push((out.warnings.len(), Concern::Inward));
+        out.warnings.push(
+            "The part is closed but faces inward. Fix flipped triangles turns it.".to_string(),
+        );
+    }
+    Ok(out)
+}
+
+/// Turns the triangles that face the wrong way only since the fill: while a shell is open, its own
+/// triangles say which way it faces, and once it is closed its volume does. Those that did before
+/// stay for Fix flipped triangles. A part that faces inward as a whole stays as it is too: then this
+/// returns true.
+fn turn_closed(mesh: &Mesh, filled: &mut Filled, control: &mut Control) -> RepairResult<bool> {
+    if filled.added == 0 {
+        return Ok(false);
+    }
+    let wrong = |m: &Mesh, control: &mut Control| {
+        let edges = Edges::new(m);
+        orient::inverted(m, &edges, &orientation_patches(m, &edges), control)
+    };
+    let before = wrong(mesh, &mut control.sub(0.9, 0.95))?;
+    let after = wrong(&filled.mesh, &mut control.sub(0.95, 1.0))?;
+    if after.iter().all(|&now| now) {
+        return Ok(true);
+    }
+    let tris = filled.mesh.indices.as_chunks_mut::<3>().0;
+    for ((t, &now), &o) in tris.iter_mut().zip(&after).zip(&filled.origin) {
+        if now && (o == NEW || !before[o as usize]) {
+            t.swap(1, 2);
+        }
+    }
+    Ok(false)
 }
 
 /// Fills every hole with a patch refined and faired to carry on the surrounding surface, flat
@@ -294,6 +341,27 @@ fn close(
         filled,
         holes: loops.len(),
     })
+}
+
+impl Filled {
+    /// This fill and `next`, a fill of its mesh, as one.
+    fn then(self, next: Filled) -> Filled {
+        Filled {
+            mesh: next.mesh,
+            origin: (next.origin.iter())
+                .map(|&o| {
+                    if o == NEW {
+                        NEW
+                    } else {
+                        self.origin[o as usize]
+                    }
+                })
+                .collect(),
+            closed: self.closed + next.closed,
+            added: self.added + next.added,
+            failed: next.failed,
+        }
+    }
 }
 
 fn untouched(mesh: &Mesh) -> Filled {
@@ -3314,9 +3382,7 @@ mod tests {
         let mut fixed = out.mesh.clone();
         let edges = Edges::new(&fixed);
         let patches = orientation_patches(&fixed, &edges);
-        let inverted =
-            silent(|c| orient::inverted(&fixed, &edges, &patches, orient::Nested::Outward, c))
-                .unwrap();
+        let inverted = silent(|c| orient::inverted(&fixed, &edges, &patches, c)).unwrap();
         assert_eq!(
             (0..12).filter(|&t| inverted[t]).collect::<Vec<_>>(),
             vec![7]
@@ -3327,12 +3393,29 @@ mod tests {
     }
 
     #[test]
+    fn a_shell_that_turns_out_to_face_in_is_turned_beside_a_sound_one() {
+        let mut open = without_faces(cube(), &[1]);
+        for t in 0..10 {
+            flip(&mut open, t);
+        }
+        let both = concat(&[&open, &make_box([30.0; 3], [50.0; 3])]).unwrap();
+        let out = all(&both);
+        assert_closed(&out.mesh);
+        assert_eq!(stats(&out.mesh).volume, 16000.0);
+        assert!(out.warnings.is_empty());
+    }
+
+    #[test]
     fn an_inside_out_mesh_gets_an_inside_out_patch() {
         let mut open = without_faces(cube(), &[1]);
         for t in 0..10 {
             flip(&mut open, t);
         }
         let out = all(&open);
+        assert_eq!(
+            out.warnings,
+            ["The part is closed but faces inward. Fix flipped triangles turns it."]
+        );
         assert_closed(&out.mesh);
         assert_eq!(stats(&out.mesh).volume, -8000.0);
         // The same for a curved hole on an inside-out sphere.

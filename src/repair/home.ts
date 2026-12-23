@@ -224,7 +224,9 @@ export async function batchRepair(): Promise<void> {
         label: script.name,
         selection: new Uint32Array(0),
         withStatus: true,
+        checkShape: true,
       });
+      if (run.shape?.alarming) toast(`"${part.name}": ${run.shape.summary[0]}`, "warn");
       if (!run.changed) {
         if (run.status) primeCheck(part.mesh, checkFromStatus(run.status));
         continue;

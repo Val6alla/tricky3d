@@ -25,6 +25,9 @@
   --rp-degenerate: var(--vp-repair-degenerate);
   --rp-errors: var(--vp-repair-error);
   --rp-slim: var(--vp-repair-slim);
+  --rp-changed-new: var(--vp-changed-new);
+  --rp-changed-filled: var(--vp-changed-filled);
+  --rp-changed-lost: var(--vp-changed-lost);
   display: flex;
   flex: 1 0 auto;
   flex-direction: column;
@@ -240,6 +243,75 @@
 
 .rp-swatch-slim {
   --rp-swatch: var(--rp-slim);
+}
+
+.rp-swatch-changed-new {
+  --rp-swatch: var(--rp-changed-new);
+}
+
+.rp-swatch-changed-filled {
+  --rp-swatch: var(--rp-changed-filled);
+}
+
+.rp-swatch-changed-lost {
+  --rp-swatch: var(--rp-changed-lost);
+}
+
+/* What the last script or Wrap changed: its lines, the switch, what the colours mean, and the places as buttons. */
+.rp-changed {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.rp-changed p {
+  margin: 0;
+}
+
+.rp-changed-line {
+  color: var(--text-muted);
+}
+
+.rp-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.rp-legend > span,
+.rp-place {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rp-places {
+  max-height: 180px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rp-place {
+  width: 100%;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rp-place:hover,
+.rp-place:focus-visible {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
 }
 
 /* "Edges from" [slider] "off": lines up with the switches above and below it. */

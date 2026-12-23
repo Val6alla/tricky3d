@@ -222,7 +222,7 @@ type Entry = (
 );
 
 /// The catalog, in order.
-const ACTIONS: [Entry; 36] = [
+const ACTIONS: [Entry; 37] = [
     (
         ActionId::CloseAllHoles,
         "Close all holes",
@@ -240,6 +240,15 @@ const ACTIONS: [Entry; 36] = [
         false,
         Some(3),
         "Fill holes bordered by 3 edges, or by 4 edges that are nearly flat.",
+    ),
+    (
+        ActionId::FillCavities,
+        "Fill cavities",
+        true,
+        true,
+        false,
+        None,
+        "Make hollow parts solid: delete closed shells inside the part that face inward. No built-in script does this.",
     ),
     (
         ActionId::FixFlippedTriangles,
@@ -720,6 +729,8 @@ mod tests {
         extended.insert(8, WrapPartSurface);
         assert_eq!(ids(&scripts[2]), extended);
         assert!(scripts.iter().all(|s| s.built_in));
+        // Filling a hollow print is the user's choice, never a script's.
+        assert!(scripts.iter().all(|s| !ids(s).contains(&FillCavities)));
         assert!(scripts.iter().flat_map(|s| &s.actions).all(|a| a.enabled));
 
         // The two Stitch steps differ only in Ignore orientation.
@@ -750,6 +761,7 @@ mod tests {
             [
                 "Close all holes",
                 "Close trivial holes",
+                "Fill cavities",
                 "Fix flipped triangles",
                 "Invert negative shells",
                 "Prefix-Suffix",

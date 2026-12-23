@@ -29,6 +29,12 @@ on:
 permissions:
   contents: read
 
+# The runners do nothing else, so they use all four cores: .cargo/config.toml holds back only on a
+# developer's PC, and these win over it.
+env:
+  CARGO_BUILD_JOBS: 4
+  RUST_TEST_THREADS: 4
+
 # A new push to a branch or pull request cancels the run it replaces. When the release workflow
 # calls this one, github.workflow is "Release", so its checks never cancel a branch's own CI run or
 # share the release workflow's group (group names ignore letter case).
@@ -88,6 +94,44 @@ jobs:
 
       - name: Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
+
+  # Extended and Default repair on damaged ships built in code, up to one of 4.5 million triangles:
+  # too heavy for a developer's PC on every change.
+  repair-quality:
+    name: Repair quality
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2.9.2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+
+      # Needed by the Rust build, which embeds dist/.
+      - name: Build the frontend
+        run: npm run build
+
+      # One at a time: some of them time themselves.
+      - name: Repair quality tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --profile quick --test repair_quality -- --include-ignored --nocapture --test-threads=1
 
   licenses:
     name: Licenses

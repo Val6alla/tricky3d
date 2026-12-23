@@ -51,9 +51,22 @@ const ANGLE_SLACK = 1e-6;
  * Draw order after the surface (0). The fills are opaque and drawn by priority, the selection last; the wireframe
  * and the lines are blended after them. Dimmed parts come after all of it (parts.ts).
  */
-const ORDER = { slim: 1, degenerate: 2, inverted: 3, intersecting: 4, selected: 5, wire: 6, edges: 7, halo: 8, line: 9 };
+const ORDER = {
+  changedLost: 1,
+  changedFilled: 1,
+  changedNew: 1,
+  slim: 2,
+  degenerate: 3,
+  inverted: 4,
+  intersecting: 5,
+  selected: 6,
+  wire: 7,
+  edges: 8,
+  halo: 9,
+  line: 10,
+};
 
-type FillName = "slim" | "degenerate" | "inverted" | "intersecting" | "selected";
+type FillName = "changedLost" | "changedFilled" | "changedNew" | "slim" | "degenerate" | "inverted" | "intersecting" | "selected";
 
 export interface RepairLayer extends SceneLayer {
   /**
@@ -177,6 +190,9 @@ export function createRepairLayer(theme: VpTheme, parts: Pick<PartsLayer, "watch
   // Highlight colours come from the --vp-repair-* tokens (theme.css), the same in both themes because they are drawn
   // on the part; inverted triangles take the inside colour (--vp-backface), the red a flipped face shows elsewhere.
   const fills: Record<FillName, Mesh<BufferGeometry, MeshStandardMaterial>> = {
+    changedLost: fill("changedLost", theme.changedLost),
+    changedFilled: fill("changedFilled", theme.changedFilled),
+    changedNew: fill("changedNew", theme.changedNew),
     slim: fill("slim", theme.repairSlim),
     degenerate: fill("degenerate", theme.repairDegenerate),
     inverted: fill("inverted", theme.backface),
@@ -326,6 +342,9 @@ export function createRepairLayer(theme: VpTheme, parts: Pick<PartsLayer, "watch
     edgeColor = t.edge;
     if (!wireOnly) wire.material.color.set(t.edge);
     sharpLines.material.color.set(t.accent);
+    fills.changedLost.material.color.set(t.changedLost);
+    fills.changedFilled.material.color.set(t.changedFilled);
+    fills.changedNew.material.color.set(t.changedNew);
     fills.slim.material.color.set(t.repairSlim);
     fills.degenerate.material.color.set(t.repairDegenerate);
     fills.inverted.material.color.set(t.backface);
@@ -408,6 +427,14 @@ export function createRepairLayer(theme: VpTheme, parts: Pick<PartsLayer, "watch
           highlight.edgesFrom === null ? null : sharpEdges(indices, edgeAdjacency(view.mesh), triangleNormals(view.mesh), highlight.edgesFrom, hidden),
         ),
       );
+      const codes = state.showChanged ? session.shape?.codes : undefined;
+      for (const [piece, code] of [
+        [fills.changedNew, 1],
+        [fills.changedFilled, 2],
+        [fills.changedLost, 3],
+      ] as const) {
+        step(piece, [codes, hidden], () => setIndex(piece, codes ? trianglesOfMask(indices, maskExcept(codeMask(codes, code), hidden)) : null));
+      }
       step(fills.slim, [viewTab.slimColored && viewTab.slimAngle, hidden], () =>
         setIndex(fills.slim, viewTab.slimColored ? trianglesOfMask(indices, maskExcept(slimOf(view, viewTab.slimAngle), hidden)) : null),
       );
@@ -634,6 +661,11 @@ function maskExcept(mask: Uint8Array, hidden: Uint8Array | null): Uint8Array {
   const n = Math.min(out.length, hidden.length);
   for (let t = 0; t < n; t++) if (hidden[t]) out[t] = 0;
   return out;
+}
+
+/** A mask of the triangles whose code (ShapeCheck.codes) is `code`. */
+function codeMask(codes: Uint32Array, code: number): Uint8Array {
+  return Uint8Array.from(codes, (c) => (c === code ? 1 : 0));
 }
 
 /** The corners of the triangles whose mask entry is set, in triangle order. */

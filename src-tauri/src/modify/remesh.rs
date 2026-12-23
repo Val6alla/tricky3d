@@ -199,7 +199,7 @@ fn volumetric(
     }
     control.stage("Building the surface");
     if !s.fast {
-        return Ok(levelset::remesh(mesh, None, cell, control)?.map(|r| r.mesh));
+        return levelset::remesh(mesh, None, cell, control);
     }
     let points: Vec<P3> = (0..mesh.vertex_count() as u32)
         .map(|v| exact::vertex(mesh, v))

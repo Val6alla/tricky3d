@@ -176,6 +176,41 @@ fn run_err(jobs: &RepairJobs, bundle: Bundle) -> String {
 // repair_run
 
 #[test]
+fn wrap_and_scripts_answer_with_the_shape_check() {
+    let jobs = RepairJobs::default();
+    // A bar through a cube: wrapping joins them, and only inner faces go.
+    let bar = make_box([5.0, 5.0, -5.0], [15.0, 15.0, 25.0]);
+    let both = concat(&[&cube(), &bar]).unwrap();
+    let wrap = json!([{ "type": "wrap_part_surface", "enabled": true, "params": {} }]);
+    let (result, events) = run(&jobs, request(1, "Wrap", wrap, false, &both, &[]));
+    let a = result.unwrap();
+    let shape = &a.meta["shape"];
+    assert_eq!(shape["alarming"], false, "{shape}");
+    assert_eq!(shape["shells"], json!([2, 1]));
+    assert_eq!(a.u32s("shapeCodes"), vec![0; a.mesh.triangle_count()]);
+    assert_eq!(events.last().unwrap().label, "Check the shape");
+
+    // A script is checked when the window asks, a single action is not.
+    let tiny = json!([{ "type": "remove_tiny_shells", "enabled": true,
+        "params": { "mode": "volume", "min_volume": 5000.0, "min_area": 0.0 } }]);
+    let pieces = concat(&[&cube(), &make_box([40.0; 3], [50.0; 3])]).unwrap();
+    let plain = run_ok(
+        &jobs,
+        request(2, "Script", tiny.clone(), false, &pieces, &[]),
+    );
+    assert_eq!(plain.meta["shape"], Value::Null);
+    let mut meta = run_meta(3, "Script", tiny, false);
+    meta.insert("checkShape".into(), json!(true));
+    let none: &[u32] = &[];
+    let asked = through_the_window(meta, &[&pieces], &[vec![("selection", BlobRef::U32(none))]]);
+    let shape = &run_ok(&jobs, asked).meta["shape"];
+    assert_eq!(shape["alarming"], true);
+    assert_eq!(shape["places"][0]["kind"], "lost");
+    let low = shape["places"][0]["bounds"][0][0].as_f64().unwrap();
+    assert!((40.0..40.5).contains(&low), "{low}");
+}
+
+#[test]
 fn a_changed_run_sends_the_new_mesh_with_stats_edges_reports_and_selection() {
     let jobs = RepairJobs::default();
     let (result, events) = run(
@@ -935,7 +970,7 @@ fn repair_shells_lists_rows_and_the_shell_of_each_triangle() {
 #[test]
 fn the_catalog_lists_every_action_and_the_builtin_scripts() {
     let json = serde_json::to_value(jobs::repair_catalog()).unwrap();
-    assert_eq!(json["actions"].as_array().unwrap().len(), 36);
+    assert_eq!(json["actions"].as_array().unwrap().len(), 37);
     let names: Vec<&str> = json["scripts"]
         .as_array()
         .unwrap()

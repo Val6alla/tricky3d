@@ -19,6 +19,10 @@ on:
 permissions:
   contents: read
 
+# All four cores; .cargo/config.toml holds back only on a developer's PC.
+env:
+  CARGO_BUILD_JOBS: 4
+
 # A new run for the same tag or branch cancels the old one, so two runs never upload to one draft.
 concurrency:
   group: release-${{ github.ref }}

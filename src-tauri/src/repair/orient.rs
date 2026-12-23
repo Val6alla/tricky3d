@@ -1,6 +1,5 @@
 //! Which way each triangle should face. Shared by the Status tab's "Inv. orientation" count and
-//! Fix flipped triangles; they differ only for closed shells inside other closed shells
-//! (`Nested`).
+//! Fix flipped triangles.
 
 use super::bvh::{self, Aabb, Bvh};
 use super::exact::vertex;
@@ -9,31 +8,16 @@ use super::winding::nesting_depths;
 use super::{Control, RepairResult};
 use crate::mesh::{Mesh, cross, dot, sub};
 
-/// Which way a closed shell inside another closed shell should face.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Nested {
-    /// Outward, like every other closed shell (Fix flipped triangles, see `inverted`).
-    Outward,
-    /// The way most of its triangles face: an inward cavity and an outward embedded part are both
-    /// as meant (the Status count; the reference tool shows 0 inverted triangles for a hollow
-    /// part whose cavity faces inward).
-    AsMost,
-}
-
 /// Triangles between cancel checks.
 const CHECK_EVERY: usize = 1 << 16;
 
 /// Per triangle: true when it faces the wrong way. Within each orientation patch the reference is
-/// one of the two consistent windings: for a closed patch, the one whose volume is positive (every
-/// closed shell faces outward, as the design asks); for an open patch, the winding most of its
-/// triangles have (a tie keeps the patch's first triangle's).
+/// one of the two consistent windings: for a closed patch, the one whose volume is positive; for an
+/// open patch, the winding most of its triangles have (a tie keeps the patch's first triangle's).
 ///
-/// With `Nested::Outward`, closed shells inside other closed shells face outward too. In real
-/// models they are almost always parts embedded in other parts by a CAD merge, not cavities: on
-/// the developer's raw files, treating them as cavities counted 111,816 triangles of 332 embedded
-/// parts as inverted where 12 were. A hollow part's inward-facing inner shell is turned outward.
-/// With `Nested::AsMost` such a shell takes its majority winding instead, which counts neither the
-/// embedded parts nor an inward cavity.
+/// A closed shell inside another closed shell faces the way most of its triangles do: facing in, it
+/// is a cavity (a hollow print), facing out, a part embedded in another by a CAD merge. Both are as
+/// meant.
 ///
 /// A closed patch with no volume at all (a double-sided sheet) keeps its first triangle's winding.
 /// A patch whose triangles cannot all agree (it has a conflict edge, such as a Möbius strip) has no
@@ -42,7 +26,6 @@ pub fn inverted(
     mesh: &Mesh,
     edges: &Edges,
     patches: &Patches,
-    nested: Nested,
     control: &mut Control,
 ) -> RepairResult<Vec<bool>> {
     let count = patches.count;
@@ -96,14 +79,12 @@ pub fn inverted(
             }
         })
         .collect();
-    if nested == Nested::AsMost {
-        // Only closed shells whose volume and majority disagree can change.
-        let differ: Vec<usize> = (0..count)
-            .filter(|&p| solid(p) && keep[p] != majority(p))
-            .collect();
-        for p in nested_patches(mesh, patches, &solid, &differ, control)? {
-            keep[p] = majority(p);
-        }
+    // Only closed shells whose volume and majority disagree can change.
+    let differ: Vec<usize> = (0..count)
+        .filter(|&p| solid(p) && keep[p] != majority(p))
+        .collect();
+    for p in nested_patches(mesh, patches, &solid, &differ, control)? {
+        keep[p] = majority(p);
     }
     Ok(patches
         .flip
@@ -237,18 +218,8 @@ mod tests {
     fn wrong(mesh: &Mesh) -> Vec<usize> {
         let edges = Edges::new(mesh);
         let patches = orientation_patches(mesh, &edges);
-        let inverted =
-            silent(|control| inverted(mesh, &edges, &patches, Nested::Outward, control)).unwrap();
+        let inverted = silent(|control| inverted(mesh, &edges, &patches, control)).unwrap();
         assert_eq!(inverted.len(), mesh.triangle_count());
-        (0..inverted.len()).filter(|&t| inverted[t]).collect()
-    }
-
-    /// The Status tab's count (`Nested::AsMost`).
-    fn counted(mesh: &Mesh) -> Vec<usize> {
-        let edges = Edges::new(mesh);
-        let patches = orientation_patches(mesh, &edges);
-        let inverted =
-            silent(|control| inverted(mesh, &edges, &patches, Nested::AsMost, control)).unwrap();
         (0..inverted.len()).filter(|&t| inverted[t]).collect()
     }
 
@@ -285,7 +256,7 @@ mod tests {
     }
 
     #[test]
-    fn every_closed_shell_faces_outward_even_inside_another() {
+    fn embedded_shells_face_out_and_cavities_in() {
         let outer = cube();
         let inner = make_box([5.0; 3], [10.0; 3]);
         // A part embedded in another, facing out: nothing to turn.
@@ -293,9 +264,9 @@ mod tests {
         assert!(wrong(&embedded).is_empty());
         let embedded = concat(&[&inner, &outer]).unwrap();
         assert!(wrong(&embedded).is_empty());
-        // An inward-facing inner shell (a hollow part's cavity) counts as inverted.
+        // An inward-facing inner shell is a hollow part's cavity: as meant.
         let hollow = concat(&[&outer, &inside_out(inner)]).unwrap();
-        assert_eq!(wrong(&hollow), (12..24).collect::<Vec<_>>());
+        assert!(wrong(&hollow).is_empty());
         // Three deep: all of them face out.
         let c = make_box([5.5, 6.5, 7.5], [9.0; 3]);
         let three = concat(&[&cube(), &make_box([2.0; 3], [18.0; 3]), &c]).unwrap();
@@ -303,25 +274,25 @@ mod tests {
     }
 
     #[test]
-    fn the_status_takes_a_nested_shell_as_most_of_it_faces() {
+    fn a_nested_shell_faces_as_most_of_it_does() {
         let outer = cube();
         let inner = make_box([5.0; 3], [10.0; 3]);
         // A hollow part's inward cavity and an embedded part facing out are both as meant.
         let hollow = concat(&[&outer, &inside_out(inner.clone())]).unwrap();
-        assert!(counted(&hollow).is_empty());
-        assert!(counted(&concat(&[&outer, &inner]).unwrap()).is_empty());
+        assert!(wrong(&hollow).is_empty());
+        assert!(wrong(&concat(&[&outer, &inner]).unwrap()).is_empty());
         // A cavity with two triangles turned outward: those two (one of them the cavity's first).
         let mut turned = hollow.clone();
         for t in [12, 17] {
             flip(&mut turned, t);
         }
-        assert_eq!(counted(&turned), vec![12, 17]);
+        assert_eq!(wrong(&turned), vec![12, 17]);
         // A shell on its own, or beside another, still faces outward; so does the container.
         let far = concat(&[&cube(), &inside_out(make_box([50.0; 3], [60.0; 3]))]).unwrap();
-        assert_eq!(counted(&far), (12..24).collect::<Vec<_>>());
+        assert_eq!(wrong(&far), (12..24).collect::<Vec<_>>());
         let both = concat(&[&inside_out(outer), &inner]).unwrap();
-        assert_eq!(counted(&both), (0..12).collect::<Vec<_>>());
-        assert_eq!(counted(&inside_out(cube())), (0..12).collect::<Vec<_>>());
+        assert_eq!(wrong(&both), (0..12).collect::<Vec<_>>());
+        assert_eq!(wrong(&inside_out(cube())), (0..12).collect::<Vec<_>>());
     }
 
     #[test]
@@ -448,7 +419,7 @@ mod tests {
         let stop = std::sync::atomic::AtomicBool::new(true);
         let mut control = Control::new(&stop, |_| {});
         assert_eq!(
-            inverted(&m, &edges, &patches, Nested::Outward, &mut control),
+            inverted(&m, &edges, &patches, &mut control),
             Err(crate::repair::RepairError::Cancelled)
         );
     }

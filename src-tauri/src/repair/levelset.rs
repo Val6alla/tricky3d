@@ -1,4 +1,4 @@
-//! Wrap part surface's last resort: the part's solid sampled on a grid and its boundary built anew
+//! Remesh's grid: the part's solid sampled on a grid and its boundary built anew
 //! by marching tetrahedra. Closed, oriented and free of crossings by construction, whatever the
 //! input:
 //! - each grid point is inside or outside by its winding number along its grid line in x, from
@@ -20,63 +20,12 @@ use super::exact::{self, P3, cross, dot, orient2d, project, sub};
 use super::{Control, RepairResult};
 use crate::mesh::Mesh;
 
-/// Most grid points sampled (the inside map holds a bit per point).
-const MAX_POINTS: f64 = 2.0e9;
-
-/// Output triangles aimed for, per input triangle and at least and at most.
-const TRIANGLES_PER_INPUT: f64 = 8.0;
-const MIN_TRIANGLES: f64 = 500_000.0;
-const MAX_TRIANGLES: f64 = 2_000_000.0;
-
-/// Marching tetrahedra makes about this many triangles per square cell of surface.
-const TRIANGLES_PER_CELL_AREA: f64 = 3.5;
-
 /// The finest grid step, mm: vertices kept `CLEAR` from their edges' ends stay further apart than
 /// Remove degenerate faces' 0.002 mm tolerance.
 pub(crate) const MIN_CELL: f64 = 0.01;
 pub(crate) const CLEAR: f64 = 0.004;
 /// The least clearance as a fraction of the edge.
 pub(crate) const CLEAR_MIN: f64 = 0.05;
-
-pub(crate) struct Remeshed {
-    pub mesh: Mesh,
-    /// The grid step, mm.
-    pub cell: f64,
-}
-
-/// How many triangles rebuilding a surface of `triangles` triangles aims for:
-/// `TRIANGLES_PER_INPUT` per input triangle, within `MIN_TRIANGLES`..`MAX_TRIANGLES`.
-pub(crate) fn target_triangles(triangles: usize) -> usize {
-    (triangles as f64 * TRIANGLES_PER_INPUT).clamp(MIN_TRIANGLES, MAX_TRIANGLES) as usize
-}
-
-/// The grid step for rebuilding a surface of `area` mm² in about `target` triangles, no finer than
-/// `MIN_CELL` and coarse enough that `bounds` holds at most `MAX_POINTS` grid points.
-pub(crate) fn cell_for(area: f64, target: usize, bounds: &Aabb) -> f64 {
-    let target = target as f64;
-    let mut cell = (TRIANGLES_PER_CELL_AREA * area / target)
-        .sqrt()
-        .max(MIN_CELL);
-    let points = |cell: f64| {
-        (0..3)
-            .map(|a| ((bounds[1][a] - bounds[0][a]) / cell + 5.0).ceil())
-            .product::<f64>()
-    };
-    while points(cell) > MAX_POINTS {
-        cell *= 1.25;
-    }
-    cell
-}
-
-/// The area of the triangles `faces` of `mesh`, mm².
-pub(crate) fn area_of(mesh: &Mesh, faces: impl Iterator<Item = u32>) -> f64 {
-    faces
-        .map(|t| {
-            let [a, b, c] = exact::corners(mesh, t);
-            exact::length(cross(sub(b, a), sub(c, a))) / 2.0
-        })
-        .sum()
-}
 
 /// The surface of `solid`'s solid (winding number not zero) inside `within` (default: all of it;
 /// the grid covers the boxes' union and points outside every box count as outside), rebuilt on a
@@ -86,7 +35,7 @@ pub(crate) fn remesh(
     within: Option<&[Aabb]>,
     cell: f64,
     control: &mut Control,
-) -> RepairResult<Option<Remeshed>> {
+) -> RepairResult<Option<Mesh>> {
     let points: Vec<P3> = (0..solid.vertex_count() as u32)
         .map(|v| exact::vertex(solid, v))
         .collect();
@@ -106,8 +55,7 @@ pub(crate) fn remesh(
     control.progress(0.4);
     let bvh = Bvh::new(&boxes_of(&points, &triangles));
     let place = |key: u64| grid.vertex(key, &inside, &points, &triangles, &bvh);
-    let mesh = surface(&grid, &inside, &mut control.sub(0.4, 1.0), place)?;
-    Ok(mesh.map(|mesh| Remeshed { mesh, cell }))
+    surface(&grid, &inside, &mut control.sub(0.4, 1.0), place)
 }
 
 /// The surface between the grid points `inside` holds and the others, facing away from them: one
@@ -701,10 +649,7 @@ mod tests {
     use crate::repair::{silent, status, tritri};
 
     fn rebuilt(mesh: &Mesh, cell: f64) -> Mesh {
-        silent(|c| remesh(mesh, None, cell, c))
-            .unwrap()
-            .unwrap()
-            .mesh
+        silent(|c| remesh(mesh, None, cell, c)).unwrap().unwrap()
     }
 
     /// Closed, oriented, outward and without crossing triangles.
@@ -820,8 +765,7 @@ mod tests {
         let boxes = [[[-0.5; 3], [2.5; 3]], [[9.5, -0.5, -0.5], [12.5, 2.5, 2.5]]];
         let out = silent(|c| remesh(&all, Some(&boxes), 0.25, c))
             .unwrap()
-            .unwrap()
-            .mesh;
+            .unwrap();
         assert_sound(&out);
         assert_eq!(stats(&out).shells, 2);
         let xs = out.positions.as_chunks::<3>().0.iter().map(|p| p[0]);

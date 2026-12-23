@@ -417,32 +417,29 @@ fn root(parent: &mut [u32], mut v: u32) -> u32 {
     v
 }
 
-/// Orientation patches: breadth-first over edges with exactly two sides, a neighbour whose side
-/// runs the same way as the current triangle's must be turned to agree.
+/// Orientation patches: triangles joined through edges with exactly two sides, and which of them
+/// must turn for each patch to agree within itself.
 pub struct Patches {
     pub patch_of: Vec<u32>,
     pub count: usize,
     /// Per triangle: turn it to agree with its patch's first triangle.
     pub flip: Vec<bool>,
-    /// Edges with two sides whose triangles still disagree after the walk (a non-orientable patch,
-    /// such as a Möbius strip).
+    /// Edges with two sides whose triangles still disagree once `flip` is applied (a non-orientable
+    /// patch, such as a Möbius strip, or two sound pieces that damage joined the wrong way round).
     pub conflicts: usize,
     /// Per patch: every edge of the patch has exactly two sides, both in the patch.
     pub closed: Vec<bool>,
 }
 
-/// Patches are numbered in order of first triangle, which starts each walk, so a patch's first
-/// triangle is its lowest and never flipped. Zero-length sides are not edges: they neither join
-/// nor open a patch.
+/// Patches are numbered in order of first triangle, so a patch's first triangle is its lowest and
+/// never flipped. Zero-length sides are not edges: they neither join nor open a patch.
 ///
-/// Each triangle's neighbours are visited in edge order, which turning triangles does not change
-/// (it only renumbers their sides), so the walk is the same before and after Fix flipped
-/// triangles: on a patch that cannot agree everywhere, a second run finds the same conflict edges
-/// and nothing more to turn.
+/// Which triangles turn comes from `pieces_to_turn`: the pieces that agree as they are stay whole,
+/// so a few wrongly joined edges never turn more than a speck.
 pub fn orientation_patches(mesh: &Mesh, edges: &Edges) -> Patches {
     let triangles = mesh.triangle_count();
     let mut patch_of = vec![NONE; triangles];
-    let mut flip = vec![false; triangles];
+    let mut first_of = Vec::new();
     let mut closed = Vec::new();
     let mut queue: Vec<u32> = Vec::new();
     for first in 0..triangles {
@@ -458,39 +455,26 @@ pub fn orientation_patches(mesh: &Mesh, edges: &Edges) -> Patches {
         while head < queue.len() {
             let t = queue[head];
             head += 1;
-            let mut sides = [t * 3, t * 3 + 1, t * 3 + 2].map(|s| (edges.edge_of(s), s));
-            sides.sort_unstable();
-            for (e, side) in sides {
-                if e == NONE {
-                    break;
+            for side in [t * 3, t * 3 + 1, t * 3 + 2] {
+                if edges.edge_of(side) == NONE {
+                    continue;
                 }
                 let other = edges.twin(side);
                 if other == NONE {
                     shut = false;
-                    continue;
-                }
-                let u = (other / 3) as usize;
-                if patch_of[u] == NONE {
-                    // Two sides running the same way (starting at the same vertex): one of the
-                    // triangles must turn.
-                    let same = mesh.indices[side as usize] == mesh.indices[other as usize];
-                    flip[u] = flip[t as usize] ^ same;
-                    patch_of[u] = patch;
-                    queue.push(u as u32);
+                } else if patch_of[(other / 3) as usize] == NONE {
+                    patch_of[(other / 3) as usize] = patch;
+                    queue.push(other / 3);
                 }
             }
         }
+        first_of.push(first);
         closed.push(shut);
     }
-    let mut conflicts = 0;
-    for e in 0..edges.len() as u32 {
-        if let [s, r] = *edges.sides(e) {
-            let (t, u) = ((s / 3) as usize, (r / 3) as usize);
-            let same = mesh.indices[s as usize] == mesh.indices[r as usize];
-            if t != u && same == (flip[t] == flip[u]) {
-                conflicts += 1;
-            }
-        }
+    let (mut flip, conflicts) = pieces_to_turn(mesh, edges);
+    let turned: Vec<bool> = first_of.iter().map(|&t| flip[t]).collect();
+    for (f, &p) in flip.iter_mut().zip(&patch_of) {
+        *f ^= turned[p as usize];
     }
     Patches {
         patch_of,
@@ -498,6 +482,186 @@ pub fn orientation_patches(mesh: &Mesh, edges: &Edges) -> Patches {
         flip,
         conflicts,
         closed,
+    }
+}
+
+/// A set of pieces whose windings are settled against each other, with the parity of each member
+/// against its root.
+struct Pieces {
+    parent: Vec<u32>,
+    /// Turned against the parent.
+    odd: Vec<bool>,
+    /// Per root: how many triangles.
+    size: Vec<u32>,
+}
+
+impl Pieces {
+    /// The root of `x`, and whether `x` is turned against it.
+    fn find(&mut self, x: u32) -> (u32, bool) {
+        let (mut root, mut odd) = (x, false);
+        while self.parent[root as usize] != root {
+            odd ^= self.odd[root as usize];
+            root = self.parent[root as usize];
+        }
+        let (mut at, mut to_root) = (x, odd);
+        while self.parent[at as usize] != root && at != root {
+            let (up, step) = (self.parent[at as usize], self.odd[at as usize]);
+            self.parent[at as usize] = root;
+            self.odd[at as usize] = to_root;
+            to_root ^= step;
+            at = up;
+        }
+        (root, odd)
+    }
+
+    /// The larger of two roots, then the other (the lower first on a tie).
+    fn larger_first(&self, a: u32, b: u32) -> (u32, u32) {
+        let (sa, sb) = (self.size[a as usize], self.size[b as usize]);
+        if (sb, a) > (sa, b) { (b, a) } else { (a, b) }
+    }
+
+    /// Puts root `gone` under root `keep`, `turned` against it.
+    fn join(&mut self, keep: u32, gone: u32, turned: bool) {
+        self.parent[gone as usize] = keep;
+        self.odd[gone as usize] = turned;
+        self.size[keep as usize] += self.size[gone as usize];
+    }
+}
+
+/// Which triangles must turn for the two sides of every edge to run opposite ways, and how many
+/// edges with two sides still disagree then.
+///
+/// The windings a mesh comes with are evidence: real damage turns single triangles and small
+/// patches. So the triangles that agree as they are form pieces, and pieces that meet along
+/// disagreeing edges are turned against each other, those with the most such edges first. Two
+/// pieces that are each large for the few edges they disagree along (n triangles, fewer than √n
+/// edges; a turned patch that size disagrees all round its rim) are never turned against each other:
+/// torn and stitched models have such joins, between separate bodies that both face the right way,
+/// and turning one of them would turn a sound body inside out. Those edges stay disagreeing.
+///
+/// Settled in rounds until nothing changes, so a mesh with the marked triangles turned has nothing
+/// left to turn.
+fn pieces_to_turn(mesh: &Mesh, edges: &Edges) -> (Vec<bool>, usize) {
+    let triangles = mesh.triangle_count();
+    let mut disagree: Vec<[u32; 2]> = Vec::new();
+    for e in 0..edges.len() as u32 {
+        if let [s, r] = *edges.sides(e)
+            && s / 3 != r / 3
+            && side_ends(mesh, s).0 == side_ends(mesh, r).0
+        {
+            disagree.push([s / 3, r / 3]);
+        }
+    }
+    if disagree.is_empty() {
+        return (vec![false; triangles], 0);
+    }
+    let mut pieces = Pieces {
+        parent: (0..triangles as u32).collect(),
+        odd: vec![false; triangles],
+        size: vec![1; triangles],
+    };
+    for e in 0..edges.len() as u32 {
+        if let [s, r] = *edges.sides(e)
+            && side_ends(mesh, s).0 != side_ends(mesh, r).0
+        {
+            let (a, b) = (pieces.find(s / 3).0, pieces.find(r / 3).0);
+            if a != b {
+                let (keep, gone) = pieces.larger_first(a, b);
+                pieces.join(keep, gone, false);
+            }
+        }
+    }
+    loop {
+        let mut joined = false;
+        // Pieces that agree now that one of them turned are one piece.
+        for &[t, u] in &disagree {
+            let ((a, x), (b, y)) = (pieces.find(t), pieces.find(u));
+            if a != b && x != y {
+                let (keep, gone) = pieces.larger_first(a, b);
+                pieces.join(keep, gone, false);
+                joined = true;
+            }
+        }
+        // The disagreeing edges between each two pieces, and round each piece.
+        let mut between: Vec<(u32, u32)> = Vec::new();
+        for &[t, u] in &disagree {
+            let (a, b) = (pieces.find(t).0, pieces.find(u).0);
+            if a != b {
+                between.push((a.min(b), a.max(b)));
+            }
+        }
+        between.sort_unstable();
+        let mut rim: std::collections::HashMap<u32, u64> = Default::default();
+        for &(a, b) in &between {
+            *rim.entry(a).or_default() += 1;
+            *rim.entry(b).or_default() += 1;
+        }
+        let firm: std::collections::HashSet<u32> = rim
+            .iter()
+            .filter(|&(&p, &n)| n * n < pieces.size[p as usize] as u64)
+            .map(|(&p, _)| p)
+            .collect();
+        let mut pairs: Vec<(usize, u32, u32)> = between
+            .chunk_by(|x, y| x == y)
+            .map(|g| (g.len(), g[0].0, g[0].1))
+            .collect();
+        pairs.sort_unstable_by(|x, y| y.0.cmp(&x.0).then((x.1, x.2).cmp(&(y.1, y.2))));
+        for (_, p, q) in pairs {
+            let ((a, x), (b, y)) = (pieces.find(p), pieces.find(q));
+            if a == b {
+                continue;
+            }
+            // p and q disagree as they stood when the round began, before their pieces turned.
+            let turned = !(x ^ y);
+            let (fa, fb) = (firm.contains(&a), firm.contains(&b));
+            if fa && fb {
+                continue;
+            }
+            // A firm piece never turns: what joins it does. Else the smaller one does.
+            let (keep, gone) = match (fa, fb) {
+                (true, _) => (a, b),
+                (_, true) => (b, a),
+                _ => pieces.larger_first(a, b),
+            };
+            pieces.join(keep, gone, turned);
+            joined = true;
+        }
+        if !joined {
+            break;
+        }
+    }
+    let flip: Vec<bool> = (0..triangles as u32).map(|t| pieces.find(t).1).collect();
+    let conflicts = disagree
+        .iter()
+        .filter(|[t, u]| flip[*t as usize] == flip[*u as usize])
+        .count();
+    (flip, conflicts)
+}
+
+/// Places named in a warning at most, and how far apart they are, as a share of the part's size.
+const PLACES: usize = 3;
+const PLACES_APART: f64 = 0.02;
+
+/// Where `places` are, for a warning: " near (1.20, 3.40, 5.60) mm", with more places named or
+/// counted after it, or nothing without any. Places close together count once.
+pub fn whereabouts(mesh: &Mesh, places: impl Iterator<Item = [f64; 3]>) -> String {
+    let apart = (PLACES_APART * bbox_diagonal(mesh)).max(f64::MIN_POSITIVE);
+    let mut cells: std::collections::BTreeMap<[i64; 3], [f64; 3]> = Default::default();
+    for p in places {
+        cells
+            .entry(p.map(|x| (x / apart).round() as i64))
+            .or_insert(p);
+    }
+    let named: Vec<String> = cells
+        .values()
+        .take(PLACES)
+        .map(|p| format!("({:.2}, {:.2}, {:.2})", p[0], p[1], p[2]))
+        .collect();
+    match cells.len() - named.len() {
+        _ if named.is_empty() => String::new(),
+        0 => format!(" near {} mm", named.join(", ")),
+        1 => format!(" near {} mm and 1 more place", named.join(", ")),
+        n => format!(" near {} mm and {n} more places", named.join(", ")),
     }
 }
 
@@ -549,6 +713,39 @@ mod tests {
             positions: positions.to_vec(),
             indices: indices.to_vec(),
         }
+    }
+
+    #[test]
+    fn sound_bodies_joined_the_wrong_way_keep_their_windings() {
+        use crate::repair::exact::testing::torus;
+        // Two tori that both face out, joined at the hole where each lacks a triangle: there the
+        // two run the same way, which a stitch that ignores orientation makes.
+        let one = torus(20.0, 5.0, 24, 12);
+        let n = one.vertex_count() as u32;
+        let mut both = concat(&[&one, &one]).unwrap();
+        let hole = [0, 1, 2].map(|k| one.indices[k]);
+        both.indices.drain(one.indices.len()..one.indices.len() + 3);
+        both.indices.drain(0..3);
+        for v in both.indices.iter_mut() {
+            if hole.contains(&(v.wrapping_sub(n))) {
+                *v -= n;
+            }
+        }
+        let edges = Edges::new(&both);
+        let (turn, left) = pieces_to_turn(&both, &edges);
+        assert_eq!((turn.contains(&true), left), (false, 3));
+        // A turned patch of the same surface does turn back, and only it.
+        let mut hurt = one.clone();
+        (40..60).for_each(|t| hurt.indices.swap(t * 3 + 1, t * 3 + 2));
+        let (turn, left) = pieces_to_turn(&hurt, &Edges::new(&hurt));
+        let turned: Vec<usize> = (0..turn.len()).filter(|&t| turn[t]).collect();
+        assert_eq!((turned, left), ((40..60).collect(), 0));
+    }
+
+    #[test]
+    fn places_are_named_once_and_counted() {
+        let at = whereabouts(&cube(), [[1.0, 2.0, 3.0], [1.01, 2.0, 3.0]].into_iter());
+        assert_eq!(at, " near (1.00, 2.00, 3.00) mm");
     }
 
     /// The 20 mm cube without some of its faces: 0 −z, 1 +z, 2 −y, 3 +y, 4 +x, 5 −x (make_box

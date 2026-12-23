@@ -495,6 +495,33 @@ fn slivers_between_coincident_layers_get_exact_winding_numbers() {
 /// `TRICKY3D_MODELS="a.stl|b.3mf" cargo test --release --test wrap_overlap -- --ignored
 /// --nocapture extended_repair_on_model_files`. The files are only read.
 #[test]
+fn folds_are_measured_from_the_original_surface() {
+    // A blade 0.004 mm thick that stands 2 mm out of a box, and the box without it.
+    let body = tricky3d_lib::mesh::make_box([0.0; 3], [10.0; 3]);
+    let blade = Mesh {
+        positions: vec![
+            9.0, 4.0, 5.0, 9.0, 6.0, 5.0, 12.0, 4.0, 5.0, 12.0, 6.0, 5.0, 9.0, 4.0, 5.006, 9.0,
+            6.0, 5.006,
+        ],
+        indices: vec![
+            0, 1, 3, 0, 3, 2, 4, 2, 3, 4, 3, 5, 0, 2, 4, 1, 5, 3, 0, 4, 5, 0, 5, 1,
+        ],
+    };
+    let both = joined(&[body.clone(), blade]);
+    let own = measured_folds(&both, &both);
+    let own = own["folds"].as_array().unwrap();
+    assert_eq!(own.len(), 1, "{own:?}");
+    assert_eq!(own[0]["old"], true);
+    assert_eq!(own[0]["solid"], true);
+    assert!((own[0]["long"].as_f64().unwrap() - 2.0).abs() < 1e-6);
+    assert!((own[0]["width"].as_f64().unwrap() - 3.0).abs() < 1e-5);
+    assert!(own[0]["far"].as_f64().unwrap() < 0.001);
+    let new = measured_folds(&body, &both);
+    assert_eq!(new["folds"][0]["old"], false);
+    assert!((new["folds"][0]["far"].as_f64().unwrap() - 2.0).abs() < 0.001);
+}
+
+#[test]
 #[ignore]
 fn extended_repair_on_model_files() {
     let Ok(list) = std::env::var("TRICKY3D_MODELS") else {
@@ -733,6 +760,324 @@ fn extended_repair_through_the_app_path() {
     }
 }
 
+/// Degenerate faces and spikes, in numbers and with the worst places (mm): sharp tips (every edge
+/// at a corner runs into one 15° cone, the longest over 0.05 mm) and fins (two triangles folded back
+/// to back to under 15°, each over 0.01 mm high above the edge they share).
+fn spikes(mesh: &Mesh, before: Option<&Mesh>) -> Value {
+    use tricky3d_lib::repair::exact::{cross, dot, length, sub};
+    use tricky3d_lib::repair::topology::Edges;
+    let edges = Edges::new(mesh);
+    let mut around: Vec<Vec<u32>> = vec![Vec::new(); mesh.vertex_count()];
+    let point = |v: u32| {
+        let i = v as usize * 3;
+        [0, 1, 2].map(|k| f64::from(mesh.positions[i + k]))
+    };
+    let at = |p: [f64; 3]| p.map(|x| (x * 1000.0).round() / 1000.0);
+    let corners = |t: u32| [0, 1, 2].map(|k| mesh.indices[t as usize * 3 + k]);
+    let normal = |t: u32| {
+        let [a, b, c] = corners(t).map(&point);
+        cross(sub(b, a), sub(c, a))
+    };
+    let mut fins = Vec::new();
+    for e in 0..edges.len() as u32 {
+        let [a, b] = edges.ends(e);
+        around[a as usize].push(b);
+        around[b as usize].push(a);
+        if let [s, r] = *edges.sides(e) {
+            let (m, n) = (normal(s / 3), normal(r / 3));
+            let long = length(sub(point(b), point(a)));
+            let high = length(m).min(length(n)) / long;
+            if high > 0.01 && dot(m, n) < -0.966 * length(m) * length(n) {
+                // How far apart the two faces are at that height, and whether solid lies between.
+                let far = mesh.indices[(r / 3 * 3 + (r + 2) % 3) as usize];
+                let q = sub(point(far), point(a));
+                let gap = high * length(cross(m, n)) / (length(m) * length(n));
+                let out = dot(q, m) < 0.0;
+                fins.push((high, long, at(point(a)), gap, out));
+            }
+        }
+    }
+    let mut tris_at: Vec<Vec<u32>> = vec![Vec::new(); mesh.vertex_count()];
+    for (i, &v) in mesh.indices.iter().enumerate() {
+        tris_at[v as usize].push(i as u32 / 3);
+    }
+    // Positive where the faces round a tip look away from its axis (solid inside the cone).
+    let turning = |v: u32| -> f64 {
+        let p = point(v);
+        let dirs: Vec<[f64; 3]> = around[v as usize]
+            .iter()
+            .map(|&w| sub(point(w), p))
+            .collect();
+        let mut axis = [0.0; 3];
+        for &d in &dirs {
+            (0..3).for_each(|k| axis[k] += d[k] / length(d));
+        }
+        (tris_at[v as usize].iter())
+            .map(|&t| {
+                let n = normal(t);
+                let c = corners(t).map(|w| sub(point(w), p));
+                let mid = [0, 1, 2].map(|k| c[0][k] + c[1][k] + c[2][k]);
+                let along = dot(mid, axis) / dot(axis, axis);
+                dot(n, [0, 1, 2].map(|k| mid[k] - along * axis[k]))
+            })
+            .sum()
+    };
+    let mut tips = Vec::new();
+    for (v, ends) in around.iter().enumerate() {
+        let p = point(v as u32);
+        let dirs: Vec<[f64; 3]> = ends.iter().map(|&w| sub(point(w), p)).collect();
+        let far = dirs.iter().map(|&d| length(d)).fold(0.0, f64::max);
+        if far < 0.05 || dirs.iter().any(|&d| length(d) == 0.0) {
+            continue;
+        }
+        let mut axis = [0.0; 3];
+        for &d in &dirs {
+            (0..3).for_each(|k| axis[k] += d[k] / length(d));
+        }
+        let cone = 0.966 * length(axis);
+        if dirs.iter().all(|&d| dot(d, axis) > cone * length(d)) {
+            // Across the cone: how wide and how thick per mm of length.
+            let axis = axis.map(|x| x / length(axis));
+            let flat: Vec<[f64; 3]> = (dirs.iter())
+                .map(|&d| {
+                    let along = dot(d, axis);
+                    [0, 1, 2].map(|k| d[k] / along - axis[k])
+                })
+                .collect();
+            let wide = flat
+                .iter()
+                .copied()
+                .max_by(|a, b| length(*a).total_cmp(&length(*b)));
+            let wide = wide.unwrap();
+            let up = cross(axis, wide.map(|x| x / length(wide).max(1e-12)));
+            let thick = flat.iter().map(|&q| dot(q, up).abs()).fold(0.0, f64::max);
+            let near = dirs
+                .iter()
+                .map(|&d| length(d))
+                .fold(f64::INFINITY, f64::min);
+            tips.push((far, dirs.len(), at(p), length(wide), thick, near, v as u32));
+        }
+    }
+    fins.sort_by(|a, b| b.0.total_cmp(&a.0));
+    tips.sort_by(|a, b| b.0.total_cmp(&a.0));
+    // How many tips stick out and cut in, by thickness at their longest edge's length.
+    let mut by = std::collections::BTreeMap::new();
+    for t in &tips {
+        let deep = t.0 * t.4;
+        let band = [0.002, 0.005, 0.01, 0.02, 0.05, 0.1]
+            .iter()
+            .filter(|&&b| deep >= b)
+            .count();
+        let out = turning(t.6) > 0.0;
+        *by.entry(format!("{} band {band}", if out { "out" } else { "in" }))
+            .or_insert(0) += 1;
+    }
+    let mut fin_by = std::collections::BTreeMap::new();
+    for t in &fins {
+        let band = [0.002, 0.005, 0.01, 0.02, 0.05, 0.1]
+            .iter()
+            .filter(|&&b| t.3 >= b)
+            .count();
+        let size = [0.004, 0.02, 0.1].iter().filter(|&&b| t.1 >= b).count();
+        let tall = [0.05, 0.2].iter().filter(|&&b| t.0 >= b).count();
+        *fin_by
+            .entry(format!(
+                "{} gap{band} long{size} tall{tall}",
+                if t.4 { "out" } else { "in" }
+            ))
+            .or_insert(0) += 1;
+    }
+    // Tips that `before` had no vertex or edge end at.
+    let mut fresh = Vec::new();
+    if let Some(b) = before {
+        let key = |p: [f64; 3]| p.map(|x| (x * 200.0).round() as i64);
+        let known: std::collections::HashSet<[i64; 3]> = (b.positions.as_chunks::<3>().0.iter())
+            .map(|p| key(p.map(f64::from)))
+            .collect();
+        fresh = tips.iter().filter(|t| !known.contains(&key(t.2))).collect();
+    }
+    let flat = tricky3d_lib::repair::status::degenerate_triangles(mesh, 0.002);
+    let faces: Vec<Value> = (flat.iter())
+        .map(|&t| {
+            let [a, b, c] = corners(t).map(&point);
+            let mut l = [sub(b, a), sub(c, b), sub(a, c)].map(length);
+            l.sort_by(f64::total_cmp);
+            json!({ "edges": l, "high": length(normal(t)) / l[2], "at": at(a) })
+        })
+        .collect();
+    json!({
+        "degenerate": faces.len(), "faces": faces.iter().take(100).collect::<Vec<_>>(),
+        "fins": fins.len(), "worstFins": &fins[..fins.len().min(12)],
+        "by": by, "finBy": fin_by, "tips": tips.len(), "worstTips": &tips[..tips.len().min(20)],
+        "newTips": fresh.len(), "worstNewTips": &fresh[..fresh.len().min(12)],
+    })
+}
+
+/// An edge of a closed surface where it folds back on itself: two faces back to back, under 15°
+/// apart, both reaching over 0.01 mm from the edge.
+struct Fold {
+    faces: [u32; 2],
+    ends: [P3; 2],
+    /// Which way the faces reach from the edge (unit), how far the shorter one does (mm), and how far
+    /// apart they are there (mm).
+    way: P3,
+    width: f64,
+    gap: f64,
+    /// Solid lies between the faces (a blade), not air (a slit).
+    solid: bool,
+}
+
+/// The folds of a mesh; at an edge with more than two faces, any two of them can make one.
+fn folds(mesh: &Mesh) -> Vec<Fold> {
+    use tricky3d_lib::repair::exact::{self, corners, dot, length, scale};
+    use tricky3d_lib::repair::topology::Edges;
+    let edges = Edges::new(mesh);
+    let mut out = Vec::new();
+    for e in 0..edges.len() as u32 {
+        let ends = edges.ends(e).map(|v| mesh.vertex(v).map(f64::from));
+        let along = exact::sub(ends[1], ends[0]);
+        let long = length(along);
+        if long == 0.0 {
+            continue;
+        }
+        let sides = edges.sides(e);
+        for (i, &s) in sides.iter().enumerate() {
+            for &r in &sides[..i] {
+                // Away from the edge along each face, as far as it reaches.
+                let reach = [s, r].map(|x| {
+                    let q = exact::sub(corners(mesh, x / 3)[(x as usize + 2) % 3], ends[0]);
+                    exact::sub(q, scale(along, dot(q, along) / (long * long)))
+                });
+                let width = length(reach[0]).min(length(reach[1]));
+                let turn = dot(reach[0], reach[1]) / (length(reach[0]) * length(reach[1]));
+                if width <= 0.01 || turn <= 0.966 {
+                    continue;
+                }
+                let [a, b] = reach.map(|x| scale(x, 1.0 / length(x)));
+                let way = exact::add(a, b);
+                let p = corners(mesh, s / 3);
+                let n = exact::normal(p[0], p[1], p[2]);
+                out.push(Fold {
+                    faces: [s / 3, r / 3],
+                    ends,
+                    way: scale(way, 1.0 / length(way)),
+                    width,
+                    gap: width * length(exact::sub(a, b)),
+                    solid: dot(b, n) < 0.0,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The furthest any point of a triangle lies from the surface of `mesh` (mm, never too small, and at
+/// most `SLACK` too large). The distance to one triangle is largest at a corner, so a piece is done
+/// when one triangle of the surface is near enough to all its corners; else it is quartered.
+fn furthest(tri: [P3; 3], mesh: &Mesh, tree: &tricky3d_lib::repair::bvh::Bvh) -> f64 {
+    use tricky3d_lib::repair::bvh;
+    use tricky3d_lib::repair::exact::{add, corners, length, scale, sub};
+    const SLACK: f64 = 0.00002;
+    let to = |p: P3, t: u32| {
+        let [a, b, c] = corners(mesh, t);
+        length(sub(
+            p,
+            tricky3d_lib::analysis::compare::closest_on_triangle(p, a, b, c),
+        ))
+    };
+    let mut worst = 0.0f64;
+    let mut open = vec![(tri, 0)];
+    while let Some((q, depth)) = open.pop() {
+        let mut lower;
+        let mut upper = f64::INFINITY;
+        let mut reach = 0.001;
+        // A corner's nearest triangle is known once the box reaches as far as that is.
+        loop {
+            let mut b = bvh::EMPTY;
+            q.iter().for_each(|&p| bvh::include(&mut b, p));
+            b[0].iter_mut().for_each(|x| *x -= reach);
+            b[1].iter_mut().for_each(|x| *x += reach);
+            let mut nearest = [f64::INFINITY; 3];
+            tree.query(&b, |t| {
+                let d = q.map(|p| to(p, t));
+                upper = upper.min(d[0].max(d[1]).max(d[2]));
+                (0..3).for_each(|k| nearest[k] = nearest[k].min(d[k]));
+            });
+            lower = nearest.into_iter().fold(0.0, f64::max);
+            if lower <= reach {
+                break;
+            }
+            reach *= 4.0;
+        }
+        worst = worst.max(lower);
+        if upper <= worst + SLACK {
+            worst = worst.max(upper);
+        } else if depth == 20 {
+            worst = upper;
+        } else {
+            let m = [0, 1, 2].map(|k| scale(add(q[k], q[(k + 1) % 3]), 0.5));
+            open.extend(
+                [
+                    [q[0], m[0], m[2]],
+                    [m[0], q[1], m[1]],
+                    [m[2], m[1], q[2]],
+                    m,
+                ]
+                .map(|s| (s, depth + 1)),
+            );
+        }
+    }
+    worst
+}
+
+/// Every fold of `mesh` with its size, how far its two faces go from the surface of `input` (mm), and
+/// whether `input` had it: folds there, reaching the same way, run within 0.01 mm of its whole edge.
+fn measured_folds(input: &Mesh, mesh: &Mesh) -> Value {
+    use rayon::prelude::*;
+    use tricky3d_lib::repair::bvh::{self, Bvh};
+    use tricky3d_lib::repair::exact::{add, corners, dot, length, scale, sub};
+    let started = Instant::now();
+    let before = folds(input);
+    let old_tree = Bvh::new(
+        &(before.iter())
+            .map(|f| {
+                let mut b = bvh::EMPTY;
+                f.ends.iter().for_each(|&p| bvh::include(&mut b, p));
+                b
+            })
+            .collect::<Vec<_>>(),
+    );
+    let tree = Bvh::new(&bvh::triangle_boxes(input));
+    const SAME: f64 = 0.01;
+    let had = |p: P3, way: P3| {
+        let mut hit = false;
+        old_tree.query(&[p.map(|x| x - SAME), p.map(|x| x + SAME)], |i| {
+            let f = &before[i as usize];
+            let along = sub(f.ends[1], f.ends[0]);
+            let s = (dot(sub(p, f.ends[0]), along) / dot(along, along)).clamp(0.0, 1.0);
+            let off = length(sub(p, add(f.ends[0], scale(along, s))));
+            hit = hit || (off <= SAME && dot(way, f.way) > 0.9);
+        });
+        hit
+    };
+    let found: Vec<Value> = folds(mesh)
+        .par_iter()
+        .map(|f| {
+            let [a, b] = f.ends;
+            let far = f.faces.map(|t| furthest(corners(mesh, t), input, &tree));
+            let old = (0..=20).all(|i| had(add(a, scale(sub(b, a), i as f64 / 20.0)), f.way));
+            let middle = scale(add(a, b), 0.5).map(|x| (x * 1000.0).round() / 1000.0);
+            json!({
+                "at": middle, "long": length(sub(b, a)), "width": f.width, "gap": f.gap,
+                "solid": f.solid, "old": old, "far": far[0].max(far[1]),
+            })
+        })
+        .collect();
+    json!({
+        "before": before.len(), "folds": found, "seconds": started.elapsed().as_secs_f64(),
+    })
+}
+
 /// What the corpus run checks of a result: closed, oriented, crossing pairs, shells of a single
 /// triangle, shells.
 fn result_check(mesh: &Mesh) -> Value {
@@ -799,6 +1144,7 @@ fn extended_repair_report() {
     line(
         json!({ "stage": "imported", "triangles": input.triangle_count(), "status": before, "at": started.elapsed().as_secs_f64() }),
     );
+    line(json!({ "spikes": "input", "found": spikes(&input, None) }));
     let script = builtin_script(EXTENDED_ID).unwrap();
     let request = run_request(1, &script.name, json!(script.actions), &input);
     let mut last = String::new();
@@ -831,12 +1177,18 @@ fn extended_repair_report() {
     let mut check = result_check(&result);
     check["seconds"] = json!(seconds);
     check["trianglesIn"] = json!(input.triangle_count());
+    // The shape check: a clean result that lost a part of the model still has to show up.
+    check["shapeAlarm"] = json!(answer.meta["shape"]["alarming"] == true);
+    check["shape"] = answer.meta["shape"]["summary"].clone();
     check["reports"] = json!(
         reports
             .iter()
             .map(|r| json!({ "action": r["action"], "changed": r["changed"], "ms": r["millis"], "message": r["message"], "warnings": r["warnings"] }))
             .collect::<Vec<_>>()
     );
+    line(json!({ "spikes": "result", "found": spikes(&result, Some(&input)) }));
+    line(measured_folds(&input, &result));
+    check["places"] = answer.meta["shape"]["places"].clone();
     let ok = check["ok"] == true;
     line(json!({ "result": check }));
     if let Ok(path) = std::env::var("TRICKY3D_OUT") {

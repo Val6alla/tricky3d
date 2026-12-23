@@ -37,6 +37,11 @@
 //! manages, the mesh stays as it was. Crossings that continue ones the input already had do not
 //! count.
 //!
+//! On a closed, oriented mesh without a selection, faces no fix may change are then mended by the
+//! wrap's tools (`wrap::mend_flat`): a neck thinner than the tolerance is pinched off, or the spot
+//! is cut out and filled anew, within 0.02 mm of the surface. Blades that the fixes made
+//! (`wrap::tidy_blades`) are trimmed; those the mesh came with stay.
+//!
 //! The mesh is edited in place as triangles with a twin per side (the side across the same edge,
 //! running the other way), so a vertex's fan is a walk from side to side and every check and change
 //! touches only the triangles round the corners involved.
@@ -106,11 +111,35 @@ pub fn run(
 ) -> RepairResult<Outcome> {
     let tolerance = effective_degenerate_tolerance(params);
     let only = (!selection.is_empty()).then_some(selection);
-    let w = if only.is_some() {
+    let mut w = if only.is_some() {
         work(mesh, tolerance, only, control)?
     } else {
         settled(mesh, tolerance, control)?
     };
+    if only.is_none() && w.changed && closed(&w.mesh) {
+        if w.left() > 0 {
+            control.stage("Mending the degenerate faces left");
+            let flat = super::status::degenerate_triangles(&w.mesh, tolerance);
+            if let Some((mended, map)) =
+                super::wrap::mend_flat(&w.mesh, mesh, &flat, tolerance, control)?
+            {
+                w.replace(mended, map);
+            }
+        }
+        // Spikes the fixes made go; those the mesh came with are not this action's.
+        if let Some((better, map)) = super::wrap::tidy_blades(&w.mesh, mesh, true, control)? {
+            w.replace(better, map);
+        }
+        // What is left now, and a second run's fixes made already.
+        let next = settled(&w.mesh, tolerance, control)?;
+        w = Work {
+            origin: super::compose_origin(&w.origin, &next.origin),
+            changed: true,
+            found: w.found,
+            removed: w.removed + next.removed,
+            ..next
+        };
+    }
     let mut warnings = Vec::new();
     let left = Concern::Degenerate(tolerance);
     if w.bound > 0 {
@@ -169,6 +198,13 @@ pub fn run(
         select: None,
         concerns,
     })
+}
+
+/// True when every edge has two sides that run opposite ways.
+fn closed(mesh: &Mesh) -> bool {
+    let edges = Edges::new(mesh);
+    (0..edges.len() as u32)
+        .all(|e| edges.degree(e) == 2 && super::topology::is_consistent(mesh, &edges, e))
 }
 
 /// A collapse pass's result.
@@ -351,6 +387,13 @@ struct Work {
 }
 
 impl Work {
+    /// A further step's mesh, and its map from this one's triangles.
+    fn replace(&mut self, mesh: Mesh, map: Vec<u32>) {
+        self.origin = super::compose_origin(&self.origin, &Origin::Map(map));
+        self.mesh = mesh;
+        self.changed = true;
+    }
+
     fn left(&self) -> usize {
         self.bound + self.tangled + self.stuck + self.crossing
     }
@@ -2522,6 +2565,43 @@ mod tests {
             out.warnings,
             vec!["2 degenerate faces were left because fixing them would tear or fold the mesh."]
         );
+    }
+
+    #[test]
+    fn a_neck_thinner_than_the_tolerance_is_pinched_off() {
+        // Two bodies joined by a neck 2 mm long and 0.0001 mm wide: its short edge can't collapse
+        // while both hang on it.
+        let ring = |p: [[f32; 3]; 9]| -> Mesh {
+            let mut faces = vec![0, 2, 1, 6, 7, 8];
+            for low in [0, 3] {
+                for i in 0..3 {
+                    let (a, b) = (low + i, low + (i + 1) % 3);
+                    faces.extend([a, b, b + 3, a, b + 3, a + 3]);
+                }
+            }
+            mesh(&p.concat(), &faces)
+        };
+        let wide = |z: f32| [[-3.0, -3.0, z], [4.0, -3.0, z], [0.0, 5.0, z]];
+        let [d0, d1, d2] = wide(-5.0);
+        let [u0, u1, u2] = wide(5.0);
+        let (n0, n1, n2) = ([0.0, 0.0, 0.0], [0.0001, 0.0, 0.0], [0.0, 2.0, 0.0]);
+        let neck = ring([d0, d1, d2, n0, n1, n2, u0, u1, u2]);
+        let volume = crate::mesh::stats(&neck).volume;
+        assert!(volume > 0.0);
+        let tolerance = default_tolerance(&neck);
+        let flat = degenerate_triangles(&neck, tolerance);
+        assert_eq!(flat.len(), 2);
+        assert!(!pass(&neck, tolerance).changed, "no fix reaches the neck");
+        let (out, map) =
+            silent(|c| super::super::wrap::mend_flat(&neck, &neck, &flat, tolerance, c))
+                .unwrap()
+                .expect("the neck goes");
+        assert_eq!(map.len(), out.triangle_count());
+        assert!(degenerate_triangles(&out, tolerance).is_empty());
+        assert!(closed(&out));
+        assert!((crate::mesh::stats(&out).volume - volume).abs() < 0.01);
+        let crossings = silent(|c| super::super::tritri::intersecting_pairs(&out, c)).unwrap();
+        assert!(crossings.is_empty());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Remove double triangles: delete triangles that repeat another triangle's three corners, in any
 //! order or orientation. The first of each group stays. With a selection, only selected copies go.
 
-use super::topology::keep_triangles;
+use super::topology::{Edges, NONE, keep_triangles, side_ends};
 use super::{Control, Origin, Outcome, RepairResult, silent};
 use crate::mesh::{Mesh, Welder, fmt_count};
 
@@ -16,7 +16,8 @@ const CHECK_EVERY: usize = 1 << 16;
 /// vertices only removed triangles used are dropped.
 pub fn run(mesh: &Mesh, selection: &[u32], control: &mut Control) -> RepairResult<Outcome> {
     control.check()?;
-    let first = first_copies(mesh, control)?;
+    let mut first = first_copies(mesh, control)?;
+    keep_closed_flaps(mesh, &mut first);
     control.progress(0.8);
     let keep: Vec<bool> = match selected_mask(mesh, selection) {
         None => first
@@ -66,6 +67,38 @@ pub fn run(mesh: &Mesh, selection: &[u32], control: &mut Control) -> RepairResul
         select: None,
         concerns: Vec::new(),
     })
+}
+
+/// Takes out of `first` the copies that close a flap of one triangle: two triangles back to back,
+/// each edge theirs alone, that hang on the rest by a corner. Close all holes makes them of loose
+/// triangles, and without its back the flap would be a hole again.
+fn keep_closed_flaps(mesh: &Mesh, first: &mut [u32]) {
+    if first.iter().enumerate().all(|(t, &f)| f as usize == t) {
+        return;
+    }
+    let same = first_at_position(mesh);
+    let mut used = vec![0u32; same.len()];
+    for &v in &mesh.indices {
+        used[same[v as usize] as usize] += 1;
+    }
+    let edges = Edges::new(mesh);
+    let tris = mesh.indices.as_chunks::<3>().0;
+    for t in 0..first.len() {
+        let f = first[t] as usize;
+        if f == t {
+            continue;
+        }
+        let alone = (0..3).all(|k| {
+            let side = (3 * t + k) as u32;
+            let twin = edges.twin(side);
+            twin != NONE
+                && twin as usize / 3 == f
+                && side_ends(mesh, side).0 != side_ends(mesh, twin).0
+        });
+        if alone && tris[t].iter().any(|&v| used[same[v as usize] as usize] > 2) {
+            first[t] = t as u32;
+        }
+    }
 }
 
 /// The mesh without double triangles (first of each group kept, triangle order kept), its origin
@@ -216,6 +249,21 @@ mod tests {
     fn closed_and_oriented(mesh: &Mesh) -> bool {
         let s = stats(mesh);
         s.open_edges == 0 && s.non_manifold_edges == 0 && s.volume > 0.0
+    }
+
+    #[test]
+    fn a_flap_closed_by_its_own_back_stays_closed() {
+        // A loose triangle hanging on the cube by a corner, with the back Close all holes gave it.
+        let mut m = cube();
+        m.positions.extend([-5.0, 0.0, 0.0, 0.0, -5.0, 0.0]);
+        let corner = (0..8).find(|&v| m.point(v) == [0.0; 3]).unwrap();
+        m.indices.extend([corner, 8, 9, corner, 9, 8]);
+        assert!(!remove(&m, &[]).changed);
+        // On its own it is a plate like any other.
+        m.positions.extend([-5.0, -5.0, 0.0]);
+        let n = m.indices.len();
+        m.indices[n - 6..].copy_from_slice(&[10, 8, 9, 10, 9, 8]);
+        assert!(remove(&m, &[]).changed);
     }
 
     #[test]

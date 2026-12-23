@@ -231,7 +231,8 @@ impl Solid {
         Ok(if sp < 0 { 1 } else { -1 })
     }
 
-    /// How many of `containers` (shell ids, marked in `container`) hold `shell`: rays from several
+    /// The sum of `turn` over those of `containers` (shell ids, marked in `container`) that hold
+    /// `shell`: rays from several
     /// of its vertices all cross the container an odd number of times. A start that lies on a
     /// container decides nothing and is skipped, so a cavity touching its container still counts;
     /// a shell that crosses into another, with vertices on both sides, does not. `odd` and `seen`
@@ -242,12 +243,13 @@ impl Solid {
         mesh: &Mesh,
         shell: &[u32],
         containers: &[usize],
+        turn: &[i32],
         container: &[bool],
         shell_of: &[u32],
         reach: &Aabb,
         odd: &mut [bool],
         seen: &mut [u8],
-    ) -> u32 {
+    ) -> i32 {
         const INSIDE: u8 = 1;
         const OUTSIDE: u8 = 2;
         let skip = |t: u32| !container[shell_of[t as usize] as usize];
@@ -275,7 +277,11 @@ impl Solid {
                 }
             }
         }
-        containers.iter().filter(|&&c| seen[c] == INSIDE).count() as u32
+        containers
+            .iter()
+            .filter(|&&c| seen[c] == INSIDE)
+            .map(|&c| turn[c])
+            .sum()
     }
 }
 
@@ -367,7 +373,20 @@ pub fn nesting_depths(
     shells: &[Vec<u32>],
     control: &mut Control,
 ) -> RepairResult<Vec<u32>> {
-    let mut depths = vec![0u32; shells.len()];
+    let ones = vec![1; shells.len()];
+    let depths = nesting_windings(mesh, shells, &ones, control)?;
+    Ok(depths.into_iter().map(|d| d as u32).collect())
+}
+
+/// `nesting_depths` with each container counted as its `turn`: with 1 for shells facing out and -1
+/// for those facing in, the winding number of the others where each shell lies.
+pub(super) fn nesting_windings(
+    mesh: &Mesh,
+    shells: &[Vec<u32>],
+    turn: &[i32],
+    control: &mut Control,
+) -> RepairResult<Vec<i32>> {
+    let mut depths = vec![0i32; shells.len()];
     if shells.len() < 2 {
         return Ok(depths);
     }
@@ -433,7 +452,7 @@ pub fn nesting_depths(
             bvh::grow(&mut reach, &boxes[c]);
         }
         depths[s] = solid.containing(
-            mesh, shell, &found, &container, &shell_of, &reach, &mut odd, &mut seen,
+            mesh, shell, &found, turn, &container, &shell_of, &reach, &mut odd, &mut seen,
         );
         for &c in &found {
             container[c] = false;

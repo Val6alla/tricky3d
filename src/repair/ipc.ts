@@ -18,6 +18,7 @@ import type {
   RepairStatus,
   RunResult,
   ScriptStep,
+  ShapeCheck,
   ShellRow,
   StoredScripts,
 } from "./types";
@@ -42,6 +43,8 @@ export interface RunOptions {
   selection: Uint32Array;
   /** Also compute the Status tab's numbers and highlights for the result. */
   withStatus: boolean;
+  /** Compare the result's shape with `mesh` (a script; Rust always does it for Wrap). */
+  checkShape?: boolean;
   onProgress?: (p: RepairProgress) => void;
 }
 
@@ -50,6 +53,7 @@ interface RunMeta {
   selected?: boolean;
   reports?: ActionReport[];
   status?: RepairStatus | null;
+  shape?: Omit<ShapeCheck, "codes"> | null;
   warnings?: string[];
 }
 
@@ -63,7 +67,7 @@ interface RunInfo {
  * with Rust's sentence for any other failure. A changed result's stats and problem edges go into meshCache.
  */
 export async function runRepair(mesh: MeshData, steps: ScriptStep[], opts: RunOptions): Promise<RunResult> {
-  const { job, label, selection, withStatus, onProgress } = opts;
+  const { job, label, selection, withStatus, checkShape = false, onProgress } = opts;
   // Listening starts before the run so no early progress event is missed.
   const unlisten = onProgress
     ? await listen<RepairProgress>(PROGRESS_EVENT, (event) => {
@@ -71,7 +75,7 @@ export async function runRepair(mesh: MeshData, steps: ScriptStep[], opts: RunOp
       })
     : null;
   try {
-    const request = encodeBundle({ job, label, actions: steps, withStatus }, [
+    const request = encodeBundle({ job, label, actions: steps, withStatus, checkShape }, [
       { info: {}, positions: mesh.positions, indices: mesh.indices, extra: { selection } },
     ]);
     return runResult(mesh, await invoke<ArrayBuffer>("repair_run", request));
@@ -114,6 +118,7 @@ function runResult(input: MeshData, buffer: ArrayBuffer): RunResult {
     status,
     highlights,
     intersecting: u32(extra, "intersecting"),
+    shape: meta.shape ? { ...meta.shape, codes: u32(extra, "shapeCodes") ?? new Uint32Array(0) } : null,
     warnings: meta.warnings ?? [],
   };
 }

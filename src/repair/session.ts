@@ -56,6 +56,7 @@ import type {
   RunResult,
   ScriptStep,
   SelectTool,
+  ShapeCheck,
 } from "./types";
 import { CLOSE_LABEL_FIRST, isLabelOpen } from "../label/session";
 import { nextJob } from "../jobs";
@@ -69,6 +70,9 @@ export const SELECT_TRIANGLES_FIRST = "Select triangles first.";
 /** The question closeRepair asks when the working copy changed, and its buttons. */
 export const DISCARD_QUESTION = "Discard repair changes?";
 export const DISCARD_LABEL = "Discard";
+/** The question requestApply asks when a run's shape check failed, and its button. */
+export const CHANGED_QUESTION = "Apply the repair anyway?";
+export const APPLY_LABEL = "Apply anyway";
 
 const repair = () => useRepair.getState();
 const session = () => useRepair.getState().session;
@@ -78,6 +82,8 @@ const setSession = (next: RepairSession) => useRepair.setState({ session: next }
 let tabBefore: TabId | null = null;
 /** Statuses computed for working copies, so undo and redo show them again without a run. */
 const statuses = new WeakMap<MeshData, { status: RepairStatus; highlights: Highlights | null }>();
+/** The shape checks of the working copies that scripts and Wrap made. */
+const shapes = new WeakMap<MeshData, ShapeCheck>();
 
 // ---------------------------------------------------------------------------------------------
 // Entering and leaving
@@ -164,6 +170,7 @@ export function enterRepair(partId: string): void {
     status: known?.status ?? null,
     highlights: known?.highlights ?? null,
     intersecting: null,
+    shape: null,
     lastRun: null,
     hiddenTriangles: null,
   });
@@ -216,10 +223,27 @@ export function workingCopyChanged(current: Pick<RepairSession, "mesh" | "initia
   return !sameMesh(current.mesh, current.initialMesh);
 }
 
-/** Apply repair (ribbon and panel button): opens the Apply dialog. Does nothing while a run is going. */
+/** The failed shape checks of the runs that led to the working copy, oldest first (later edits do not clear them). */
+export function failedChecks(current: Pick<RepairSession, "mesh" | "past">): ShapeCheck[] {
+  return [...current.past.map((s) => s.mesh), current.mesh].flatMap((mesh) => shapes.get(mesh) ?? []).filter((s) => s.alarming);
+}
+
+/**
+ * Apply repair (ribbon and panel button): opens the Apply dialog, after a question when a run changed more of the part
+ * than its damage explains. Does nothing while a run is going.
+ */
 export function requestApply(): void {
-  if (!isRepairing() || repair().busy) return;
-  useUi.getState().openDialog({ kind: "repair-apply" });
+  const current = session();
+  if (!current || repair().busy) return;
+  const open = () => useUi.getState().openDialog({ kind: "repair-apply" });
+  const failed = failedChecks(current);
+  if (failed.length === 0) {
+    open();
+    return;
+  }
+  void ask(`${failed.map((s) => s.summary[0]).join("\n")}\n\n${CHANGED_QUESTION}`, "Apply repair", APPLY_LABEL).then((yes) => {
+    if (yes && session()?.mesh === current.mesh && !repair().busy) open();
+  });
 }
 
 /**
@@ -259,26 +283,25 @@ export function applyRepair(mode: ApplyMode): void {
   leave();
 }
 
-/** True when the message box's answer means Discard (the custom button's label, or a platform's plain Ok). */
-export function isDiscard(answer: string): boolean {
-  return answer === DISCARD_LABEL || answer === "Ok";
+/** True when the message box's answer means `yes` (the custom button's label, or a platform's plain Ok). */
+export function isDiscard(answer: string, yes = DISCARD_LABEL): boolean {
+  return answer === yes || answer === "Ok";
 }
 
-async function askDiscard(): Promise<boolean> {
+/** Asks `question` in a warning box; true for its `yes` button. */
+async function ask(question: string, title: string, yes: string): Promise<boolean> {
   // Plain browser (development): no native dialog.
-  if (!isTauri()) return window.confirm(DISCARD_QUESTION);
+  if (!isTauri()) return window.confirm(question);
   try {
-    const answer = await message(DISCARD_QUESTION, {
-      title: "Close repair",
-      kind: "warning",
-      buttons: { ok: DISCARD_LABEL, cancel: "Cancel" },
-    });
-    return isDiscard(answer);
+    const answer = await message(question, { title, kind: "warning", buttons: { ok: yes, cancel: "Cancel" } });
+    return isDiscard(answer, yes);
   } catch (err) {
     toast(errorMessage(err, "Could not ask about the repair changes"), "error");
     return false;
   }
 }
+
+const askDiscard = () => ask(DISCARD_QUESTION, "Close repair", DISCARD_LABEL);
 
 /**
  * Close repair: leaves repair mode without applying. Asks "Discard repair changes?" first when the working copy
@@ -310,7 +333,7 @@ interface RunRequest {
   clearSelection: boolean;
   /** Toast the run's summary (not for a status update). */
   announce: boolean;
-  /** Keep the reports for the Repair scripts tab's Last run section. */
+  /** A script: keep the reports for the Repair scripts tab's Last run section, and check the shape. */
   lastRun: boolean;
 }
 
@@ -342,6 +365,8 @@ function withResult(now: RepairSession, started: Uint8Array, result: RunResult, 
   if (result.status) statuses.set(result.mesh, { status: result.status, highlights: result.highlights });
   const triangles = triangleCount(result.mesh);
   if (result.changed) {
+    if (result.shape) shapes.set(result.mesh, result.shape);
+    next.shape = result.shape ?? null;
     next.past = pushStep(now.past, { label: request.label, mesh: now.mesh, selection: started }, [result.mesh, now.initialMesh]);
     next.future = [];
     next.mesh = result.mesh;
@@ -433,6 +458,7 @@ async function run(request: RunRequest): Promise<RunResult | null> {
       label: request.label,
       selection: request.selection,
       withStatus: request.withStatus,
+      checkShape: request.lastRun,
       onProgress: (p) => onProgress(job, p),
     });
     const now = session();
@@ -442,6 +468,7 @@ async function run(request: RunRequest): Promise<RunResult | null> {
     setSession(withResult(now, started.selection, result, request));
     if (request.announce) toast(runSummary(request.label, result.reports));
     for (const w of runWarnings(result.reports, result.warnings)) toast(w, "warn");
+    if (result.shape?.alarming) toast(result.shape.summary[0], "warn");
     return result;
   } catch (err) {
     if (err !== CANCELLED && repair().busy?.job === job) toast(errorMessage(err, `Could not run ${request.label}`), "error");
@@ -610,6 +637,7 @@ function show(current: RepairSession, move: HistoryMove) {
     status: known?.status ?? null,
     highlights: known?.highlights ?? null,
     intersecting: null,
+    shape: shapes.get(move.target.mesh) ?? null,
     hiddenTriangles: move.target.mesh === current.mesh ? current.hiddenTriangles : null,
   });
   if (!known && repair().autoUpdate) void refreshStatus();

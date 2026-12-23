@@ -11,6 +11,7 @@ import { loadScripts } from "../scripts";
 import { requestApply } from "../session";
 import { useRepair, type RepairTab } from "../store";
 import { ActionsTab } from "./ActionsTab";
+import { ChangedAreas } from "./ChangedAreas";
 import { ScriptsTab } from "./ScriptsTab";
 import { ShellsTab } from "./ShellsTab";
 import { StatusTab } from "./StatusTab";
@@ -122,6 +123,7 @@ export function RepairPanel() {
             </button>
           ))}
         </div>
+        <ChangedAreas />
         {REPAIR_TABS.filter((t) => shown.has(t.id)).map((t) => (
           <div
             key={t.id}

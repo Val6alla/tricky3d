@@ -37,6 +37,8 @@ export interface RepairState {
   view: ViewSettings;
   /** Shells tab: clicking a row selects that shell's triangles. */
   shellsAutoSelect: boolean;
+  /** Colour and list what the last script or Wrap changed. */
+  showChanged: boolean;
 
   /** Picks a select tool, which ends Move nodes or Cut surfaces. */
   setSelectTool(tool: SelectTool): void;
@@ -48,6 +50,7 @@ export interface RepairState {
   /** Changes some View tab settings, keeping the others. */
   setView(patch: Partial<ViewSettings>): void;
   setShellsAutoSelect(on: boolean): void;
+  setShowChanged(on: boolean): void;
   setEditingScriptId(id: string | null): void;
 }
 
@@ -65,6 +68,7 @@ export const useRepair = create<RepairState>()((set) => ({
   highlight: DEFAULT_HIGHLIGHT,
   view: DEFAULT_VIEW,
   shellsAutoSelect: true,
+  showChanged: false,
 
   setSelectTool(selectTool) {
     set({ selectTool, editTool: null });
@@ -86,6 +90,9 @@ export const useRepair = create<RepairState>()((set) => ({
   },
   setShellsAutoSelect(shellsAutoSelect) {
     set({ shellsAutoSelect });
+  },
+  setShowChanged(showChanged) {
+    set({ showChanged });
   },
   setEditingScriptId(editingScriptId) {
     set({ editingScriptId });

@@ -1,0 +1,7 @@
+# Keeps a developer's PC usable while Cargo works. Environment variables win over both limits, so
+# CI (.github/workflows/ci.yml) sets its own: CARGO_BUILD_JOBS and RUST_TEST_THREADS.
+[build]
+jobs = 3
+
+[env]
+RUST_TEST_THREADS = "2"
