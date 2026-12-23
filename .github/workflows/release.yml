@@ -168,8 +168,9 @@ jobs:
       - name: Install Rust
         shell: bash
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          # Fixed version: a newer Rust's new clippy rules would fail code that did not change.
+          rustup toolchain install 1.99.0 --profile minimal
+          rustup default 1.99.0
           rustup target add ${{ matrix.rust-targets }}
 
       - uses: Swatinem/rust-cache@v2.9.2
