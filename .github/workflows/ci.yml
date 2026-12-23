@@ -50,7 +50,8 @@ jobs:
       matrix:
         # macOS minutes cost ten times as much, so macOS runs only for pull requests into main, for
         # pushes to main and for releases. Other branch pushes check Windows and Linux.
-        os: ${{ fromJSON((inputs.macos || github.ref == 'refs/heads/main' || github.base_ref == 'main') && '["macos-latest", "windows-latest", "ubuntu-22.04"]' || '["windows-latest", "ubuntu-22.04"]') }}
+        # Intel Macs: GitHub is short of arm64 ones and cancels jobs that wait for them.
+        os: ${{ fromJSON((inputs.macos || github.ref == 'refs/heads/main' || github.base_ref == 'main') && '["macos-15-intel", "windows-latest", "ubuntu-22.04"]' || '["windows-latest", "ubuntu-22.04"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7.0.1

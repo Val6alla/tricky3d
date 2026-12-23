@@ -126,7 +126,8 @@ jobs:
       matrix:
         include:
           - name: macOS universal
-            os: macos-latest
+            # Intel Macs: GitHub is short of arm64 ones and cancels jobs that wait for them.
+            os: macos-15-intel
             # One app for Apple Silicon and Intel Macs: Tauri builds both and joins them.
             rust-targets: aarch64-apple-darwin x86_64-apple-darwin
             args: --target universal-apple-darwin --bundles dmg
