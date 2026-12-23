@@ -769,7 +769,7 @@ mod tests {
         assert_sound(&out);
         assert_eq!(stats(&out).shells, 2);
         let xs = out.positions.as_chunks::<3>().0.iter().map(|p| p[0]);
-        assert!(xs.into_iter().all(|x| x < 3.0 || x > 9.0));
+        assert!(xs.into_iter().all(|x| !(3.0..=9.0).contains(&x)));
     }
 
     /// A wall a fifth of a cell thick, tilted, is kept whole, its faces where they were.
