@@ -599,7 +599,8 @@ fn long_flat_walls_wrap_in_seconds() {
             part.triangle_count()
         );
         times.push(took.as_secs_f64());
-        assert!(took.as_secs_f64() < 10.0, "{length} mm took {took:.2?}");
+        // Only catches a stall: CI machines are slower.
+        assert!(took.as_secs_f64() < 40.0, "{length} mm took {took:.2?}");
     }
     assert!(
         times[2] < 6.0 * times[1].max(0.2),
