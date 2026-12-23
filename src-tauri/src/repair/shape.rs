@@ -12,9 +12,13 @@
 //!   pieces, which a repair removes. Next to a hole's rim a loss belongs to the damage: loose ends
 //!   round a tear.
 //!
+//! It also looks for pieces that came loose: shells of the result that lie on a shell of the part
+//! which mostly went into another one.
+//!
 //! Zero-thickness plates, filled cavities and filled air pockets all count as lost surface: air
 //! touched them.
 
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::Ordering;
 
 use serde::Serialize;
@@ -23,7 +27,7 @@ use super::arrangement::par_chunks;
 use super::bvh::{self, Aabb, Bvh};
 use super::exact::{self, P3, add, dot, scale, sub};
 use super::levelset::segment_hit;
-use super::topology::Edges;
+use super::topology::{Edges, Link, components};
 use super::{Control, RepairResult, doubles, flipped};
 use crate::analysis::compare::closest_on_triangle;
 use crate::mesh::{self, Mesh, fmt_count};
@@ -79,6 +83,16 @@ pub struct Place {
     pub bounds: Aabb,
 }
 
+/// A shell of the result that was joined to the rest of the part.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Loose {
+    /// mm³.
+    pub volume: f64,
+    /// [min, max] corners, mm.
+    pub bounds: Aabb,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Shape {
@@ -94,7 +108,9 @@ pub struct Shape {
     /// What the damage does not explain first, the largest first; at most `MOST_PLACES`.
     pub places: Vec<Place>,
     pub place_count: usize,
-    /// More changed than the damage explains.
+    /// Pieces that came loose, the largest first.
+    pub loose: Vec<Loose>,
+    /// More changed than the damage explains, or a piece came loose.
     pub alarming: bool,
     /// One or two sentences for the repair panel.
     pub summary: Vec<String>,
@@ -156,6 +172,15 @@ pub fn check(before: &Mesh, after: &Mesh, control: &mut Control) -> RepairResult
     };
     let (was, is) = (mesh::stats(&part.mesh), mesh::stats(after));
     let (lost, new) = (total(Kind::Lost), total(Kind::New));
+    let loose = match is.shells {
+        0 | 1 => Vec::new(),
+        _ => came_loose(&part, &result, &mut control.sub(0.95, 1.0))?,
+    };
+    let much = lost > MOST_SHARE * was.area
+        || new > MOST_SHARE * is.area
+        || places
+            .iter()
+            .any(|p| p.kind.unexplained() && p.area > MOST_PLACE);
     let mut shape = Shape {
         lost,
         new,
@@ -164,24 +189,21 @@ pub fn check(before: &Mesh, after: &Mesh, control: &mut Control) -> RepairResult
         volume: [was.volume, is.volume],
         area: [was.area, is.area],
         shells: [was.shells, is.shells],
-        alarming: lost > MOST_SHARE * was.area
-            || new > MOST_SHARE * is.area
-            || places
-                .iter()
-                .any(|p| p.kind.unexplained() && p.area > MOST_PLACE),
+        alarming: much || !loose.is_empty(),
+        loose,
         place_count: places.len(),
         summary: Vec::new(),
         places,
         codes,
     };
     shape.places.truncate(MOST_PLACES);
-    shape.summary = summary(&shape);
+    shape.summary = summary(&shape, much);
     control.check()?;
     control.progress(1.0);
     Ok(shape)
 }
 
-fn summary(s: &Shape) -> Vec<String> {
+fn summary(s: &Shape, much: bool) -> Vec<String> {
     let part = |x: f64, whole: f64, what: &str| {
         let share = 100.0 * x / whole.max(f64::MIN_POSITIVE);
         (x >= 0.005).then(|| format!("{x:.2} mm² {what} ({share:.2}%)"))
@@ -197,7 +219,7 @@ fn summary(s: &Shape) -> Vec<String> {
     .collect();
     let first = if parts.is_empty() {
         format!("The shape was kept: nothing moved more than {TOLERANCE} mm.")
-    } else if s.alarming {
+    } else if much {
         format!(
             "More changed than the damage explains: {}.",
             parts.join(", ")
@@ -210,19 +232,165 @@ fn summary(s: &Shape) -> Vec<String> {
     } else {
         ""
     };
-    vec![
-        first,
-        format!(
-            "Volume {:.2} mm³ (before{counted}: {:.2}), area {:.2} mm² (before: {:.2}), shells {} \
+    // The panel shows the first line as the warning.
+    let loose = loose_note(&s.loose);
+    let mut out = match (loose, much) {
+        (Some(note), true) => vec![format!("{note} {first}")],
+        (Some(note), false) => vec![note, first],
+        (None, _) => vec![first],
+    };
+    out.push(format!(
+        "Volume {:.2} mm³ (before{counted}: {:.2}), area {:.2} mm² (before: {:.2}), shells {} \
              (before: {}).",
-            s.volume[1],
-            s.volume[0],
-            s.area[1],
-            s.area[0],
-            fmt_count(s.shells[1]),
-            fmt_count(s.shells[0]),
+        s.volume[1],
+        s.volume[0],
+        s.area[1],
+        s.area[0],
+        fmt_count(s.shells[1]),
+        fmt_count(s.shells[0]),
+    ));
+    out
+}
+
+/// The warning about pieces that came loose, with the size and the middle of the largest three.
+fn loose_note(loose: &[Loose]) -> Option<String> {
+    let one = |l: &Loose| {
+        let [lo, hi] = l.bounds;
+        let size = [0, 1, 2]
+            .map(|k| format!("{:.2}", hi[k] - lo[k]))
+            .join(" × ");
+        let mid = [0, 1, 2].map(|k| format!("{:.2}", (lo[k] + hi[k]) / 2.0));
+        format!("{size} mm at ({})", mid.join(", "))
+    };
+    let listed: Vec<String> = loose.iter().take(3).map(one).collect();
+    let more = match loose.len() - listed.len() {
+        0 => String::new(),
+        n => format!(" and {} more", fmt_count(n as u64)),
+    };
+    let (what, why) = match loose.len() {
+        0 => return None,
+        1 => (
+            "A piece that was joined to the part came loose".into(),
+            "Its joint in the original was too thin to keep: thicken its feet in the model.",
         ),
-    ]
+        n => (
+            format!(
+                "{} pieces that were joined to the part came loose",
+                fmt_count(n as u64)
+            ),
+            "Their joints in the original were too thin to keep: thicken their feet in the model.",
+        ),
+    };
+    Some(format!("{what}: {}{more}. {why}", listed.join("; ")))
+}
+
+/// Faces looked at to tell which shells a shell lies on, half of them its largest, and the least
+/// share of their area that counts.
+const SHELL_SAMPLES: usize = 2000;
+const SHELL_SHARE: f64 = 0.05;
+
+/// The shells of a surface: per face its shell, and per shell its faces, volume (mm³) and box.
+struct Pieces<'s> {
+    surface: &'s Surface,
+    of: Vec<u32>,
+    faces: Vec<Vec<u32>>,
+    volume: Vec<f64>,
+    bounds: Vec<Aabb>,
+}
+
+impl Pieces<'_> {
+    fn new(surface: &Surface) -> Pieces<'_> {
+        let mesh = &surface.mesh;
+        let (of, count) = components(mesh, &Edges::new(mesh), Link::Shell);
+        let mut faces = vec![Vec::new(); count];
+        for (t, &s) in of.iter().enumerate() {
+            faces[s as usize].push(t as u32);
+        }
+        let (volume, bounds) = faces
+            .iter()
+            .map(|list| {
+                let origin = exact::corners(mesh, list[0])[0];
+                let (mut volume, mut bounds) = (0.0, bvh::EMPTY);
+                for &t in list {
+                    let c = exact::corners(mesh, t);
+                    c.iter().for_each(|&p| bvh::include(&mut bounds, p));
+                    let [a, b, c] = c.map(|p| sub(p, origin));
+                    volume += dot(a, exact::cross(b, c)) / 6.0;
+                }
+                (volume, bounds)
+            })
+            .unzip();
+        Pieces {
+            surface,
+            of,
+            faces,
+            volume,
+            bounds,
+        }
+    }
+
+    /// The shells of `to` that shell `s` lies on, with their shares of the area looked at.
+    fn lies_on(&self, s: u32, to: &Pieces) -> Vec<(u32, f64)> {
+        let corners = |t: u32| exact::corners(&self.surface.mesh, t);
+        let area = |t: u32| {
+            let [a, b, c] = corners(t);
+            exact::length(exact::cross(sub(b, a), sub(c, a)))
+        };
+        let mut list: Vec<(f64, u32)> = (self.faces[s as usize].iter())
+            .map(|&t| (area(t), t))
+            .collect();
+        let half = SHELL_SAMPLES / 2;
+        if list.len() > half {
+            list.select_nth_unstable_by(half, |x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)));
+            let mut rest = list.split_off(half);
+            rest.sort_unstable_by_key(|x| x.1);
+            list.extend(rest.iter().step_by(rest.len().div_ceil(half)));
+        }
+        let mut total = 0.0;
+        let mut on: BTreeMap<u32, f64> = BTreeMap::new();
+        for (area, t) in list {
+            let [a, b, c] = corners(t);
+            let mid = scale(add(a, add(b, c)), 1.0 / 3.0);
+            total += area;
+            if let Some((t, _)) = to.surface.within(mid, TOLERANCE * TOLERANCE) {
+                *on.entry(to.of[t as usize]).or_default() += area;
+            }
+        }
+        on.into_iter().map(|(s, a)| (s, a / total)).collect()
+    }
+}
+
+/// The closed shells of `result` that were joined to the rest: the shell of `part` they lie on most
+/// went into a bigger one too.
+fn came_loose(part: &Surface, result: &Surface, control: &mut Control) -> RepairResult<Vec<Loose>> {
+    let (is, was) = (Pieces::new(result), Pieces::new(part));
+    // Per shell of the part, the biggest shell of the result it went into.
+    let mut body: HashMap<u32, Option<u32>> = HashMap::new();
+    let mut loose = Vec::new();
+    for s in 0..is.faces.len() as u32 {
+        control.check()?;
+        let (volume, bounds) = (is.volume[s as usize], is.bounds[s as usize]);
+        // One facing in is a cavity.
+        let on = if volume > 0.0 {
+            is.lies_on(s, &was)
+        } else {
+            Vec::new()
+        };
+        let Some((from, _)) = on.into_iter().max_by(|x, y| x.1.total_cmp(&y.1)) else {
+            continue;
+        };
+        let body = *body.entry(from).or_insert_with(|| {
+            (was.lies_on(from, &is).into_iter())
+                .filter(|x| x.1 >= SHELL_SHARE)
+                .map(|x| x.0)
+                .max_by(|&x, &y| is.volume[x as usize].total_cmp(&is.volume[y as usize]))
+        });
+        if body.is_some_and(|b| is.volume[b as usize] > volume) {
+            loose.push(Loose { volume, bounds });
+        }
+    }
+    loose.sort_by(|a, b| b.volume.total_cmp(&a.volume));
+    Ok(loose)
 }
 
 /// A triangle that lies further than `TOLERANCE` from the other surface, all or in part.
@@ -488,6 +656,25 @@ mod tests {
         m
     }
 
+    /// Every face cut into four.
+    fn quartered(m: &Mesh) -> Mesh {
+        let mut weld = crate::mesh::Welder::new(m.indices.len() * 2);
+        let (mut positions, mut indices) = (Vec::new(), Vec::new());
+        for t in 0..m.triangle_count() as u32 {
+            let [a, b, c] = exact::corners(m, t);
+            let [d, e, f] = [(a, b), (b, c), (c, a)].map(|(p, q)| scale(add(p, q), 0.5));
+            for p in [a, d, f, d, b, e, f, e, c, d, e, f] {
+                let p = p.map(|x| x as f32);
+                let v = weld.vertex(p);
+                if v as usize * 3 == positions.len() {
+                    positions.extend(p);
+                }
+                indices.push(v);
+            }
+        }
+        Mesh { positions, indices }
+    }
+
     fn of(before: &Mesh, after: &Mesh) -> Shape {
         silent(|c| check(before, after, c)).unwrap()
     }
@@ -542,6 +729,40 @@ mod tests {
             "{s:?}"
         );
         assert_eq!(s.codes.iter().filter(|&&c| c == 1).count(), 12);
+    }
+
+    #[test]
+    fn a_piece_that_came_loose_is_told_with_its_size_and_place() {
+        // Two boxes that touch along an edge, and the two as one shell, a hair into each other.
+        let big = make_box([0.0; 3], [20.0; 3]);
+        let apart = concat(&[&big, &make_box([20.0, 20.0, 0.0], [23.0, 24.0, 20.0])]).unwrap();
+        let into = make_box([19.98, 19.98, 0.0], [23.0, 24.0, 20.0]);
+        let both = concat(&[&big, &into]).unwrap();
+        let joined = silent(|c| crate::repair::wrap::run(&both, &[], c))
+            .unwrap()
+            .mesh;
+        assert_eq!(mesh::stats(&joined).shells, 1);
+        assert!(of(&joined, &joined).loose.is_empty());
+        assert!(of(&apart, &apart).loose.is_empty());
+        let s = of(&joined, &apart);
+        assert!(s.alarming && s.places.is_empty());
+        assert_eq!(s.loose.len(), 1);
+        assert!((s.loose[0].volume - 240.0).abs() < 1e-9);
+        assert_eq!(
+            s.summary[0],
+            "A piece that was joined to the part came loose: 3.00 × 4.00 × 20.00 mm at (21.50, 22.00, \
+             10.00). Its joint in the original was too thin to keep: thicken its feet in the model."
+        );
+        // The piece is the small one however finely it is meshed.
+        let mut fine = make_box([20.0, 20.0, 0.0], [23.0, 24.0, 20.0]);
+        for _ in 0..4 {
+            fine = quartered(&fine);
+        }
+        let s = of(&joined, &concat(&[&big, &fine]).unwrap());
+        assert_eq!(s.loose.len(), 1);
+        assert!((s.loose[0].volume - 240.0).abs() < 1e-6);
+        // Gone altogether is lost, not loose.
+        assert!(of(&joined, &big).loose.is_empty());
     }
 
     #[test]

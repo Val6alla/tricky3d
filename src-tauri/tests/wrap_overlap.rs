@@ -494,6 +494,126 @@ fn slivers_between_coincident_layers_get_exact_winding_numbers() {
 /// surface took (the steps the progress dialog shows):
 /// `TRICKY3D_MODELS="a.stl|b.3mf" cargo test --release --test wrap_overlap -- --ignored
 /// --nocapture extended_repair_on_model_files`. The files are only read.
+/// A block standing on a plate on five tiny feet, one closed shell: each foot narrows to `neck` mm
+/// (its length and width) where it meets the plate.
+fn block_on_feet(neck: [f32; 2]) -> Mesh {
+    const FEET: [[usize; 2]; 5] = [[4, 4], [6, 4], [5, 5], [4, 6], [6, 6]];
+    const FAT: [f32; 2] = [0.3, 0.3];
+    // A level rectangle round the middle of square (i, j), counter-clockwise from above.
+    let ring = |i: usize, j: usize, [a, b]: [f32; 2], z: f32| {
+        [[-a, -b], [a, -b], [a, b], [-a, b]]
+            .map(|d| [i as f32 + d[0] / 2.0, j as f32 + d[1] / 2.0, z])
+    };
+    // The faces between two rings: facing out when `to` is above `from`, up when it is inside it on
+    // the same level, down when it is round it.
+    let between = |from: [[f32; 3]; 4], to: [[f32; 3]; 4]| {
+        [0, 1, 2, 3].map(|k| [from[k], from[(k + 1) % 4], to[(k + 1) % 4], to[k]])
+    };
+    let squares =
+        |lo: usize, hi: usize| (lo..=hi).flat_map(move |i| (lo..=hi).map(move |j| (i, j)));
+    let mut quads: Vec<[[f32; 3]; 4]> = Vec::new();
+    for (i, j) in squares(1, 9) {
+        let top = ring(i, j, [1.0; 2], 2.0);
+        if FEET.contains(&[i, j]) {
+            quads.extend(between(top, ring(i, j, neck, 2.0)));
+            quads.extend(between(ring(i, j, neck, 2.0), ring(i, j, FAT, 2.5)));
+        } else {
+            quads.push(top);
+        }
+        let [a, b, c, d] = ring(i, j, [1.0; 2], 0.0);
+        quads.push([a, d, c, b]);
+    }
+    for (i, j) in squares(4, 6) {
+        let [a, b, c, d] = ring(i, j, [1.0; 2], 2.5);
+        if FEET.contains(&[i, j]) {
+            quads.extend(between(ring(i, j, FAT, 2.5), [a, b, c, d]));
+        } else {
+            quads.push([a, d, c, b]);
+        }
+        quads.push(ring(i, j, [1.0; 2], 4.0));
+    }
+    for (lo, hi, low, high) in [(1, 9, 0.0, 2.0), (4, 6, 2.5, 4.0)] {
+        for k in lo..=hi {
+            for (i, j, side) in [(k, lo, 0), (hi, k, 1), (k, hi, 2), (lo, k, 3)] {
+                quads.push(between(ring(i, j, [1.0; 2], low), ring(i, j, [1.0; 2], high))[side]);
+            }
+        }
+    }
+    let mut weld = Welder::new(quads.len() * 4);
+    let mut mesh = Mesh {
+        positions: Vec::new(),
+        indices: Vec::new(),
+    };
+    for q in quads {
+        let v = q.map(|p| {
+            let v = weld.vertex(p);
+            if v as usize == mesh.vertex_count() {
+                mesh.positions.extend(p);
+            }
+            v
+        });
+        mesh.indices.extend([v[0], v[1], v[2], v[0], v[2], v[3]]);
+    }
+    mesh
+}
+
+/// Extended repair on a block on tiny feet: a clean result with `shells` shells, as many as when
+/// its points are joined again the way a saved file is read, the shape kept, and the shape check.
+fn repaired_block(neck: [f32; 2], shells: u64) -> Value {
+    let part = block_on_feet(neck);
+    assert_parts_are_closed_and_outward(std::slice::from_ref(&part));
+    // A post through the plate, so there is something to wrap.
+    let post = tricky3d_lib::mesh::make_box([1.2, 1.2, -1.0], [2.3, 2.3, 3.0]);
+    let whole = joined(&[part, post]);
+    let script = builtin_script(EXTENDED_ID).unwrap();
+    let request = run_request(1, &script.name, json!(script.actions), &whole);
+    let bytes = jobs::repair_run(request, &RepairJobs::default(), &mut |_| {}).unwrap();
+    let mut answer = decode(&bytes).unwrap();
+    let out = answer.meshes.remove(0).mesh;
+    let check = result_check(&out);
+    assert_eq!(check["ok"], true, "{neck:?}: {check}");
+    let saved = tricky3d_lib::mesh::join_coincident(&out).unwrap_or_else(|| out.clone());
+    let count = [&out, &saved].map(|m| stats(m).shells);
+    assert_eq!(count, [shells; 2], "{neck:?}");
+    // Nothing thicker, nothing new: the part's volume (the post runs 2 mm inside the plate), and
+    // every face within the limit.
+    let volume = stats(&whole).volume - 1.1 * 1.1 * 2.0;
+    assert!((stats(&out).volume - volume).abs() < 0.001);
+    let tree =
+        tricky3d_lib::repair::bvh::Bvh::new(&tricky3d_lib::repair::bvh::triangle_boxes(&whole));
+    for t in 0..out.triangle_count() as u32 {
+        let far = furthest(tricky3d_lib::repair::exact::corners(&out, t), &whole, &tree);
+        assert!(far < 0.02, "{neck:?}: {far} mm");
+    }
+    assert!(!extended_repair(&out).2, "{neck:?}: a second run");
+    answer.meta["shape"].clone()
+}
+
+/// Necks thinner than the grid close to a line when Wrap rounds to it, and a line holds nothing: the
+/// block comes loose, and the check says so with its size and place.
+#[test]
+fn a_piece_on_feet_too_thin_to_keep_is_told() {
+    for neck in [[0.012, 0.0008], [0.0008, 0.03], [0.02, 0.0004]] {
+        let shape = repaired_block(neck, 2);
+        assert_eq!(shape["alarming"], true, "{neck:?}: {shape}");
+        assert_eq!(
+            shape["summary"][0],
+            "A piece that was joined to the part came loose: 3.00 × 3.00 × 2.00 mm at (5.00, 5.00, \
+             3.00). Its joint in the original was too thin to keep: thicken its feet in the model.",
+            "{neck:?}"
+        );
+    }
+}
+
+#[test]
+fn a_piece_on_feet_wide_enough_stays_joined() {
+    for neck in [[0.012, 0.012], [0.05, 0.05], [0.3, 0.3]] {
+        let shape = repaired_block(neck, 1);
+        assert_eq!(shape["alarming"], false, "{neck:?}: {shape}");
+        assert_eq!(shape["loose"], json!([]), "{neck:?}");
+    }
+}
+
 #[test]
 fn folds_are_measured_from_the_original_surface() {
     // A blade 0.004 mm thick that stands 2 mm out of a box, and the box without it.

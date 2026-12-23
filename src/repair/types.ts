@@ -206,7 +206,7 @@ export interface ShapePlace {
 
 /** What a script or Wrap did to the part's shape (`Shape` in src-tauri/src/repair/shape.rs). */
 export interface ShapeCheck {
-  /** More changed than the damage explains: Apply repair asks first. */
+  /** More changed than the damage explains, or a piece came loose: Apply repair asks first. */
   alarming: boolean;
   /** One or two sentences with the numbers. */
   summary: string[];
