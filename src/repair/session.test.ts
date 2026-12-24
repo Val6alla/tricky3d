@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MeshData, PartPacking } from "../store";
+import type { MeshData, PartPacking, Vec3 } from "../store";
 import type { ActionSpec, Catalog, Highlights, RepairProgress, RepairScript, RepairStatus, RunResult, ScriptStep } from "./types";
 
 // Rust is a stand-in: runRepair answers what each test says, so these tests check what the session does with the
@@ -13,6 +13,8 @@ const ipc = vi.hoisted(() => ({
   checkMeshes: vi.fn(),
 }));
 const dialog = vi.hoisted(() => ({ message: vi.fn() }));
+const view = vi.hoisted(() => ({ holdView: vi.fn(), zoomToBounds: vi.fn() }));
+vi.mock("../viewport/api", () => ({ viewport: view, registerViewport: vi.fn() }));
 vi.mock("./ipc", async (importOriginal) => ({ ...(await importOriginal<typeof import("./ipc")>()), ...ipc }));
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 
@@ -39,6 +41,7 @@ import {
   invertSelection,
   isDiscard,
   isRepairing,
+  keepShape,
   redoRepair,
   refreshStatus,
   repairedPartName,
@@ -58,6 +61,7 @@ import {
   undoRepair,
   workingCopyBounds,
 } from "./session";
+import { togglePiece } from "./pieces";
 import { DEFAULT_VIEW, useRepair } from "./store";
 
 const spec = (id: ActionSpec["id"], label: string, over: Partial<ActionSpec> = {}): ActionSpec => ({
@@ -764,7 +768,7 @@ describe("apply repair", () => {
 
   it("asks first when a script changed more than the damage explains, also after later edits", async () => {
     await enter();
-    const shape = { alarming: true, summary: ["More changed than the damage explains: 9 mm² lost."], places: [], placeCount: 0, codes: new Uint32Array(12) };
+    const shape = { alarming: true, summary: ["More changed than the damage explains: 9 mm² lost."], places: [], placeCount: 0, loose: [], codes: new Uint32Array(12) };
     const script = { id: "own.1", name: "Fix", builtIn: false, actions: [{ type: "close_all_holes" as const, enabled: true, params: {} }] };
     ipc.runRepair.mockResolvedValueOnce(changed(makeBox([30, 30, 30]), { shape }));
     await runScript(script);
@@ -791,6 +795,49 @@ describe("apply repair", () => {
     expect(session().shape).toBeNull();
     requestApply();
     expect(useUi.getState().dialog).toEqual({ kind: "repair-apply" });
+  });
+
+  it("shows a loose piece from the message and the panel, keeps it through a cancelled Apply, and goes back", async () => {
+    await enter();
+    const back = vi.fn();
+    view.holdView.mockReturnValue(back);
+    const loose = [{ volume: 240, bounds: [[20, 20, 0], [24, 24, 20]] as [Vec3, Vec3], triangle: 0 }];
+    const shape = { alarming: true, summary: ["A piece came loose."], places: [], placeCount: 0, loose, codes: new Uint32Array(12) };
+    ipc.runRepair.mockResolvedValueOnce(changed(makeBox([30, 30, 30]), { shape }));
+    await runScript({ id: "own.1", name: "Fix", builtIn: false, actions: [{ type: "close_all_holes" as const, enabled: true, params: {} }] });
+    const message = useUi.getState().toasts.find((t) => t.message === shape.summary[0]);
+    expect(message?.action?.label).toBe("Show piece");
+
+    dialog.message.mockResolvedValueOnce("Cancel");
+    requestApply();
+    await vi.waitFor(() => expect(dialog.message).toHaveBeenCalled());
+    expect(dialog.message.mock.calls[dialog.message.mock.calls.length - 1][0]).toContain("Show piece in the repair panel");
+    await Promise.resolve();
+    expect(session().shape).toBe(shape);
+
+    const shown = () => useRepair.getState().shownPiece;
+    message?.action?.run();
+    expect(shown()).toBe(0);
+    expect(view.zoomToBounds).toHaveBeenLastCalledWith({ min: [15, 15, -5], max: [29, 29, 25] });
+    expect(back).not.toHaveBeenCalled();
+    togglePiece(0);
+    expect(shown()).toBeNull();
+    expect(back).toHaveBeenCalledTimes(1);
+
+    // Leaving repair mode goes back too.
+    togglePiece(0);
+    applyRepair("remove");
+    expect([shown(), isRepairing()]).toEqual([null, false]);
+    expect(back).toHaveBeenCalledTimes(2);
+  });
+
+  it("lists what came loose when a part repaired outside repair mode is opened, where the part stands", () => {
+    const [id] = useStore.getState().addParts([{ name: "Part", mesh: makeBox([20, 20, 20]), matrix: translation(100, 0, 0) }], "Add");
+    ipc.runRepair.mockImplementation(async (m: MeshData) => unchanged(m));
+    const mesh = useStore.getState().parts[0].mesh;
+    keepShape(mesh, { alarming: true, summary: ["Loose."], places: [], placeCount: 0, loose: [{ volume: 8, bounds: [[0, 0, 0], [2, 2, 2]], triangle: 3 }], codes: new Uint32Array(12) });
+    enterRepair(id);
+    expect(session().shape?.loose).toEqual([{ volume: 8, bounds: [[100, 0, 0], [102, 2, 2]], triangle: 3 }]);
   });
 
   it("keep: the repaired part goes right after the old one, named (repaired), in a fresh colour", async () => {

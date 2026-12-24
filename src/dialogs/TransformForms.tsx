@@ -1,9 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { scaleAbout, translationMatrix, type Axis } from "../matrix";
 import { centreOf, type Bounds } from "../mesh";
-import { useStore, type Part, type TransformMode, type Vec3 } from "../store";
+import { useStore, type TransformMode, type Vec3 } from "../store";
 import {
   applyScale,
+  centreOnPlatform,
+  placeOnPlatform,
   boxSize,
   checkScale,
   formatField as format,
@@ -21,8 +23,7 @@ import {
   type RefPoint,
   type Targets,
 } from "../transformTools";
-import { Dialog } from "./Dialog";
-import "./transform.css";
+import { ToolForm } from "./ToolForm";
 
 const AXES = ["X", "Y", "Z"] as const;
 const AXIS_IDS = [0, 1, 2] as const;
@@ -46,7 +47,7 @@ const replaceAt = <T,>(list: T[], i: number, item: T) => list.map((old, j) => (j
 
 const inRange = (v: number, min: number, max: number) => Number.isFinite(v) && v >= min && v <= max;
 
-/** Focuses and selects the main number field on open; the Dialog would otherwise pick a select or checkbox above it. */
+/** Focuses and selects the main number field when the tab opens. */
 function useInitialFocus(ref: RefObject<HTMLInputElement | null>) {
   useEffect(() => {
     ref.current?.focus();
@@ -55,50 +56,77 @@ function useInitialFocus(ref: RefObject<HTMLInputElement | null>) {
 }
 
 interface FormProps {
-  /** The parts the dialog was opened for; OK applies to these. */
+  /** The parts Apply acts on. */
   ids: readonly string[];
-  /** Their combined world box, kept current while the dialog is open. */
+  /** Their combined world box, kept current while the panel is open. */
   box: Bounds;
   summary: ReactNode;
-  onClose(): void;
 }
 
-const sameParts = (parts: readonly Part[], ids: readonly string[]) =>
-  parts.length === ids.length && parts.every((p) => ids.includes(p.id));
+/** Numbers that tell two boxes apart, so a form refills its fields when the parts moved or others were selected. */
+const boxKey = (box: Bounds) => [...box.min, ...box.max].join();
 
 /** Numeric Move / Rotate / Scale for the selection's shown, unlocked parts, as a group about their combined box. */
-export function TransformDialog({ mode, onClose }: { mode: TransformMode; onClose(): void }) {
+export function TransformPanel({ mode }: { mode: TransformMode }) {
   const parts = useStore((s) => s.parts);
   const selection = useStore((s) => s.selection);
   const targets = useMemo(() => transformTargets({ parts, selection }), [parts, selection]);
-  // The parts the dialog opened for. When the selection's movable parts change while it is open (an import
-  // selects the new parts, undo restores another selection, a part is hidden, locked or deleted) the dialog
-  // closes, so values typed for one selection never land on another.
-  const [ids] = useState(() => targets.parts.map((p) => p.id));
-  const same = sameParts(targets.parts, ids);
-  const box = useMemo(() => (same ? groupBox(targets.parts) : null), [same, targets]);
-
-  useEffect(() => {
-    if (!box) onClose();
-  }, [box, onClose]);
-
-  if (!box) return null;
-
-  const props: FormProps = { ids, box, summary: <Summary selected={selection.length} targets={targets} />, onClose };
-  if (mode === "translate") return <MoveForm {...props} />;
-  if (mode === "rotate") return <RotateForm {...props} />;
-  return <ScaleForm {...props} />;
+  const box = useMemo(() => groupBox(targets.parts), [targets]);
+  const summary = <Summary selected={selection.length} targets={targets} box={box} />;
+  if (!box) {
+    return (
+      <ToolForm onApply={() => {}} applyDisabled>
+        {summary}
+        <p className="dlg-note">Select a shown, unlocked part first.</p>
+      </ToolForm>
+    );
+  }
+  const ids = targets.parts.map((p) => p.id);
+  // Keyed on the parts, so values typed for one selection never land on another.
+  const props = { ids, box, summary };
+  if (mode === "translate") return <MoveForm key={ids.join()} {...props} />;
+  if (mode === "rotate") return <RotateForm key={ids.join()} {...props} />;
+  return <ScaleForm key={`${ids.join()} ${boxKey(box)}`} {...props} />;
 }
 
-function Summary({ selected, targets }: { selected: number; targets: Targets }) {
+function Summary({ selected, targets, box }: { selected: number; targets: Targets; box: Bounds | null }) {
   const parts = selected === 1 ? "1 part selected" : `${selected} parts selected`;
   const out = targets.hidden + targets.locked;
   const left = out === 0 ? "" : ` · ${leftOutParts(targets)} ${out === 1 ? "is" : "are"} left out`;
   return (
-    <p className="dlg-muted">
-      {parts}
-      {left}
-    </p>
+    <section className="dlg-section" aria-label="Selected parts">
+      <h3 className="dlg-section-title">Selected parts</h3>
+      <p className="dlg-muted">
+        {parts}
+        {left}
+      </p>
+      {box && (
+        <div className="tf-table">
+          <span />
+          {AXES.map((a) => (
+            <span key={a} className="tf-th">
+              {a}
+            </span>
+          ))}
+          <span className="dlg-label">
+            Position <span className="dlg-unit">mm</span>
+          </span>
+          {box.min.map((v, i) => (
+            <span key={i} className="tf-val">
+              {format(v)}
+            </span>
+          ))}
+          <span className="dlg-label">
+            Size <span className="dlg-unit">mm</span>
+          </span>
+          {boxSize(box).map((v, i) => (
+            <span key={i} className="tf-val">
+              {format(v)}
+            </span>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -181,31 +209,40 @@ function ErrorText({ id, error }: { id: string; error: string | null }) {
 
 // Move -----------------------------------------------------------------------------------------
 
-const MOVE_HELP = {
-  min: "Set Z to 0 to put the selection on the platform.",
-  centre: "The centre of the selection's box goes to this point.",
-  by: "Distances to move the selection along each axis.",
-};
+/** What the X, Y and Z fields mean: distances, or where the box's corner or its centre goes. */
+type MoveKind = "by" | RefPoint;
 
-function MoveForm({ ids, box, summary, onClose }: FormProps) {
-  const [by, setBy] = useState(false);
-  const [ref, setRef] = useState<RefPoint>("min");
-  const [fields, setFields] = useState(() => refPoint(box, "min").map(filled));
+const MOVE_KINDS: { value: MoveKind; label: string; help: string }[] = [
+  { value: "by", label: "Relative translation", help: "Distances to move the selection along each axis." },
+  { value: "min", label: "Absolute translation", help: "The lowest corner of the selection's box goes to this point. Z 0 puts it on the platform." },
+  { value: "centre", label: "Absolute translation on part centre", help: "The centre of the selection's box goes to this point." },
+];
+
+/** Kept while the app runs, so the way of moving picked once stays picked. */
+let lastMoveKind: MoveKind = "by";
+
+function MoveForm({ ids, box, summary }: FormProps) {
+  const [kind, setKind] = useState(lastMoveKind);
+  const start = (k: MoveKind) => (k === "by" ? [0, 0, 0] : refPoint(box, k)).map(filled);
+  const [fields, setFields] = useState(() => start(kind));
   const [error, setError] = useState<string | null>(null);
   const errorId = useId();
+  const radioName = useId();
   const first = useRef<HTMLInputElement>(null);
   useInitialFocus(first);
 
-  function switchKind(nextBy: boolean) {
-    if (nextBy === by) return;
-    setBy(nextBy);
-    setFields(nextBy ? [0, 0, 0].map(filled) : refPoint(box, ref).map(filled));
-    setError(null);
+  // Absolute fields show where the parts are, also after Apply, a gizmo drag or undo moved them.
+  const key = boxKey(box);
+  const [shown, setShown] = useState(key);
+  if (shown !== key) {
+    setShown(key);
+    if (kind !== "by") setFields(start(kind));
   }
 
-  function switchRef(next: RefPoint) {
-    setRef(next);
-    setFields(refPoint(box, next).map(filled));
+  function switchKind(next: MoveKind) {
+    lastMoveKind = next;
+    setKind(next);
+    setFields(start(next));
     setError(null);
   }
 
@@ -224,29 +261,25 @@ function MoveForm({ ids, box, summary, onClose }: FormProps) {
       setError(`Enter values from -${MAX_MM} to ${MAX_MM} mm.`);
       return;
     }
-    transformParts(ids, by ? translationMatrix(v) : moveToDelta(box, ref, v), "Move");
-    onClose();
+    transformParts(ids, kind === "by" ? translationMatrix(v) : moveToDelta(box, kind, v), "Move");
+  }
+
+  /** The box's corner or centre to X 0, Y 0, at the height it is. */
+  function toLeftFront(ref: RefPoint) {
+    transformParts(ids, moveToDelta(box, ref, [0, 0, refPoint(box, ref)[2]]), "Move");
   }
 
   return (
-    <Dialog title="Move" onClose={onClose} onOk={ok}>
+    <ToolForm onApply={ok}>
       {summary}
-      <Segmented
-        label="How to move"
-        value={by ? "by" : "to"}
-        options={[
-          { value: "to", label: "Move to position" },
-          { value: "by", label: "Move by offset" },
-        ]}
-        onChange={(v) => switchKind(v === "by")}
-      />
-      <label className="tf-row">
-        <span className="dlg-label">Reference point</span>
-        <select className="dlg-input" value={ref} disabled={by} onChange={(e) => switchRef(e.target.value as RefPoint)}>
-          <option value="min">Box minimum</option>
-          <option value="centre">Box centre</option>
-        </select>
-      </label>
+      <div role="radiogroup" aria-label="How to move" className="dlg-choices">
+        {MOVE_KINDS.map((k) => (
+          <label key={k.value} className="dlg-check">
+            <input type="radio" name={radioName} checked={kind === k.value} onChange={() => switchKind(k.value)} />
+            <span className="dlg-check-label">{k.label}</span>
+          </label>
+        ))}
+      </div>
       <div className="dlg-grid-3">
         {AXES.map((axis, i) => (
           <label key={axis} className="dlg-field">
@@ -264,9 +297,26 @@ function MoveForm({ ids, box, summary, onClose }: FormProps) {
           </label>
         ))}
       </div>
-      <p className="dlg-help tf-help">{MOVE_HELP[by ? "by" : ref]}</p>
+      <p className="dlg-help tf-help">{MOVE_KINDS.find((k) => k.value === kind)?.help}</p>
       <ErrorText id={errorId} error={error} />
-    </Dialog>
+      <section className="dlg-section" aria-label="Quick actions">
+        <h3 className="dlg-section-title">Quick actions</h3>
+        <div className="tf-quick">
+          <button type="button" className="dlg-btn" onClick={() => toLeftFront("min")} title="The box's left front corner goes to X 0, Y 0; Z stays.">
+            To left/front
+          </button>
+          <button type="button" className="dlg-btn" onClick={() => toLeftFront("centre")} title="The box's centre goes to X 0, Y 0; Z stays.">
+            Centre to left/front
+          </button>
+          <button type="button" className="dlg-btn" onClick={placeOnPlatform} title="Each part goes down or up until it rests on the platform.">
+            To platform
+          </button>
+          <button type="button" className="dlg-btn" onClick={centreOnPlatform} title="The selection goes to the middle of the platform; Z stays.">
+            To platform centre
+          </button>
+        </div>
+      </section>
+    </ToolForm>
   );
 }
 
@@ -280,7 +330,7 @@ const QUICK_ANGLES = [
   { degrees: 180, label: "180°" },
 ];
 
-function RotateForm({ ids, box, summary, onClose }: FormProps) {
+function RotateForm({ ids, box, summary }: FormProps) {
   const [axis, setAxis] = useState<Axis>(2);
   const [angle, setAngle] = useState("90");
   const [pivot, setPivot] = useState<Pivot>("centre");
@@ -303,11 +353,10 @@ function RotateForm({ ids, box, summary, onClose }: FormProps) {
     }
     const centre: Vec3 = pivot === "centre" ? centreOf(box) : [0, 0, 0];
     transformParts(ids, rotateDelta(axis, degrees, centre), "Rotate");
-    onClose();
   }
 
   return (
-    <Dialog title="Rotate" onClose={onClose} onOk={ok}>
+    <ToolForm onApply={ok}>
       {summary}
       <div className="tf-row">
         <span className="dlg-label">Axis</span>
@@ -360,7 +409,7 @@ function RotateForm({ ids, box, summary, onClose }: FormProps) {
       </label>
       <p className="dlg-help tf-help">Positive angles turn counter-clockwise, seen from the +{AXES[axis]} side.</p>
       <ErrorText id={errorId} error={error} />
-    </Dialog>
+    </ToolForm>
   );
 }
 
@@ -377,7 +426,7 @@ interface Problem {
   bad: readonly Axis[];
 }
 
-function ScaleForm({ ids, box, summary, onClose }: FormProps) {
+function ScaleForm({ ids, box, summary }: FormProps) {
   const current = boxSize(box);
   const [bySize, setBySize] = useState(false);
   const [keep, setKeep] = useState(true);
@@ -443,12 +492,16 @@ function ScaleForm({ ids, box, summary, onClose }: FormProps) {
       setProblem({ error: check.error ?? "", bad: check.bad });
       return;
     }
-    // One applied scale also ends Scale mode, as a scale gizmo drag does; a refused one or Cancel leaves it on.
+    // One applied scale also ends Scale mode, as a scale gizmo drag does; a refused one leaves it on.
     if (!applyScale(ids, scaleAbout(factors, centreOf(box)))) {
       setProblem({ error: "That scale cannot be applied. Try a value closer to 100 %.", bad: [] });
-      return;
     }
-    onClose();
+  }
+
+  function reset() {
+    setPercent([100, 100, 100].map(filled));
+    setSize(current.map(filled));
+    setProblem(null);
   }
 
   const invalid = (i: Axis) => !!problem && problem.bad.includes(i);
@@ -457,7 +510,14 @@ function ScaleForm({ ids, box, summary, onClose }: FormProps) {
   const firstInput = (i: Axis) => (i === firstSized(current) ? first : undefined);
 
   return (
-    <Dialog title="Scale" onClose={onClose} onOk={ok}>
+    <ToolForm
+      onApply={ok}
+      extra={
+        <button type="button" className="dlg-btn" onClick={reset}>
+          Reset
+        </button>
+      }
+    >
       {summary}
       <Segmented
         label="How to scale"
@@ -527,6 +587,6 @@ function ScaleForm({ ids, box, summary, onClose }: FormProps) {
         )}
       </div>
       <ErrorText id={errorId} error={problem?.error ?? null} />
-    </Dialog>
+    </ToolForm>
   );
 }

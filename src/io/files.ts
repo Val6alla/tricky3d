@@ -4,6 +4,7 @@
 // without Tauri.
 import { isTauri } from "@tauri-apps/api/core";
 import { ask, message } from "@tauri-apps/plugin-dialog";
+import { EXPORT_TYPES } from "./exportTypes";
 import { boundsOf, IDENTITY, unionBounds, type Bounds } from "../mesh";
 import { cachedStats, primeMeshCaches } from "../meshCache";
 import { closeRepair } from "../repair/session";
@@ -65,9 +66,6 @@ export const IMPORT_FORMATS: readonly ImportFormat[] = ["stl", "obj", "ply", "3m
 const EXTENSION_FORMATS: Readonly<Record<string, ImportFormat>> = { vrml: "wrl", wrz: "wrl", x3dv: "wrl", x3dvz: "wrl", x3dz: "x3d" };
 
 const SUPPORTED_TEXT = "STL, OBJ, PLY, 3MF, AMF, OFF, VRML, X3D, 3DS and GTS";
-
-/** Export's types in the order its dialog lists them (src-tauri/src/save_dialog.rs); each is also its extension. */
-export const EXPORT_TYPES: readonly ExportType[] = ["stl", "3mf", "obj", "ply", "amf", "off", "wrl", "x3d", "3ds", "gts"];
 
 /** Millimetres per unit for each Import options unit; null reads the file's own. */
 export const UNIT_MM: Readonly<Record<UnitChoice, number | null>> = { detect: null, mm: 1, cm: 10, m: 1000, inch: 25.4, foot: 304.8 };
@@ -160,18 +158,6 @@ export function sourceOf(parts: readonly { source?: string }[]): string | null {
 export interface DialogDefault {
   defaultPath: string;
   fallbackFolder?: string;
-}
-
-/**
- * The type Export's dialog selects for parts: the format of the file they came from when tricky3D writes it, else STL
- * (also for parts that never came from a file, such as Part library parts). The name it is saved with decides in the
- * end (exportTarget).
- */
-export function exportType(parts: readonly { source?: string }[]): ExportType {
-  const source = sourceOf(parts);
-  const ext = source ? extensionOf(source) : "";
-  const format = EXPORT_TYPES.find((t) => t === ext) ?? EXTENSION_FORMATS[ext];
-  return EXPORT_TYPES.find((t) => t === format) ?? "stl";
 }
 
 /**
@@ -674,7 +660,8 @@ export interface Exported {
 
 /**
  * Exports `parts`, the same from every entry point: the options step (on `options`, the last ones used), then the
- * Export dialog with every type tricky3D writes and the parts' own format selected, else STL. One file is named and
+ * Export dialog with every type tricky3D writes and the File type picked in the options selected, whatever file the
+ * parts came from. A known extension typed there still wins (exportTarget). One file is named and
  * placed as exportDialogDefault says, and the system asks before it replaces a file. One file per part (several parts
  * and that option) names each file after its part in the folder picked, and asks before replacing any of them.
  * Null when cancelled at any step; rejects with a writer's error.
@@ -689,7 +676,7 @@ export async function exportParts(
   env.remember(options);
   const shells = options.parts === "per-shell";
   const each = shells || (parts.length > 1 && options.parts === "per-part");
-  const type = exportType(parts);
+  const { type } = options;
   const picked = await env.pick({
     title: shells
       ? `Export ${countParts(parts.length)}, one file per shell`
@@ -757,16 +744,16 @@ function appExportEnv(): ExportEnv {
 }
 
 /**
- * Export (ribbon, File menu, right-click and Ctrl+E): the selected parts, or every visible part when none is
- * selected, through exportParts.
+ * Export (ribbon, File menu, right-click and its shortcut): the selected parts, or every visible part when none is
+ * selected, through exportParts. The options open as used last, but for what `preset` sets ("Export part › as OBJ").
  */
-export async function exportSelection(): Promise<void> {
+export async function exportSelection(preset: Partial<ExportOptions> = {}): Promise<void> {
   if (browserOnly("Exporting")) return;
   const parts = partsToExport();
   if (!parts) return;
   const { exportOptions, projectName, lastFolder } = useStore.getState();
   try {
-    const done = await exportParts(parts, { options: exportOptions, projectName, lastFolder }, appExportEnv());
+    const done = await exportParts(parts, { options: { ...exportOptions, ...preset }, projectName, lastFolder }, appExportEnv());
     if (done) toast(exportedMessage(parts.length, done));
   } catch (err) {
     toast(errorMessage(err, "Could not export"), "error");

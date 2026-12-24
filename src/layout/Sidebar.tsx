@@ -9,8 +9,8 @@ export const SIDEBAR_SIZE: PanelSize = { storageKey: "tricky3d.sidebarWidth", mi
 type DockTab = "machines" | "jobs";
 
 const DOCK_TABS: { id: DockTab; label: string; message: string }[] = [
-  { id: "machines", label: "Machines", message: "Machine setups are coming in a future version." },
-  { id: "jobs", label: "Jobs", message: "Build jobs are coming in a future version." },
+  { id: "machines", label: "My Machines", message: "Machine setups are coming in a future version." },
+  { id: "jobs", label: "Joblist", message: "Build jobs are coming in a future version." },
 ];
 
 export function Sidebar() {

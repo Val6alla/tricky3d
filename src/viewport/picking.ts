@@ -263,7 +263,10 @@ export function attachPicking(
 
   function openPartMenuAt(e: PointerEvent) {
     const hit = pick(e.clientX, e.clientY);
-    if (!hit) return;
+    if (!hit) {
+      useUi.getState().openContextMenu({ x: e.clientX, y: e.clientY, point: null, place: "space" });
+      return;
+    }
     const store = useStore.getState();
     if (!store.selection.includes(hit.partId)) store.select([hit.partId], "replace");
     const { x, y, z } = hit.point;

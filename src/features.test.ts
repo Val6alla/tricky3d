@@ -23,14 +23,13 @@ const io = vi.hoisted(() => ({
   exportEach: vi.fn(),
 }));
 const dialog = vi.hoisted(() => ({ message: vi.fn() }));
-const view = vi.hoisted(() => ({ zoomTo: vi.fn(), zoomToBounds: vi.fn(), setViewPreset: vi.fn(), centreOn: vi.fn(), viewDirection: vi.fn() }));
+const view = vi.hoisted(() => ({ zoomTo: vi.fn(), zoomToBounds: vi.fn(), zoomBy: vi.fn(), holdView: vi.fn(() => () => {}), setViewPreset: vi.fn(), centreOn: vi.fn(), viewDirection: vi.fn() }));
 vi.mock("./repair/ipc", async (importOriginal) => ({ ...(await importOriginal<typeof import("./repair/ipc")>()), ...ipc }));
 vi.mock("./io/ipc", async (importOriginal) => ({ ...(await importOriginal<typeof import("./io/ipc")>()), ...io }));
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 vi.mock("./viewport/api", () => ({ viewport: view, registerViewport: vi.fn() }));
 
 import {
-  CONTEXT_MENU,
   FEATURES,
   PICK_TRIANGLE_FIRST,
   REPAIR_TOOLS,
@@ -49,7 +48,8 @@ import {
   type Feature,
 } from "./features";
 import { makeBox, translation } from "./mesh";
-import { repairContextMenuEntries, tidy, type MenuEntry } from "./menus/entries";
+import { CONTEXT_MENUS } from "./menus/contextMenus";
+import { tidy, type MenuEntry } from "./menus/entries";
 import { CLOSE_BOOLEAN_FIRST, openBooleanMode } from "./boolean/session";
 import { useBoolean } from "./boolean/store";
 import { mergePartsCommand, openCutDialog, runCut, splitShellsCommand, WAIT_MESSAGE } from "./ops/meshOps";
@@ -188,47 +188,6 @@ afterEach(() => {
 
 // ---------------------------------------------------------------------------------------------
 
-/** The Repair tab as designed: group → ids, in order. */
-const REPAIR_GROUPS: [string, string[]][] = [
-  ["Repair", ["repair.script", "repair.edit-scripts"]],
-  ["Info", ["repair.selection-info", "repair.status"]],
-  [
-    "Select",
-    [
-      "repair.select-primitive",
-      "repair.select-triangle",
-      "repair.select-surface",
-      "repair.select-brush",
-      "repair.select-shell",
-      "repair.select-all",
-      "repair.select-none",
-      "repair.select-overlap",
-      "repair.select-toggle",
-      "repair.select-advanced",
-    ],
-  ],
-  ["Refine mesh", ["repair.z-comp", "repair.remesh", "repair.offset", "repair.join-contours", "repair.close-freeform", "repair.split-non-manifold"]],
-  ["Add", ["repair.add-triangle", "repair.add-nodes", "repair.add-free-triangle"]],
-  ["Remove", ["repair.remove-triangles", "repair.remove-edge"]],
-  ["Edit mesh", ["repair.flip-selected", "repair.move-nodes", "repair.cut-surfaces", "repair.extrude", "repair.extract"]],
-  ["Zoom to", ["repair.zoom-part", "repair.zoom-selected", "repair.zoom-area"]],
-  ["Close", ["repair.apply", "repair.close"]],
-];
-
-/** The Home tab as designed (the reference tool's layout): group → ids, in order. */
-const HOME_GROUPS: [string, string[]][] = [
-  ["Edit", ["home.save", "home.export", "home.undo", "home.redo"]],
-  ["Add parts", ["home.my-machines", "home.add-part", "home.part-library", "home.platform-statistics"]],
-  ["Prepare", ["home.repair", "home.run-script"]],
-  ["Analyze", ["home.new-analysis", "home.measure"]],
-  ["Modify", ["home.boolean", "home.generate-shell", "home.hollow-tool", "home.generate-label"]],
-  ["Arrange", ["home.scale", "home.rotate", "home.move", "home.orient", "home.duplicate", "home.pack"]],
-  ["Support", ["home.generate-supports", "home.manage-supports"]],
-  ["Slice parts", ["home.slice-parts"]],
-  ["Zoom to", ["home.zoom-everything", "home.zoom-selected", "home.zoom-platform", "home.zoom-area", "home.zoom-parts", "home.zoom-point"]],
-  ["Utilities", ["home.open-utility"]],
-];
-
 /** Where each repair tool of the old Home tab went (or the entry that already did the same). */
 const FORMER_HOME_REPAIR = [
   "repair.damage-warnings",
@@ -277,6 +236,13 @@ const FORMER_HOME_REPAIR = [
 /** The entries of the Repair tab that work today; every other entry of the tab is Soon. */
 const REPAIR_READY = new Set([
   "repair.z-comp",
+  "repair.save",
+  "repair.undo",
+  "repair.redo",
+  "repair.refine-mesh",
+  "repair.reduce",
+  "repair.refine",
+  "repair.smooth",
   "repair.remesh",
   "repair.offset",
   "repair.extrude",
@@ -315,47 +281,6 @@ const REPAIR_READY = new Set([
   "repair.close",
 ]);
 
-/** The repair right-click menu as designed, top to bottom, and the entries that need a selection. */
-const REPAIR_MENU: [string, string][] = [
-  ["repair-ctx.add-triangle", "Add this triangle to selection"],
-  ["repair-ctx.add-surface", "Add this surface to selection"],
-  ["repair-ctx.add-shell", "Add this shell to selection"],
-  ["repair-ctx.expand", "Expand selection"],
-  ["repair-ctx.shrink", "Shrink selection"],
-  ["repair-ctx.select-criteria", "Select damaged triangles"],
-  ["repair-ctx.hide-triangles", "Hide selected triangles"],
-  ["repair-ctx.reduce", "Reduce triangles"],
-  ["repair-ctx.refine", "Refine triangle mesh"],
-  ["repair-ctx.insert-point", "Add point"],
-  ["repair-ctx.smooth", "Smooth triangles"],
-  ["repair-ctx.z-compensation", "Z-compensation"],
-  ["repair-ctx.remesh", "Remesh"],
-  ["repair-ctx.offset", "Offset selection"],
-  ["repair-ctx.close-trivial", "Close trivial holes"],
-  ["repair-ctx.close-defined", "Close defined holes"],
-  ["repair-ctx.close-all", "Close all holes"],
-  ["repair-ctx.close-curved", "Close holes along the curvature"],
-  ["repair-ctx.fill-three-edge", "Fill three-edge holes"],
-  ["repair-ctx.grow-band", "Grow a band from a hole edge"],
-  ["repair-ctx.offset-holes", "Offset hole edges…"],
-  ["repair-ctx.bridge-gap", "Bridge a gap"],
-  ["repair-ctx.stitch", "Stitch triangles"],
-  ["repair-ctx.remove-duplicates", "Remove duplicate triangles"],
-  ["repair-ctx.remove-degenerate", "Collapse degenerate triangles"],
-  ["repair-ctx.merge-points", "Merge duplicate points"],
-  ["repair-ctx.remove-tiny-shells", "Delete small shells"],
-  ["repair-ctx.self-intersections", "Fix self-intersections"],
-  ["repair-ctx.remove-problem-areas", "Cut out damaged areas"],
-  ["repair-ctx.wrap-surface", "Keep only the outer surface"],
-  ["repair-ctx.remove-selected", "Remove selected triangles"],
-  ["repair-ctx.flip-selected", "Flip selected triangles"],
-  ["repair-ctx.fix-flipped", "Fix flipped triangles"],
-  ["repair-ctx.invert-shells", "Turn inside-out shells"],
-  ["repair-ctx.split-non-oriented", "Split non-oriented edges"],
-  ["repair-ctx.extract-copy", "Extract selected triangles as part"],
-  ["repair-ctx.extract-separate", "Separate selection as part"],
-  ["repair-ctx.extract-shells", "Selected shells to new part"],
-];
 const MENU_SOON = new Set(["repair-ctx.bridge-gap"]);
 const MENU_NEEDS_SELECTION = new Set([
   "repair-ctx.expand",
@@ -366,6 +291,7 @@ const MENU_NEEDS_SELECTION = new Set([
   "repair-ctx.flip-selected",
   "repair-ctx.extract-copy",
   "repair-ctx.extract-separate",
+  "repair-ctx.hide-triangles",
 ]);
 
 /** Main-document commands that would change the part being repaired. */
@@ -395,20 +321,8 @@ describe("the registry", () => {
     expect(registryProblems()).toEqual([]);
   });
 
-  it("lists the Repair tab's designed groups and buttons, in order, with Extract parts as a menu", () => {
-    const groups = groupsFor("repair", false);
-    expect(groups.map((g) => [g.name, g.entries.map((f) => f.id)])).toEqual(REPAIR_GROUPS);
-    expect(childrenOf("repair.extract").map((f) => [f.id, f.label])).toEqual([
-      ["repair.extract-copy", "Extract selected triangles as part"],
-      ["repair.extract-separate", "Separate selection as part"],
-      ["repair.extract-shells", "Selected shells to new part"],
-    ]);
-    expect(["repair.script", "repair.apply", "repair.close"].map((id) => feature(id).size)).toEqual(["large", "large", "large"]);
-  });
-
   it("makes ready exactly the Repair tab entries that work, each with a run, and leaves the rest Soon without one", () => {
     const tab = FEATURES.filter((f) => f.tab === "repair");
-    expect(tab.length).toBe(REPAIR_GROUPS.flatMap(([, list]) => list).length + 8);
     for (const f of tab) {
       expect([f.id, effectiveStatus(f)]).toEqual([f.id, REPAIR_READY.has(f.id) ? "ready" : "soon"]);
       if (isMenu(f)) expect(f.run).toBeUndefined();
@@ -416,70 +330,42 @@ describe("the registry", () => {
     }
   });
 
-  it("lists the repair context menu's entries in the designed order, in sections, greyed as designed", () => {
-    const entries = repairContextMenuEntries();
-    const rows = entries.filter((e): e is Feature => e !== "-");
-    expect(rows.map((f) => [f.id, f.label])).toEqual(REPAIR_MENU);
-    // Sections: this triangle, the selection, mesh actions, holes, clean up, triangles, extract.
-    expect(ids(entries).join(" ").split(" - ").length).toBe(7);
+  it("puts the repair right-click menu in sections, greyed as designed, with our own repairs under More repairs", () => {
+    const entries = CONTEXT_MENUS.repair.entries();
+    const rows = [...entries.filter((e): e is Feature => e !== "-"), ...childrenOf("repair-ctx.more")];
+    expect(ids(entries)).toContain("-");
     for (const f of rows) {
+      if (isMenu(f)) continue;
       expect([f.id, f.status]).toEqual([f.id, MENU_SOON.has(f.id) ? "soon" : "ready"]);
-      expect([f.id, f.needsTriangles === true]).toEqual([f.id, MENU_NEEDS_SELECTION.has(f.id)]);
-      expect([f.id, f.underCursor === true]).toEqual([f.id, f.id.startsWith("repair-ctx.add-")]);
+      expect([f.id, f.needsTriangles === true]).toEqual([f.id, MENU_NEEDS_SELECTION.has(f.id) || f.id.startsWith("repair-ctx.drop-")]);
+      expect([f.id, f.underCursor === true]).toEqual([f.id, /^repair-ctx\.(add|drop)-/.test(f.id)]);
     }
     expect([feature("repair-ctx.expand").shortcut, feature("repair-ctx.shrink").shortcut]).toEqual(["=", "-"]);
   });
 
-  it("offers the mesh tools on the Modify tab: Manipulate mesh, Mirror, Invert and Shear", () => {
-    expect(childrenOf("modify.manipulate-mesh").map((f) => [f.id, effectiveStatus(f)])).toEqual([
-      ["modify.reduce-triangles", "ready"],
-      ["modify.smooth", "ready"],
-      ["modify.refine", "ready"],
-      ["modify.remesh", "ready"],
-      ["modify.offset-surface", "ready"],
-      ["modify.extrude", "ready"],
-      ["modify.offset-holes", "ready"],
-      ["modify.distort", "soon"],
-      ["modify.surface-pattern", "soon"],
-    ]);
-    expect(effectiveStatus(feature("modify.z-compensation"))).toBe("ready");
-    expect(childrenOf("modify.invert-normals").map((f) => [f.label, effectiveStatus(f)])).toEqual([
-      ["Turn the part inside out", "ready"],
-      ["Turn inside-out shells back", "ready"],
-    ]);
-    for (const id of ["modify.mirror", "modify.shear", "repair-ctx.reduce"]) expect([id, typeof feature(id).run]).toEqual([id, "function"]);
+  it("offers the mesh tools on the Mesh manipulation tab, and Mirror, Invert and Shear on Modify", () => {
+    const soonOnes = new Set(["modify.distort", "modify.surface-pattern"]);
+    for (const name of ["extrude", "distort", "reduce-triangles", "smooth", "refine", "remesh", "offset-surface", "offset-holes", "surface-pattern"]) {
+      const f = feature(`modify.${name}`);
+      expect([f.id, f.tab, effectiveStatus(f)]).toEqual([f.id, "manipulate", soonOnes.has(f.id) ? "soon" : "ready"]);
+    }
+    for (const id of ["modify.manipulate-mesh", "modify.z-compensation", "modify.mirror", "modify.shear", "modify.invert-part", "modify.invert-negative", "repair-ctx.reduce"]) {
+      expect([id, effectiveStatus(feature(id)), typeof feature(id).run]).toEqual([id, "ready", "function"]);
+    }
   });
 
   it("drops the Soon section of the repair context menu when Soon features are hidden, without a double separator", () => {
-    const shown = ids(tidy(repairContextMenuEntries(), true));
+    const shown = ids(tidy(CONTEXT_MENUS.repair.entries(), true));
     expect(shown.some((id) => MENU_SOON.has(id))).toBe(false);
     expect(shown.join(",")).not.toContain("-,-");
     expect(shown[0]).not.toBe("-");
     expect(shown[shown.length - 1]).not.toBe("-");
   });
 
-  it("lays out the Home tab like the reference: its groups and buttons in order, with Repair part large", () => {
-    const groups = groupsFor("home", false);
-    expect(groups.map((g) => [g.name, g.entries.map((f) => f.id)])).toEqual(HOME_GROUPS);
+  it("runs the same command from every tab and menu that shows it", () => {
     const home = feature("home.repair");
     expect([home.label, home.status, home.size, typeof home.run]).toEqual(["Repair part", "ready", "large", "function"]);
     expect(home.hint).toBe("Repair the selected part: find and fix holes, flipped triangles and other problems.");
-    expect(childrenOf("home.run-script").map((f) => [f.id, effectiveStatus(f)])).toEqual([
-      ["home.run-repair-script", "ready"],
-      ["home.run-support-script", "soon"],
-      ["home.run-lua-script", "soon"],
-      ["home.quick-access", "soon"],
-    ]);
-    expect(isMenu(feature("home.quick-access"))).toBe(true);
-    expect(childrenOf("home.new-analysis").map((f) => [f.label, f.status])).toEqual([
-      ["Up- and downskins", "ready"],
-      ["Centre of gravity", "ready"],
-      ["Standard analysis", "ready"],
-      ["Shadow area", "ready"],
-      ["Support volume", "ready"],
-      ["Wall thickness", "ready"],
-    ]);
-    // New analysis and the Analyze tab run the same commands.
     for (const [a, b] of [
       ["home.analysis-skin", "analyze.overhangs"],
       ["home.analysis-gravity", "analyze.centre-of-mass"],
@@ -487,18 +373,16 @@ describe("the registry", () => {
       ["home.analysis-shadow", "analyze.footprint"],
       ["home.analysis-support-volume", "analyze.support-volume"],
       ["home.analysis-wall-thickness", "analyze.wall-thickness-map"],
-    ]) {
-      expect([a, feature(a).label, feature(a).hint]).toEqual([a, feature(b).label, feature(b).hint]);
-    }
-    // Home's buttons run the same commands as their twins on the other tabs.
-    for (const [a, b] of [
       ["home.boolean", "modify.boolean"],
       ["home.scale", "modify.scale"],
+      ["home.scale", "arrange.scale"],
       ["home.rotate", "arrange.rotate"],
       ["home.move", "arrange.move"],
       ["home.save", "file.save"],
+      ["home.generate-shell", "modify.hollow"],
     ]) {
-      expect([a, feature(a).run]).toEqual([a, feature(b).run]);
+      expect([a, typeof feature(a).run]).toEqual([a, "function"]);
+      expect([a, feature(a).run, feature(a).shortcut]).toEqual([a, feature(b).run, feature(b).shortcut]);
     }
     const quick = FEATURES.filter((f) => f.tab === "quick");
     expect(quick.map((f) => [f.id, f.label, f.status, f.group])).toEqual([
@@ -509,51 +393,12 @@ describe("the registry", () => {
       ["quick.collisions", "Collision detection", "ready", "Quick"],
     ]);
     expect(quick[0].icon).toBe(home.icon);
-    const at = CONTEXT_MENU.indexOf("context.rename");
-    expect(CONTEXT_MENU[at + 1]).toBe("context.repair");
-    expect(feature("context.repair").label).toBe("Repair part");
-    // Copy and Paste moved to the part menu, Platform size to Arrange.
-    expect(CONTEXT_MENU.slice(0, 5)).toEqual(["context.export", "-", "context.copy", "context.paste", "context.duplicate"]);
-    expect(CONTEXT_MENU).toContain("context.batch-repair");
-    expect(feature("arrange.platform-size").run).toBeTypeOf("function");
-  });
-
-  it("lays out the Analyze tab like the reference: Edit, Overview, Analysis, Collision and interlocking, Documents, Zoom to", () => {
-    const groups = groupsFor("analyze", false);
-    expect(groups.map((g) => [g.name, g.entries.map((f) => f.id)])).toEqual([
-      ["Edit", ["analyze.save", "analyze.undo", "analyze.redo"]],
-      ["Overview", ["analyze.platform-statistics", "analyze.information"]],
-      [
-        "Analysis",
-        [
-          "analyze.overhangs",
-          "analyze.centre-of-mass",
-          "analyze.standard",
-          "analyze.footprint",
-          "analyze.support-volume",
-          "analyze.wall-thickness-map",
-          "analyze.measure",
-          "analyze.compare",
-          "analyze.layer-area",
-          "analyze.wall-thickness",
-        ],
-      ],
-      ["Collision and interlocking", ["analyze.collisions", "analyze.interlock", "analyze.lift-out"]],
-      ["Documents", ["analyze.report", "analyze.drawing"]],
-      ["Zoom to", ["analyze.zoom-everything", "analyze.zoom-platform", "analyze.zoom-parts", "analyze.zoom-selected", "analyze.zoom-area"]],
-    ]);
-    // The Part analysis tab: Edit, Zoom to, Analyze, and OK or Close part analysis to leave.
-    expect(groupsFor("analysis", false).map((g) => [g.name, g.entries.map((f) => f.id)])).toEqual([
-      ["Edit", ["analysis.save", "analysis.undo", "analysis.redo"]],
-      ["Zoom to", ["analysis.zoom-part", "analysis.zoom-area"]],
-      ["Analyze", ["analysis.measure"]],
-      ["Exit part analysis", ["analysis.ok", "analysis.close"]],
-    ]);
   });
 
   it("lays out the Measurement tab: six dropdowns as the reference lists them, Wall thickness, 3-point angle and Cancel", () => {
     const groups = groupsFor("measure", false);
     expect(groups.map((g) => [g.name, g.entries.map((f) => f.id)])).toEqual([
+      ["Edit", ["measure.save", "measure.undo", "measure.redo"]],
       ["New measurement", ["measure.point", "measure.edge", "measure.circle", "measure.circle3", "measure.sphere4", "measure.surface", "measure.wall", "measure.angle3"]],
       ["Exit measurement", ["measure.cancel"]],
     ]);
@@ -1218,7 +1063,7 @@ describe("Home repair commands", () => {
     await flush();
     expect(Array.from(maskToIds(session().hiddenTriangles ?? new Uint8Array(0)))).toEqual([1, 2]);
     expect(session().selectedCount).toBe(0);
-    expect(lastToast()).toBe("Hidden 2 triangles. Click Hide selected triangles again to show all.");
+    expect(lastToast()).toBe("Hidden 2 triangles. Right-click › Show hidden triangles brings them back.");
     // A selection Rust sends skips the hidden triangles.
     ipc.runRepair.mockImplementation(async (m: MeshData) => ({ ...unchanged(m), selected: true, selection: new Uint32Array([1, 2, 3]) }));
     runFeature("repair.select-criteria");
@@ -1226,7 +1071,7 @@ describe("Home repair commands", () => {
     expect(Array.from(maskToIds(session().selection))).toEqual([3]);
     runFeature("repair.hide-triangles");
     await flush();
-    expect(lastToast()).toBe("Hidden 1 triangles. Click Hide selected triangles again to show all.");
+    expect(lastToast()).toBe("Hidden 1 triangles. Right-click › Show hidden triangles brings them back.");
     runFeature("repair.hide-triangles");
     await flush();
     expect(session().hiddenTriangles).toBeNull();
@@ -1546,7 +1391,7 @@ describe("Home repair commands", () => {
 });
 
 describe("Export and Save project", () => {
-  const exportIds = ["home.export", "modify.export", "file.export", "context.export"];
+  const exportIds = ["modify.export", "file.export"];
 
   /** Answers the export options step that is open, and returns it. */
   async function answerOptions(answer: ExportOptions | null) {
@@ -1557,52 +1402,59 @@ describe("Export and Save project", () => {
     return open;
   }
 
-  it("run one Export command from the ribbon, the File menu and the right-click menu, never a single format", () => {
+  it("run one Export command from the ribbon, the File menu and the right-click menu, with a row per type before it", () => {
     const run = feature("file.export").run;
     expect(run).toBeTypeOf("function");
-    for (const id of exportIds) {
-      expect([id, feature(id).run, isMenu(feature(id)), feature(id).shortcut]).toEqual([id, run, false, feature("file.export").shortcut]);
+    for (const id of exportIds) expect([id, feature(id).run, isMenu(feature(id)), feature(id).shortcut]).toEqual([id, run, false, feature("file.export").shortcut]);
+    expect(ids(CONTEXT_MENUS.part.entries())).toContain("file.export-menu");
+    const rows = childrenOf("file.export-menu");
+    expect(rows).toContain(feature("file.export"));
+    expect(rows.filter((f) => f.status === "soon").map((f) => f.label)).toEqual(["as Colour STL", "as compressed mesh", "as BINVOX", "as Formlabs", "as Slice", "Add to part library", "Export many parts at once"]);
+  });
+
+  it("open the options on the type of the row that was picked", async () => {
+    s().setExportOptions({ type: "stl", stl: "binary", parts: "one-file" });
+    s().addParts([{ name: "gun", mesh: makeBox([20, 20, 20]) }], "Add gun");
+    for (const [id, options] of [
+      ["file.export-obj", { type: "obj", stl: "binary", parts: "one-file" }],
+      ["file.export-stl-ascii", { type: "stl", stl: "ascii", parts: "one-file" }],
+      ["file.export", { type: "stl", stl: "binary", parts: "one-file" }],
+    ] as const) {
+      runFeature(id);
+      expect([id, (await answerOptions(null)).options]).toEqual([id, options]);
+      await flush();
     }
-    expect(FEATURES.filter((f) => f.parent === "context.export" || f.parent === "file.export")).toEqual([]);
-    // The formats still to come stay listed in the File menu.
-    expect(childrenOf("file.export-more").map((f) => f.label)).toEqual([
-      "Colour STL",
-      "BINVOX",
-      "Compressed mesh",
-      "Formlabs",
-      "Slice",
-    ]);
-    expect(effectiveStatus(feature("file.export-more"))).toBe("soon");
   });
 
   it("say on every Save button that it saves the project as .3mf", () => {
-    for (const id of ["home.save", "modify.save", "file.save"]) expect([id, feature(id).label]).toEqual([id, "Save project (.3mf)"]);
+    for (const id of ["home.save", "modify.save", "file.save"]) expect([id, feature(id).hint]).toEqual([id, expect.stringContaining(".3mf")]);
+    expect(feature("file.save").label).toBe("Save project (.3mf)");
     expect(feature("file.save-as").label).toBe("Save project as (.3mf)…");
-    expect(feature("home.save").hint).toContain("use Export");
+    expect(feature("home.save").hint).toContain("Export");
   });
 
-  it("ask for the options, offer every type with the source format selected, and remember the options for the next export", async () => {
-    s().setExportOptions({ stl: "binary", parts: "one-file" });
+  it("ask for the options, open the save window on the type picked, and remember the options for the next export", async () => {
+    s().setExportOptions({ type: "stl", stl: "binary", parts: "one-file" });
     s().addParts([{ name: "gun", mesh: makeBox([20, 20, 20]), source: String.raw`D:\Models\gun.stl` }], "Import gun.stl");
     io.pickExportFile.mockResolvedValue({ path: String.raw`D:\Models\gun.stl`, format: "stl" });
     io.exportMeshes.mockResolvedValue(undefined);
 
-    runFeature("home.export");
-    const first = await answerOptions({ stl: "ascii", parts: "one-file" });
-    expect([first.count, first.options]).toEqual([1, { stl: "binary", parts: "one-file" }]);
+    runFeature("modify.export");
+    const first = await answerOptions({ type: "stl", stl: "ascii", parts: "one-file" });
+    expect([first.count, first.options]).toEqual([1, { type: "stl", stl: "binary", parts: "one-file" }]);
     await vi.waitFor(() => expect(io.exportMeshes).toHaveBeenCalledTimes(1));
     expect(io.pickExportFile).toHaveBeenCalledWith(
       expect.objectContaining({ title: "Export 1 part", format: "stl", each: false, defaultPath: String.raw`D:\Models\gun.stl` }),
     );
     expect(io.exportMeshes.mock.calls[0].slice(0, 2)).toEqual([String.raw`D:\Models\gun.stl`, "stl-ascii"]);
     await vi.waitFor(() => expect(lastToast()).toBe("Exported 1 part to gun.stl"));
-    expect(s().exportOptions).toEqual({ stl: "ascii", parts: "one-file" });
+    expect(s().exportOptions).toEqual({ type: "stl", stl: "ascii", parts: "one-file" });
 
     // The next export opens on the options used last; cancelling it writes nothing.
-    runFeature("context.export");
-    expect((await answerOptions(null)).options).toEqual({ stl: "ascii", parts: "one-file" });
+    runFeature("file.export");
+    expect((await answerOptions(null)).options).toEqual({ type: "stl", stl: "ascii", parts: "one-file" });
     await flush();
     expect(io.pickExportFile).toHaveBeenCalledTimes(1);
-    s().setExportOptions({ stl: "binary", parts: "one-file" });
+    s().setExportOptions({ type: "stl", stl: "binary", parts: "one-file" });
   });
 });

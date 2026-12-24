@@ -3,9 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { makeBox, translation, type Bounds } from "../mesh";
 import type { PlaneChoice } from "../ops/planes";
 import type { Part } from "../store";
-import { CutDialog, CutForm, checkCut, defaultCutFields, positionText } from "./CutDialog";
+import { CutForm, CutPanel, checkCut, defaultCutFields, positionText } from "./CutForm";
 
-// The dialog only needs the parts a cut would act on; running the cut needs the desktop app.
+// The panel only needs the parts a cut would act on; running the cut needs the desktop app.
 const ops = vi.hoisted(() => ({ targets: [] as Part[] }));
 vi.mock("../ops/meshOps", () => ({ cutTargets: () => ops.targets, runCut: vi.fn() }));
 
@@ -20,10 +20,10 @@ const Z_PLANE: PlaneChoice = { axis: "z", label: "Z plane at 12.00 mm", plane: {
 const X_PLANE: PlaneChoice = { axis: "x", label: "X plane at 5.00 mm", plane: { normal: [1, 0, 0], offset: 5 } };
 
 const form = (planes: PlaneChoice[], targets = 1) =>
-  renderToStaticMarkup(<CutForm planes={planes} box={BOX} scope="selected" targets={targets} onClose={() => {}} />);
+  renderToStaticMarkup(<CutForm planes={planes} box={BOX} scope="selected" targets={targets} />);
 
-/** The footer's Execute button tag, to read its disabled attribute. */
-const execute = (html: string) => html.match(/<button[^>]*>Execute<\/button>/)?.[0] ?? "";
+/** The Cut button tag, to read its disabled attribute. */
+const execute = (html: string) => html.match(/<button[^>]*>Cut<\/button>/)?.[0] ?? "";
 const radios = (html: string) => [...html.matchAll(/<input type="radio"[^>]*>/g)].map((m) => m[0]);
 /** The checkbox tag right before the label `text`. */
 const inputBefore = (html: string, text: string) =>
@@ -33,11 +33,10 @@ beforeEach(() => {
   ops.targets = [];
 });
 
-describe("CutDialog without clip planes", () => {
+describe("Plane cut without clip planes", () => {
   it("asks for an axis and a position, defaulting to Z through the centre of the parts to cut", () => {
     ops.targets = [cube("a", [0, 0, 0]), cube("b", [40, 0, 4])];
-    const html = renderToStaticMarkup(<CutDialog onClose={() => {}} />);
-    expect(html).toMatch(/class="dlg-title">Cut<\/h2>/);
+    const html = renderToStaticMarkup(<CutPanel />);
     expect(html).toContain('<option value="z" selected="">Z</option>');
     // Box z 0..24 → centre 12.
     expect(html).toMatch(/<input[^>]*class="dlg-input tf-num"[^>]*value="12"/);
@@ -49,7 +48,7 @@ describe("CutDialog without clip planes", () => {
 
   it("starts with Close cut surfaces on and separation off at 5 mm", () => {
     ops.targets = [cube("a", [0, 0, 0])];
-    const html = renderToStaticMarkup(<CutDialog onClose={() => {}} />);
+    const html = renderToStaticMarkup(<CutPanel />);
     expect(inputBefore(html, "Close cut surfaces")).toContain('checked=""');
     expect(html).toContain("Fill the cut so each piece is a closed solid.");
     const separate = inputBefore(html, "Separate cut parts by");
@@ -58,28 +57,19 @@ describe("CutDialog without clip planes", () => {
     const gap = html.match(/<input[^>]*aria-label="Separation in mm"[^>]*>/)?.[0] ?? "";
     expect(gap).toContain('value="5"');
     expect(gap).toContain('disabled=""');
-    expect(html).toContain("Execute");
-    expect(html).toContain("Cancel");
   });
 
-  it("keeps Execute disabled with a reason when there is nothing to cut", () => {
-    const html = renderToStaticMarkup(<CutDialog onClose={() => {}} />);
+  it("keeps Cut disabled with a reason when there is nothing to cut", () => {
+    const html = renderToStaticMarkup(<CutPanel />);
     expect(execute(html)).toContain('disabled=""');
     expect(html).toContain("Select a shown, unlocked part to cut.");
     // Falls back to the scene box: the 200 mm platform, centre 100.
     expect(html).toMatch(/class="dlg-input tf-num"[^>]*value="100"/);
   });
-
-  it("dims the window lightly and sits aside so the viewport preview stays visible", () => {
-    ops.targets = [cube("a", [0, 0, 0])];
-    const html = renderToStaticMarkup(<CutDialog onClose={() => {}} />);
-    expect(html).toContain('class="dlg-backdrop dlg-backdrop-aside"');
-    expect(html).toContain('class="dlg dlg-cut"');
-  });
 });
 
 describe("CutForm with clip planes on", () => {
-  it("preselects the only enabled clip plane and allows Execute", () => {
+  it("preselects the only enabled clip plane and allows Cut", () => {
     const html = form([Z_PLANE]);
     expect(html).toContain('role="radiogroup"');
     expect(radios(html)).toHaveLength(1);
@@ -90,7 +80,7 @@ describe("CutForm with clip planes on", () => {
     expect(execute(html)).not.toContain("disabled");
   });
 
-  it("asks which plane when several are on, and keeps Execute disabled until one is picked", () => {
+  it("asks which plane when several are on, and keeps Cut disabled until one is picked", () => {
     const html = form([X_PLANE, Z_PLANE]);
     expect(html).toContain("Several clip planes are on. Pick the one to cut with.");
     expect(radios(html)).toHaveLength(2);

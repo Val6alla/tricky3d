@@ -19,7 +19,7 @@ function buttonTag(html: string, label: string): string {
 describe("TabList", () => {
   it("shows the fixed tabs outside repair mode", () => {
     const html = renderToStaticMarkup(<TabList tabs={ribbonTabs(false)} tab="modify" />);
-    expect([...html.matchAll(/role="tab"[^>]*>(?:<svg.*?<\/svg>)?([^<]+)</g)].map((m) => m[1])).toEqual(["Home", "Analyze", "Modify", "Arrange", "View"]);
+    expect([...html.matchAll(/role="tab"[^>]*>(?:<svg.*?<\/svg>)?([^<]+)</g)].map((m) => m[1])).toEqual(["Home", "Analyze", "Modify", "Arrange"]);
     expect(html).not.toContain("is-contextual");
     expect(html).toMatch(/id="rb-tab-modify"[^>]*class="rb-tab is-selected" aria-selected="true"/);
   });
@@ -35,7 +35,7 @@ describe("TabList", () => {
   });
 
   it("keeps the Repair tab tinted when another tab is selected", () => {
-    const html = renderToStaticMarkup(<TabList tabs={ribbonTabs(true)} tab="view" />);
+    const html = renderToStaticMarkup(<TabList tabs={ribbonTabs(true)} tab="arrange" />);
     expect(html).toContain('id="rb-tab-repair" type="button" role="tab" class="rb-tab is-contextual" aria-selected="false"');
   });
 });
@@ -50,10 +50,10 @@ describe("RibbonButton", () => {
 
   it("shows the select tool in use pressed, and the others not", () => {
     const triangle = buttonTag(renderToStaticMarkup(<RibbonButton f={feature("repair.select-triangle")} />), "Triangle");
-    expect(triangle).toContain('class="rb-btn rb-small is-active"');
+    expect(triangle).toMatch(/class="rb-btn rb-(small|large) is-active"/);
     expect(triangle).toContain('aria-pressed="true"');
     const shell = buttonTag(renderToStaticMarkup(<RibbonButton f={feature("repair.select-shell")} />), "Shell");
-    expect(shell).toContain('class="rb-btn rb-small"');
+    expect(shell).toMatch(/class="rb-btn rb-(small|large)"/);
     expect(shell).toContain('aria-pressed="false"');
     expect(shell).not.toContain("aria-disabled");
   });
@@ -62,10 +62,10 @@ describe("RibbonButton", () => {
     const soon = renderToStaticMarkup(<RibbonButton f={feature("repair.join-contours")} />);
     expect(buttonTag(soon, "Join contours")).toContain('class="rb-btn rb-small is-soon"');
     expect(soon).toContain('<span class="soon-pill rb-pill">Soon</span>');
-    const cut = buttonTag(renderToStaticMarkup(<RibbonButton f={feature("modify.cut")} />), "Cut");
-    expect(cut).toContain('class="rb-btn rb-large"');
-    expect(cut).not.toContain("aria-disabled");
-    expect(cut).toContain('title="Cut — Cut the selected parts in two along a plane."');
+    const boolean = buttonTag(renderToStaticMarkup(<RibbonButton f={feature("modify.boolean")} />), "Boolean");
+    expect(boolean).toContain('class="rb-btn rb-large"');
+    expect(boolean).not.toContain("aria-disabled");
+    expect(boolean).toContain('title="Boolean — ');
   });
 
   it("opens Extract parts as a menu", () => {

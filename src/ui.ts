@@ -11,6 +11,13 @@ export interface ToastItem {
   id: number;
   message: string;
   kind: ToastKind;
+  /** A button beside the message; the toast stays long enough to reach it. */
+  action?: ToastAction;
+}
+
+export interface ToastAction {
+  label: string;
+  run(): void;
 }
 
 /** Answer to "Place on platform?" when importing a file. */
@@ -32,8 +39,8 @@ export type Dialog =
   | { kind: "settings" }
   | { kind: "about" }
   | { kind: "formats" }
-  | { kind: "transform"; mode: TransformMode }
-  | { kind: "cut" }
+  /** Help › Find a command (S). */
+  | { kind: "find-command" }
   /** Home › Platform statistics. */
   | { kind: "platform-stats" }
   /** Home › Generate shell and Modify › Generate shell; runs and shows its progress itself. */
@@ -85,9 +92,14 @@ export interface ContextMenuState {
   y: number;
   /** World point under the cursor when the menu opened on a part, used by "Centre view here". */
   point: Vec3 | null;
+  /** What was right-clicked, which picks the menu (src/menus/contextMenus.ts); a part in the view when missing. */
+  place?: "part" | "tree" | "space" | "parts" | "slices";
   /** In repair mode: the working copy's triangle under the cursor (the repair context menu's "this triangle"). */
   triangle?: number | null;
 }
+
+/** The tools that stay open in the right panel while the parts are worked on: Move, Rotate, Scale and Plane cut. */
+export type PanelTool = TransformMode | "cut";
 
 export type PanelSection = "clip" | "cuts" | "information";
 
@@ -118,6 +130,8 @@ interface UiState {
   dropActive: boolean;
   /** The ribbon's selected tab. Repair mode and Boolean operations select their contextual tabs. */
   ribbonTab: TabId;
+  /** The tool open in the right panel; it stays until its Close, or another one opens. */
+  panelTool: PanelTool | null;
   /** Zoom to › Area or Point waiting for its drag or click; null otherwise. Esc drops it. */
   viewTool: ViewTool | null;
 
@@ -131,6 +145,7 @@ interface UiState {
   setDropActive(active: boolean): void;
   setRibbonTab(tab: TabId): void;
   setViewTool(tool: ViewTool | null): void;
+  setPanelTool(tool: PanelTool | null): void;
 }
 
 /** A prompt closed or replaced by anything but its own answer counts as cancelled; a second resolve is a no-op. */
@@ -146,7 +161,8 @@ export const useUi = create<UiState>()((set, get) => ({
   hoverHint: null,
   tasks: [],
   dropActive: false,
-  ribbonTab: "modify",
+  ribbonTab: "home",
+  panelTool: null,
   viewTool: null,
 
   dismissToast(id) {
@@ -183,6 +199,9 @@ export const useUi = create<UiState>()((set, get) => ({
   setViewTool(tool) {
     set({ viewTool: tool });
   },
+  setPanelTool(tool) {
+    set({ panelTool: tool });
+  },
 }));
 
 let toastSeq = 0;
@@ -190,10 +209,10 @@ const TOAST_MS = 3500;
 const MAX_TOASTS = 4;
 
 /** Shows a short message at the bottom of the window. Errors stay up longer so they can be read. */
-export function toast(message: string, kind: ToastKind = "info") {
+export function toast(message: string, kind: ToastKind = "info", action?: ToastAction) {
   const id = ++toastSeq;
-  useUi.setState((s) => ({ toasts: [...s.toasts, { id, message, kind }].slice(-MAX_TOASTS) }));
-  window.setTimeout(() => useUi.getState().dismissToast(id), kind === "error" ? TOAST_MS * 2 : TOAST_MS);
+  useUi.setState((s) => ({ toasts: [...s.toasts, { id, message, kind, action }].slice(-MAX_TOASTS) }));
+  window.setTimeout(() => useUi.getState().dismissToast(id), action ? TOAST_MS * 4 : kind === "error" ? TOAST_MS * 2 : TOAST_MS);
 }
 
 let taskSeq = 0;

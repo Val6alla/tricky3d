@@ -1,25 +1,27 @@
-import { MOUSE, Vector3 } from "three";
+import { Box3, BoxGeometry, Mesh, MOUSE, Raycaster, Sphere, Vector2, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
-import { applyView, createCameras, FOV, PRESETS, readView, setAspect, zoomLimits, type ViewCamera } from "./cameras";
+import { applyView, createCameras, fitView, FOV, PRESETS, rayFromCamera, readView, setAspect, zoomLimits, type ViewCamera } from "./cameras";
 import { attachOptionDragPan, attachWheelNavigation, createControls, isTrackpadScroll } from "./controls";
+import { worldPerPixel } from "./gizmoMath";
+import { fitClipPlanes } from "./scene";
 
 const TAN_HALF_FOV = Math.tan((FOV * Math.PI) / 360);
 const W = 800;
 const H = 600;
 
 /** Just enough of a canvas for OrbitControls; `fire` sends an event to its listeners. */
-function fakeCanvas() {
+function fakeCanvas(width = W, height = H) {
   const listeners = new Map<string, (e: unknown) => void>();
   const root = { addEventListener() {}, removeEventListener() {} };
   const canvas = {
     style: {},
-    clientWidth: W,
-    clientHeight: H,
+    clientWidth: width,
+    clientHeight: height,
     addEventListener: (type: string, fn: (e: unknown) => void) => listeners.set(type, fn),
     removeEventListener() {},
     ownerDocument: root,
     getRootNode: () => root,
-    getBoundingClientRect: () => ({ left: 0, top: 0, width: W, height: H }),
+    getBoundingClientRect: () => ({ left: 0, top: 0, width, height }),
   };
   return { canvas: canvas as unknown as HTMLCanvasElement, fire: (type: string, e: object) => listeners.get(type)?.(e) };
 }
@@ -202,5 +204,74 @@ describe("attachOptionDragPan", () => {
     expect(controls.mouseButtons.LEFT).toBeNull();
     // Right-drag still orbits.
     expect(controls.mouseButtons.RIGHT).toBe(MOUSE.ROTATE);
+  });
+});
+
+describe("wheel zoom on a long part", () => {
+  const VIEW = [1600, 900] as const;
+  const box = new Mesh(new BoxGeometry(600, 90, 120));
+  box.position.set(300, 45, 60);
+  box.updateMatrixWorld();
+  const SPOTS: [string, Vector3][] = [
+    ["near corner", new Vector3(599, 0, 119)],
+    ["far end", new Vector3(1, 0, 60)],
+    ["far deck", new Vector3(10, 80, 120)],
+    ["middle of the near side", new Vector3(300, 0, 60)],
+  ];
+
+  /** Fits the box, puts the cursor on `spot`, turns the wheel in 200 notches; the pixels 0.05 mm covers there then. */
+  function zoomIn(kind: "perspective" | "orthographic", spot: Vector3, readDepth: boolean) {
+    const all = createCameras();
+    setAspect(all, VIEW[0] / VIEW[1]);
+    const camera = all[kind];
+    const { canvas, fire } = fakeCanvas(...VIEW);
+    const controls = createControls(camera, canvas);
+    const sphere = new Box3().setFromObject(box).getBoundingSphere(new Sphere());
+    const { minDistance, maxDistance, minZoom, maxZoom } = zoomLimits(sphere.radius);
+    Object.assign(controls, { minDistance, maxDistance, minZoom, maxZoom });
+    applyView(camera, fitView({ min: [0, 0, 0], max: [600, 90, 120] }, PRESETS.iso, VIEW[0] / VIEW[1], kind === "orthographic"), controls.target);
+    controls.update();
+    camera.updateMatrixWorld();
+    const at = spot.clone().project(camera);
+    const [clientX, clientY] = [((at.x + 1) / 2) * VIEW[0], ((1 - at.y) / 2) * VIEW[1]];
+    let reads = 0;
+    // The box's depth under the cursor, as the GPU gives it in the app.
+    const depth = (x: number, y: number) => {
+      reads++;
+      const ray = new Raycaster();
+      rayFromCamera(ray, new Vector2((x / VIEW[0]) * 2 - 1, 1 - (y / VIEW[1]) * 2), camera);
+      const hit = ray.intersectObject(box)[0];
+      return hit ? hit.point.clone().sub(camera.position).dot(camera.getWorldDirection(new Vector3())) : null;
+    };
+    const { host, fire: fireHost } = fakeHost();
+    attachWheelNavigation(host, controls, () => {}, false, readDepth ? depth : undefined);
+    for (let i = 0; i < 200; i++) {
+      const event = { ...wheel(-100, clientX, clientY), deltaX: 0, shiftKey: false, timeStamp: i * 50 };
+      fireHost("wheel", event);
+      fire("wheel", event);
+      camera.updateMatrixWorld();
+    }
+    fitClipPlanes(camera, sphere, camera.position.distanceTo(controls.target));
+    camera.updateMatrixWorld();
+    const ahead = spot.clone().sub(camera.position).dot(camera.getWorldDirection(new Vector3()));
+    return { pixels: 0.05 / worldPerPixel(camera, spot, VIEW[1]), ahead, onScreen: spot.clone().project(camera), at, reads, near: camera.near };
+  }
+
+  it.each(SPOTS)("comes close enough for a 0.05 mm detail in both views: %s", (_name, spot) => {
+    for (const kind of ["perspective", "orthographic"] as const) {
+      const end = zoomIn(kind, spot, true);
+      expect(end.pixels).toBeGreaterThanOrEqual(10);
+      expect(end.ahead).toBeGreaterThan(Math.max(0, end.near));
+      // Still under the cursor, and drawn: between the near and the far plane.
+      expect(end.onScreen.x).toBeCloseTo(end.at.x, 3);
+      expect(end.onScreen.y).toBeCloseTo(end.at.y, 3);
+      expect(Math.abs(end.onScreen.z)).toBeLessThan(1);
+      // One look at the surface serves the whole gesture.
+      expect(end.reads).toBe(1);
+    }
+  });
+
+  it("stopped far short of it while the orbit point stayed in the middle of the part", () => {
+    expect(zoomIn("perspective", SPOTS[1][1], false).pixels).toBeLessThan(10);
   });
 });

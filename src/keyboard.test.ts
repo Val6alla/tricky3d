@@ -12,7 +12,7 @@ vi.mock("react", async (importOriginal) => ({
 // Repair mode: Rust and the viewport are stand-ins. runRepair answers each run with the mesh unchanged unless a test
 // says otherwise, and zooms are recorded.
 const ipc = vi.hoisted(() => ({ runRepair: vi.fn(), cancelRepair: vi.fn(), checkMeshes: vi.fn() }));
-const view = vi.hoisted(() => ({ zoomTo: vi.fn(), zoomToBounds: vi.fn(), setViewPreset: vi.fn(), centreOn: vi.fn(), viewDirection: vi.fn() }));
+const view = vi.hoisted(() => ({ zoomTo: vi.fn(), zoomToBounds: vi.fn(), zoomBy: vi.fn(), setViewPreset: vi.fn(), centreOn: vi.fn(), viewDirection: vi.fn() }));
 vi.mock("./repair/ipc", async (importOriginal) => ({ ...(await importOriginal<typeof import("./repair/ipc")>()), ...ipc }));
 vi.mock("./viewport/api", () => ({ viewport: view, registerViewport: vi.fn() }));
 
@@ -53,7 +53,7 @@ describe("Always show gizmo shortcut", () => {
   });
 
   it("needs both Ctrl and Shift, and no Alt (Ctrl+Alt is AltGr on Windows)", () => {
-    expect(shortcutFor(press("g", "KeyG", { ctrlKey: true }), false)).toBeNull();
+    expect(shortcutFor(press("g", "KeyG", { ctrlKey: true }), false)).toBe("view.highlight-triangles");
     expect(shortcutFor(press("G", "KeyG", { shiftKey: true }), false)).toBeNull();
     expect(shortcutFor(press("G", "KeyG", { ...ctrlShift, altKey: true }), false)).toBeNull();
   });
@@ -71,13 +71,13 @@ describe("Always show gizmo shortcut", () => {
 });
 
 describe("Export shortcut", () => {
-  it("is Ctrl+E, and Cmd+E on macOS, in repair mode too; E alone stays the gizmo key", () => {
-    expect(shortcutFor(press("e", "KeyE", { ctrlKey: true }), false)).toBe("file.export");
-    expect(shortcutFor(press("e", "KeyE", { metaKey: true }), true)).toBe("file.export");
-    expect(shortcutFor(press("у", "KeyE", { ctrlKey: true }), false)).toBe("file.export");
-    expect(shortcutFor(press("e", "KeyE", { ctrlKey: true }), false, true)).toBe("file.export");
+  it("is Ctrl+Shift+E, and Cmd+Shift+E on macOS, in repair mode too; E alone stays the gizmo key", () => {
+    expect(shortcutFor(press("E", "KeyE", ctrlShift), false)).toBe("file.export");
+    expect(shortcutFor(press("E", "KeyE", cmdShift), true)).toBe("file.export");
+    expect(shortcutFor(press("у", "KeyE", ctrlShift), false)).toBe("file.export");
+    expect(shortcutFor(press("E", "KeyE", ctrlShift), false, true)).toBe("file.export");
     expect(shortcutFor(press("e", "KeyE"), false)).toBe("gizmo.combined");
-    expect(featureById("file.export")?.shortcut).toMatch(/^(Ctrl|Cmd)\+E$/);
+    expect(featureById("file.export")?.shortcut).toMatch(/^(Ctrl|Cmd)\+Shift\+E$/);
   });
 });
 
@@ -292,7 +292,7 @@ describe("shortcuts on the window", () => {
 describe("repair mode shortcuts", () => {
   const repairKey = (key: string, code: string, mods: Mods = {}, isMac = false) => shortcutFor(press(key, code, mods), isMac, true);
 
-  it("act on the working copy: Del, Esc, = or +, -, F and A", () => {
+  it("act on the working copy: Del, Esc, = or +, -, F and F8", () => {
     expect(repairKey("Delete", "Delete")).toBe("repair.remove-triangles");
     expect(repairKey("Backspace", "Backspace", {}, true)).toBe("repair.remove-triangles");
     expect(repairKey("Backspace", "Backspace")).toBeNull();
@@ -305,8 +305,10 @@ describe("repair mode shortcuts", () => {
     expect(repairKey("-", "Minus")).toBe("repair-ctx.shrink");
     expect(repairKey("-", "NumpadSubtract")).toBe("repair-ctx.shrink");
     expect(repairKey("f", "KeyF")).toBe("repair.zoom-selected");
-    expect(repairKey("a", "KeyA")).toBe("repair.zoom-part");
-    expect(repairKey("ф", "KeyA")).toBe("repair.zoom-part");
+    expect(repairKey("F8", "F8")).toBe("repair.select-none");
+    // A zooms out here as everywhere, by the physical key too.
+    expect(repairKey("a", "KeyA")).toBe("zoom-out");
+    expect(repairKey("ф", "KeyA")).toBe("zoom-out");
   });
 
   it("pick no gizmo with W, E or R, and ignore Shift with letters and Alt with anything", () => {
@@ -329,11 +331,10 @@ describe("repair mode shortcuts", () => {
     const labels: Record<string, string> = {
       "repair.remove-triangles": "Del",
       "repair-ctx.remove-selected": "Del",
-      "repair.select-none": "Esc",
+      "repair.select-none": "F8",
       "repair-ctx.expand": "=",
       "repair-ctx.shrink": "-",
       "repair.zoom-selected": "F",
-      "repair.zoom-part": "A",
     };
     for (const [id, key] of Object.entries(labels)) expect([id, featureById(id)?.shortcut]).toEqual([id, key]);
   });
@@ -445,7 +446,7 @@ describe("shortcuts on the window in repair mode", () => {
     }
   });
 
-  it("zoom to the selected triangles or the part with F, and to the part with A", () => {
+  it("zoom to the selected triangles or the part with F, and out with A", () => {
     const send = keyboard();
     const part = { min: [90, 90, 0], max: [110, 110, 20] };
     send("f", "KeyF");
@@ -455,7 +456,8 @@ describe("shortcuts on the window in repair mode", () => {
     send("f", "KeyF");
     expect(view.zoomToBounds).toHaveBeenLastCalledWith({ min: [90, 90, 0], max: [110, 110, 0] });
     send("a", "KeyA");
-    expect(view.zoomToBounds).toHaveBeenLastCalledWith(part);
+    expect(view.zoomBy).toHaveBeenCalledTimes(1);
+    expect(view.zoomBy.mock.calls[0][0]).toBeLessThan(1);
     expect(view.zoomTo).not.toHaveBeenCalled();
   });
 

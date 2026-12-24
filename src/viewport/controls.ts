@@ -1,4 +1,4 @@
-import { MOUSE, OrthographicCamera } from "three";
+import { MOUSE, OrthographicCamera, Vector3 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { holdOrthoDistance, type ViewCamera } from "./cameras";
 
@@ -34,17 +34,76 @@ export function isTrackpadScroll(e: WheelInput): boolean {
   return e.deltaX !== 0;
 }
 
+const forward = new Vector3();
+/** How long the surface point under a still cursor stays good for the next wheel step, ms. */
+const SURFACE_KEPT = 400;
+
+/**
+ * Puts the orbit point at `depth` mm in front of the camera; the picture does not change. In perspective OrbitControls
+ * zooms by a share of the distance to that point and stops short of it, so at the surface's depth a step is right for
+ * the surface, and it can come as close as anywhere else. An orthographic camera keeps its distance to the point, so
+ * it stays in front of the surface.
+ */
+export function orbitAtDepth(controls: ViewControls, depth: number): void {
+  const camera = controls.object;
+  camera.getWorldDirection(forward);
+  if (camera instanceof OrthographicCamera) {
+    controls.target.copy(camera.position).addScaledVector(forward, depth);
+    holdOrthoDistance(camera, controls.target);
+    return;
+  }
+  controls.target.copy(camera.position).addScaledVector(forward, Math.min(Math.max(depth, controls.minDistance), controls.maxDistance));
+}
+
+/**
+ * Before a zoom step: the orbit point goes to the depth of the surface under the cursor (`surfaceDepth`,
+ * which reads the screen). The step zooms towards the cursor, so the surface point stays under it: while the cursor
+ * keeps still, the point found first serves the steps that follow.
+ */
+function zoomOnSurface(controls: ViewControls, surfaceDepth: (clientX: number, clientY: number) => number | null) {
+  const point = new Vector3();
+  let last: { x: number; y: number; time: number } | null = null;
+  return (e: WheelEvent) => {
+    const camera = controls.object;
+    const still = last && last.x === e.clientX && last.y === e.clientY && e.timeStamp - last.time < SURFACE_KEPT;
+    if (!still) {
+      const depth = surfaceDepth(e.clientX, e.clientY);
+      last = null;
+      if (depth === null) return;
+      camera.updateMatrixWorld();
+      const rect = controls.domElement!.getBoundingClientRect();
+      camera.getWorldDirection(forward);
+      point.set(((e.clientX - rect.left) / rect.width) * 2 - 1, 1 - ((e.clientY - rect.top) / rect.height) * 2, 0.5).unproject(camera);
+      const ahead = forward.dot(point) - forward.dot(camera.position);
+      if (camera instanceof OrthographicCamera) point.addScaledVector(forward, depth - ahead);
+      else point.sub(camera.position).multiplyScalar(depth / ahead).add(camera.position);
+    }
+    last = { x: e.clientX, y: e.clientY, time: e.timeStamp };
+    orbitAtDepth(controls, camera.getWorldDirection(forward).dot(point) - forward.dot(camera.position));
+  };
+}
+
 /**
  * Wheel gestures OrbitControls does not know. Shift + wheel (Shift + two-finger scroll on a trackpad) pans in screen
  * space instead of zooming. On macOS a trackpad's two-finger scroll orbits, as a right-drag of the same length would.
  * Listens in the capture phase on `host` so OrbitControls on the canvas never sees these events. Pinch arrives as
- * ctrlKey + wheel, and a mouse wheel as plain wheel events: both are left to OrbitControls to zoom.
+ * ctrlKey + wheel, and a mouse wheel as plain wheel events: both are left to OrbitControls to zoom, on the surface under
+ * the cursor (`surfaceDepth`: its depth there in mm, null for none).
  */
-export function attachWheelNavigation(host: HTMLElement, controls: ViewControls, onMove: () => void, isMac: boolean): () => void {
+export function attachWheelNavigation(
+  host: HTMLElement,
+  controls: ViewControls,
+  onMove: () => void,
+  isMac: boolean,
+  surfaceDepth: (clientX: number, clientY: number) => number | null = () => null,
+): () => void {
+  const beforeZoom = zoomOnSurface(controls, surfaceDepth);
   const onWheel = (e: WheelEvent) => {
-    if (e.ctrlKey) return;
-    const orbit = !e.shiftKey && isMac && isTrackpadScroll(e);
-    if (!e.shiftKey && !orbit) return;
+    const orbit = !e.ctrlKey && !e.shiftKey && isMac && isTrackpadScroll(e);
+    if (e.ctrlKey || (!e.shiftKey && !orbit)) {
+      beforeZoom(e);
+      return;
+    }
     e.preventDefault();
     e.stopImmediatePropagation();
     if (orbit) {

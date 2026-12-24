@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useRepair } from "../repair/store";
 import { useUi, type ContextMenuState } from "../ui";
-import { contextMenuEntries, repairContextMenuEntries } from "./entries";
+import { CONTEXT_MENUS } from "./contextMenus";
 import { Menu } from "./Menu";
 
 /**
@@ -24,20 +24,21 @@ export function closeMenuOnRepairChange(): () => void {
   });
 }
 
-/** The right-click menu, part or repair (isRepairMenu). The viewport and parts tree open it with openContextMenu. */
+/** The right-click menu of what was clicked (ContextMenuState.place), or the repair one (isRepairMenu). The viewport and parts tree open it with openContextMenu. */
 export function ContextMenu() {
   const menu = useUi((s) => s.contextMenu);
   const repairing = useRepair((r) => r.session !== null);
   useEffect(closeMenuOnRepairChange, []);
   if (!menu) return null;
-  const repairMenu = isRepairMenu(menu, repairing);
+  const place = isRepairMenu(menu, repairing) ? "repair" : (menu.place ?? "part");
+  const { label, entries } = CONTEXT_MENUS[place];
   return (
     <Menu
       // A new right-click elsewhere starts a fresh menu at the new spot.
-      key={`${menu.x},${menu.y},${repairMenu}`}
-      entries={repairMenu ? repairContextMenuEntries() : contextMenuEntries()}
+      key={`${menu.x},${menu.y},${place}`}
+      entries={entries()}
       anchor={{ x: menu.x, y: menu.y }}
-      label={repairMenu ? "Part repair" : "Part"}
+      label={label}
       onClose={() => useUi.getState().closeContextMenu()}
     />
   );

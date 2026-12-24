@@ -16,16 +16,24 @@ export function Toaster() {
   return (
     <div className="toaster" aria-live="polite">
       {toasts.map((t) => (
-        <button
-          key={t.id}
-          type="button"
-          className={`toast toast-${t.kind}`}
-          title="Click to dismiss"
-          onClick={() => dismiss(t.id)}
-        >
-          <ToastIcon kind={t.kind} />
-          <span className="toast-message">{t.message}</span>
-        </button>
+        <div key={t.id} className={`toast toast-${t.kind}`}>
+          <button type="button" className="toast-body" title="Click to dismiss" onClick={() => dismiss(t.id)}>
+            <ToastIcon kind={t.kind} />
+            <span className="toast-message">{t.message}</span>
+          </button>
+          {t.action && (
+            <button
+              type="button"
+              className="toast-action"
+              onClick={() => {
+                dismiss(t.id);
+                t.action?.run();
+              }}
+            >
+              {t.action.label}
+            </button>
+          )}
+        </div>
       ))}
     </div>
   );

@@ -42,7 +42,7 @@ import { useMeasure } from "../measure/store";
 import { toolById } from "../measure/tools";
 import type { Measurement } from "../measure/types";
 import { badgeText, cachedCheck, useBadges } from "../repair/badges";
-import { enterRepair } from "../repair/session";
+import { enterRepair, isRepairing } from "../repair/session";
 import { useRepair } from "../repair/store";
 import { selectMode, useStore, type Part } from "../store";
 import { toast, useUi } from "../ui";
@@ -191,6 +191,12 @@ function focusSibling(row: HTMLElement, step: 1 | -1) {
   rows[rows.indexOf(row) + step]?.focus();
 }
 
+/** The right-click menu of a heading of the tree. In repair mode the parts stay as they are, so there is none. */
+const headingMenu = (place: "parts" | "slices") => (e: MouseEvent) => {
+  e.preventDefault();
+  if (!isRepairing()) useUi.getState().openContextMenu({ x: e.clientX, y: e.clientY, point: null, place });
+};
+
 const stop = (e: MouseEvent) => e.stopPropagation();
 
 // Memoised so a splitter drag, which re-renders the Sidebar on every move, skips the whole tree.
@@ -257,6 +263,7 @@ export const PartsTree = memo(function PartsTree() {
         tabIndex={tabKey === PARTS_KEY ? 0 : -1}
         onFocus={() => setActiveKey(PARTS_KEY)}
         onClick={() => setExpanded((v) => !v)}
+        onContextMenu={headingMenu("parts")}
         onKeyDown={(e) => {
           if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
             e.preventDefault();
@@ -279,7 +286,7 @@ export const PartsTree = memo(function PartsTree() {
 
       {expanded && parts.length === 0 && (
         <div className="ptree-empty" role="treeitem" aria-level={2} aria-disabled="true">
-          No parts yet. Use File › Import part…, or drop mesh files on the view.
+          No parts yet. Use Add part, or drop mesh files on the view.
         </div>
       )}
       {first > 0 && <div role="presentation" style={{ height: first * ROW_HEIGHT }} />}
@@ -343,6 +350,7 @@ export const PartsTree = memo(function PartsTree() {
             message="Slices are coming in a future version."
             tabbable={tabKey === SLICES_KEY}
             onFocus={setActiveKey}
+            onContextMenu={headingMenu("slices")}
           />
           <SoonRoot
             rowKey={LATTICES_KEY}
@@ -365,9 +373,10 @@ interface SoonRootProps {
   message: string;
   tabbable: boolean;
   onFocus(key: string): void;
+  onContextMenu?(e: MouseEvent): void;
 }
 
-function SoonRoot({ rowKey, label, icon: Icon, message, tabbable, onFocus }: SoonRootProps) {
+function SoonRoot({ rowKey, label, icon: Icon, message, tabbable, onFocus, onContextMenu }: SoonRootProps) {
   return (
     <div
       className="ptree-row ptree-root is-soon"
@@ -377,6 +386,7 @@ function SoonRoot({ rowKey, label, icon: Icon, message, tabbable, onFocus }: Soo
       title={message}
       onFocus={() => onFocus(rowKey)}
       onClick={() => toast(message)}
+      onContextMenu={onContextMenu}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
@@ -418,7 +428,7 @@ export function PartRow({ part, position, count, selected, repairing, editing, t
   function onContextMenu(e: MouseEvent) {
     e.preventDefault();
     if (!useStore.getState().selection.includes(part.id)) select([part.id], "replace");
-    useUi.getState().openContextMenu({ x: e.clientX, y: e.clientY, point: null });
+    useUi.getState().openContextMenu({ x: e.clientX, y: e.clientY, point: null, place: "tree" });
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {

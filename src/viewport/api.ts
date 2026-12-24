@@ -15,6 +15,10 @@ export interface ViewportApi {
   setViewPreset(preset: ViewPreset): void;
   /** Re-targets the orbit centre on a world point, keeping the view direction. */
   centreOn(point: Vec3): void;
+  /** Zooms in (above 1) or out about the middle of the view. */
+  zoomBy(factor: number): void;
+  /** Remembers the view as it is now; the function returned goes back to it. */
+  holdView(): () => void;
   /** Unit vector the camera looks along, in world space. */
   viewDirection(): Vec3;
   /** The part under a page point (clip planes respected), the world point hit and the face's normal there. */
@@ -37,6 +41,8 @@ export const viewport: ViewportApi = {
   zoomToBounds: (bounds) => current?.zoomToBounds(bounds),
   setViewPreset: (preset) => current?.setViewPreset(preset),
   centreOn: (point) => current?.centreOn(point),
+  zoomBy: (factor) => current?.zoomBy(factor),
+  holdView: () => current?.holdView() ?? (() => {}),
   viewDirection: () => current?.viewDirection() ?? [0, 1, 0],
   surfaceAt: (x, y) => current?.surfaceAt(x, y) ?? null,
   probeAt: (x, y) => current?.probeAt(x, y) ?? null,

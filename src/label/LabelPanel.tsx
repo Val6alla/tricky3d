@@ -19,6 +19,7 @@ import {
   updateLabel,
 } from "./session";
 import { BUILD_TYPES, DEFAULT_NUMBERS, KIND_LABELS, listEntries, type BuildType, type ListSource, type PlacedLabel } from "./types";
+import "../repair/repair.css";
 import "./label.css";
 
 /** Typing must not reach the app shortcuts. */

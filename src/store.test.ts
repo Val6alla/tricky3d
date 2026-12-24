@@ -307,23 +307,23 @@ describe("remembered export options", () => {
     vi.unstubAllGlobals();
   });
 
-  it("start as binary STL and one file, also when the stored values are unknown", async () => {
+  it("start as STL, binary and one file, also when the stored values are unknown", async () => {
     vi.stubGlobal("localStorage", undefined);
-    expect((await freshStore()).getState().exportOptions).toEqual({ stl: "binary", parts: "one-file" });
-    vi.stubGlobal("localStorage", fakeStorage({ "tricky3d.exportStl": "text", "tricky3d.exportParts": "each" }));
-    expect((await freshStore()).getState().exportOptions).toEqual({ stl: "binary", parts: "one-file" });
+    expect((await freshStore()).getState().exportOptions).toEqual({ type: "stl", stl: "binary", parts: "one-file" });
+    vi.stubGlobal("localStorage", fakeStorage({ "tricky3d.exportStl": "text", "tricky3d.exportParts": "each", "tricky3d.exportType": "dae" }));
+    expect((await freshStore()).getState().exportOptions).toEqual({ type: "stl", stl: "binary", parts: "one-file" });
   });
 
   it("are saved by an export and read back at the next start", async () => {
     const storage = fakeStorage();
     vi.stubGlobal("localStorage", storage);
     const store = await freshStore();
-    store.getState().setExportOptions({ stl: "ascii", parts: "per-part" });
-    expect(store.getState().exportOptions).toEqual({ stl: "ascii", parts: "per-part" });
-    expect(Object.fromEntries(storage.data)).toEqual({ "tricky3d.exportStl": "ascii", "tricky3d.exportParts": "per-part" });
-    expect((await freshStore()).getState().exportOptions).toEqual({ stl: "ascii", parts: "per-part" });
-    store.getState().setExportOptions({ stl: "binary", parts: "per-part" });
-    expect((await freshStore()).getState().exportOptions).toEqual({ stl: "binary", parts: "per-part" });
+    store.getState().setExportOptions({ type: "obj", stl: "ascii", parts: "per-part" });
+    expect(store.getState().exportOptions).toEqual({ type: "obj", stl: "ascii", parts: "per-part" });
+    expect(Object.fromEntries(storage.data)).toEqual({ "tricky3d.exportType": "obj", "tricky3d.exportStl": "ascii", "tricky3d.exportParts": "per-part" });
+    expect((await freshStore()).getState().exportOptions).toEqual({ type: "obj", stl: "ascii", parts: "per-part" });
+    store.getState().setExportOptions({ type: "stl", stl: "binary", parts: "per-part" });
+    expect((await freshStore()).getState().exportOptions).toEqual({ type: "stl", stl: "binary", parts: "per-part" });
   });
 });
 

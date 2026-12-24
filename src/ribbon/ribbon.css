@@ -15,23 +15,26 @@
   border-bottom: 1px solid var(--border);
 }
 
-.rb-file {
+.rb-tabmenu {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   height: 26px;
-  margin-bottom: 3px;
+  margin-bottom: -1px; /* in line with the tabs' names */
   padding: 0 10px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text);
-  font-weight: 600;
   cursor: default;
 }
 
-.rb-file:hover,
-.rb-file.is-open {
+.rb-tabmenu.is-strong {
+  font-weight: 600;
+}
+
+.rb-tabmenu:hover,
+.rb-tabmenu.is-open {
   background: var(--surface-3);
 }
 
@@ -41,6 +44,10 @@
   height: 16px;
   margin: 0 8px 8px;
   background: var(--border-strong);
+}
+
+.rb-tabbar-end {
+  flex: 1 1 auto;
 }
 
 .rb-tablist {
@@ -162,6 +169,23 @@
   white-space: nowrap;
 }
 
+.rb-group-menu {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: default;
+}
+
+.rb-group-menu:hover,
+.rb-group-menu.is-open {
+  background: var(--surface-3);
+}
+
 /* Buttons */
 .rb-btn {
   position: relative;
@@ -210,6 +234,11 @@
   padding: 12px 6px 0; /* room above the icon for the Soon pill */
 }
 
+/* A name that needs more than two lines of the usual width. */
+.rb-large.is-wide {
+  max-width: 124px;
+}
+
 .rb-large .rb-icon {
   color: var(--text);
 }
@@ -220,6 +249,7 @@
   font-size: var(--fs-sm);
   line-height: 14px;
   text-align: center;
+  padding-bottom: 2px; /* the second line's descenders */
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }

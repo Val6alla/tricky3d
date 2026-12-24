@@ -166,6 +166,7 @@ export function fitView(box: Bounds, direction: ViewDirection, aspect: number, o
 export function zoomLimits(sceneRadius: number) {
   const maxHalfHeight = Math.max(1000, sceneRadius * 20);
   return {
+    maxHalfHeight,
     minDistance: MIN_HALF_HEIGHT / TAN_HALF_FOV,
     maxDistance: maxHalfHeight / TAN_HALF_FOV,
     minZoom: ORTHO_HALF / maxHalfHeight,

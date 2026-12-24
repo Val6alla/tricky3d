@@ -245,6 +245,10 @@
   --rp-swatch: var(--rp-slim);
 }
 
+.rp-swatch-piece {
+  --rp-swatch: var(--vp-cut-point);
+}
+
 .rp-swatch-changed-new {
   --rp-swatch: var(--rp-changed-new);
 }
@@ -306,6 +310,24 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+.rp-pieces li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.rp-pieces .clip-btn {
+  flex: none;
+  white-space: nowrap;
+}
+
+.rp-pieces .clip-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .rp-place:hover,

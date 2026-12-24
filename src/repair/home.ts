@@ -13,14 +13,17 @@ import { checkFromStatus, primeCheck } from "./badges";
 import { toggleCutMode } from "./cut/session";
 import { runRepair } from "./ipc";
 import { toggleMoveNodes } from "./nodes";
+import { togglePiece } from "./pieces";
 import { loadScripts, scriptById } from "./scripts";
 import {
   CLOSE_REPAIR_FIRST,
   SELECT_PART_FIRST,
   SELECT_TRIANGLES_FIRST,
+  enterRepair,
   extractShells,
   hideSelectedTriangles,
   isRepairing,
+  keepShape,
   refreshStatus,
   runAction,
   withRepairSession as openRepairSession,
@@ -95,6 +98,15 @@ export function shellList(): Promise<void> {
   });
 }
 
+/** Modify › Edit shells ▸ Extract shells manually: repair mode with the Shell tool and the shell list. */
+export function extractShellsByHand(): Promise<void> {
+  return withRepairSession(() => {
+    useRepair.getState().setSelectTool("shell");
+    useRepair.getState().setPanelTab("shells");
+    toast("Click the shells to take out, then Extract parts › Selected shells to new part.");
+  });
+}
+
 /** Selects every damaged triangle; the action's message says how many. */
 export function selectByCriteria(): Promise<void> {
   return withRepairSession(() => runAction("select_problem_triangles", {}, new Uint32Array(0)));
@@ -108,7 +120,7 @@ export function findOverlaps(): Promise<void> {
 export function hideTriangles(): Promise<void> {
   return withRepairSession(() => {
     const result = hideSelectedTriangles();
-    if (result.kind === "hidden") toast(`Hidden ${result.count} triangles. Click Hide selected triangles again to show all.`);
+    if (result.kind === "hidden") toast(`Hidden ${result.count} triangles. Right-click › Show hidden triangles brings them back.`);
     else if (result.kind === "shown") toast("All triangles shown.");
     else toast(SELECT_TRIANGLES_FIRST);
   });
@@ -226,7 +238,20 @@ export async function batchRepair(): Promise<void> {
         withStatus: true,
         checkShape: true,
       });
-      if (run.shape?.alarming) toast(`"${part.name}": ${run.shape.summary[0]}`, "warn");
+      const shape = run.shape;
+      if (shape?.alarming) {
+        if (run.changed) keepShape(run.mesh, shape);
+        const show = () => {
+          const repaired = useStore.getState().parts.find((p) => p.mesh === run.mesh);
+          if (!repaired) {
+            toast("That part no longer exists.");
+            return;
+          }
+          if (useRepair.getState().session?.partId !== repaired.id) enterRepair(repaired.id);
+          if (useRepair.getState().session?.partId === repaired.id) togglePiece(0);
+        };
+        toast(`"${part.name}": ${shape.summary[0]}`, "warn", run.changed && shape.loose.length > 0 ? { label: "Show piece", run: show } : undefined);
+      }
       if (!run.changed) {
         if (run.status) primeCheck(part.mesh, checkFromStatus(run.status));
         continue;

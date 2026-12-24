@@ -20,7 +20,8 @@ import { enterRepair, isRepairing, runAction } from "../repair/session";
 import { useRepair } from "../repair/store";
 import { useStore } from "../store";
 import { useUi } from "../ui";
-import { listenWhileMounted, mayCloseWindow } from "./hooks";
+import { mayCloseWindow } from "./exit";
+import { listenWhileMounted } from "./hooks";
 
 /** A listen() whose promise the test settles by hand. */
 function deferredListen() {

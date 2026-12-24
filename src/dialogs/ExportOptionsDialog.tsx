@@ -1,4 +1,6 @@
 import { useId, useState } from "react";
+import { EXPORT_TYPES } from "../io/exportTypes";
+import type { ExportType } from "../io/ipc";
 import type { ExportOptions } from "../store";
 import { Dialog } from "./Dialog";
 import { answerPrompt } from "./PlacePromptDialog";
@@ -14,6 +16,8 @@ export interface ExportOptionsDialogProps {
   onClose(): void;
 }
 
+const TYPE_NAMES: Record<ExportType, string> = { stl: "STL", "3mf": "3MF", obj: "OBJ", ply: "PLY", amf: "AMF", off: "OFF", wrl: "VRML", x3d: "X3D", "3ds": "3DS", gts: "GTS" };
+
 function Choice({ name, checked, label, help, onPick }: { name: string; checked: boolean; label: string; help: string; onPick(): void }) {
   return (
     <label className="dlg-check">
@@ -27,13 +31,15 @@ function Choice({ name, checked, label, help, onPick }: { name: string; checked:
 }
 
 /**
- * Export's options, before the system's save dialog: how STL is written and, for several parts, one file or one file
- * per part. It opens on the options used last time. Continue goes on to the save dialog; Cancel, Esc or a click
+ * Export's options, before the system's save dialog: the file type, how STL is written and, for several parts, one file
+ * or one file per part. It opens on the options used last time. Continue goes on to the save dialog; Cancel, Esc or a click
  * outside stops the export.
  */
 export function ExportOptionsDialog({ count, shells = count, options, resolve, onClose }: ExportOptionsDialogProps) {
+  const [type, setType] = useState(options.type);
   const [stl, setStl] = useState(options.stl);
   const [parts, setParts] = useState(options.parts);
+  const typeId = useId();
   const stlName = useId();
   const partsName = useId();
   const stlTitle = useId();
@@ -43,18 +49,32 @@ export function ExportOptionsDialog({ count, shells = count, options, resolve, o
     <Dialog
       title={count === 1 ? "Export 1 part" : `Export ${count} parts`}
       onClose={() => answerPrompt(resolve, onClose, null)}
-      onOk={() => answerPrompt(resolve, onClose, { stl, parts })}
+      onOk={() => answerPrompt(resolve, onClose, { type, stl, parts })}
       okLabel="Continue"
     >
-      <section className="dlg-section" aria-labelledby={stlTitle}>
-        <h3 id={stlTitle} className="dlg-section-title">
-          STL type
-        </h3>
-        <div className="dlg-choices" role="radiogroup" aria-labelledby={stlTitle}>
-          <Choice name={stlName} checked={stl === "binary"} label="Binary" help="Small and quick to read. Most programs expect this." onPick={() => setStl("binary")} />
-          <Choice name={stlName} checked={stl === "ascii"} label="ASCII" help="Plain text you can read, several times larger." onPick={() => setStl("ascii")} />
-        </div>
-      </section>
+      <div className="dlg-type">
+        <label className="dlg-label" htmlFor={typeId}>
+          File type
+        </label>
+        <select id={typeId} className="dlg-input dlg-select" value={type} onChange={(e) => setType(EXPORT_TYPES.find((t) => t === e.target.value) ?? "stl")}>
+          {EXPORT_TYPES.map((t) => (
+            <option key={t} value={t}>
+              {TYPE_NAMES[t]} (*.{t})
+            </option>
+          ))}
+        </select>
+      </div>
+      {type === "stl" && (
+        <section className="dlg-section" aria-labelledby={stlTitle}>
+          <h3 id={stlTitle} className="dlg-section-title">
+            STL type
+          </h3>
+          <div className="dlg-choices" role="radiogroup" aria-labelledby={stlTitle}>
+            <Choice name={stlName} checked={stl === "binary"} label="Binary" help="Small and quick to read. Most programs expect this." onPick={() => setStl("binary")} />
+            <Choice name={stlName} checked={stl === "ascii"} label="ASCII" help="Plain text you can read, several times larger." onPick={() => setStl("ascii")} />
+          </div>
+        </section>
+      )}
       {(count > 1 || shells > count) && (
         <section className="dlg-section" aria-labelledby={partsTitle}>
           <h3 id={partsTitle} className="dlg-section-title">
@@ -65,7 +85,7 @@ export function ExportOptionsDialog({ count, shells = count, options, resolve, o
               name={partsName}
               checked={parts === "one-file"}
               label="One file with all parts"
-              help="The file name and type come from the next dialog."
+              help="You name the file in the next dialog."
               onPick={() => setParts("one-file")}
             />
             {count > 1 && (
@@ -73,7 +93,7 @@ export function ExportOptionsDialog({ count, shells = count, options, resolve, o
                 name={partsName}
                 checked={parts === "per-part"}
                 label="One file per part"
-                help="Each file is named after its part. In the next dialog, pick the folder and the type."
+                help="Each file is named after its part. In the next dialog, pick the folder."
                 onPick={() => setParts("per-part")}
               />
             )}

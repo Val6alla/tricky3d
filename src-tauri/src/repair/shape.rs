@@ -91,6 +91,8 @@ pub struct Loose {
     pub volume: f64,
     /// [min, max] corners, mm.
     pub bounds: Aabb,
+    /// One of its triangles in the result, for the window to find the rest by.
+    pub triangle: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -386,7 +388,11 @@ fn came_loose(part: &Surface, result: &Surface, control: &mut Control) -> Repair
                 .max_by(|&x, &y| is.volume[x as usize].total_cmp(&is.volume[y as usize]))
         });
         if body.is_some_and(|b| is.volume[b as usize] > volume) {
-            loose.push(Loose { volume, bounds });
+            loose.push(Loose {
+                volume,
+                bounds,
+                triangle: is.faces[s as usize][0],
+            });
         }
     }
     loose.sort_by(|a, b| b.volume.total_cmp(&a.volume));
@@ -748,6 +754,8 @@ mod tests {
         assert!(s.alarming && s.places.is_empty());
         assert_eq!(s.loose.len(), 1);
         assert!((s.loose[0].volume - 240.0).abs() < 1e-9);
+        assert_eq!(s.loose[0].bounds, [[20.0, 20.0, 0.0], [23.0, 24.0, 20.0]]);
+        assert_eq!(s.loose[0].triangle, big.triangle_count() as u32);
         assert_eq!(
             s.summary[0],
             "A piece that was joined to the part came loose: 3.00 × 4.00 × 20.00 mm at (21.50, 22.00, \

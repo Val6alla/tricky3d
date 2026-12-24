@@ -241,7 +241,7 @@ function reportLeftOut(t: Targets, past: string) {
 /** Opens the numeric Move / Rotate / Scale dialog for the selection, or says why it cannot. */
 export function openTransformDialog(mode: TransformMode): void {
   const { verb, past } = WORDS[mode];
-  if (targetsOrExplain(verb, past)) useUi.getState().openDialog({ kind: "transform", mode });
+  if (targetsOrExplain(verb, past)) useUi.getState().setPanelTool(mode);
 }
 
 /** Move / Rotate / Scale buttons: show the gizmo that does it (Move and Rotate share the combined one) and open the numeric dialog. */
@@ -284,6 +284,19 @@ export function applyScale(ids: readonly string[], delta: readonly number[]): bo
   if (!transformParts(ids, delta, "Scale")) return false;
   finishScale();
   return true;
+}
+
+/** The arrow and Page keys: moves the selection by `by` mm. Silent when it holds no part that can move. */
+export function nudgeSelection(by: Vec3): void {
+  const { parts } = transformTargets(useStore.getState());
+  if (parts.length) transformParts(parts.map((p) => p.id), translationMatrix(by), "Move");
+}
+
+/** X, Y and Z: turns the selection about its own centre. Silent when it holds no part that can turn. */
+export function rotateSelection(axis: Axis, degrees: number): void {
+  const { parts } = transformTargets(useStore.getState());
+  const box = groupBox(parts);
+  if (box) transformParts(parts.map((p) => p.id), rotateDelta(axis, degrees, centreOf(box)), "Rotate");
 }
 
 /** Sets matrices as one undo step; tells the user when nothing moved, since no step is recorded then. */

@@ -405,9 +405,8 @@ export interface ExportPick {
 }
 
 /**
- * The Export dialog: every format tricky3D writes, always in the order STL, 3MF, OBJ, PLY, AMF, OFF, with `format`
- * selected (on Windows; elsewhere the first type is, and the file name's extension decides). It opens as pickSaveFile
- * does. With `each` the parts go one file each into the folder picked, and the system does not ask about replacing
+ * The Export dialog: every format tricky3D writes, with `format` selected; the file name's extension decides in the end. It
+ * opens as pickSaveFile does. With `each` the parts go one file each into the folder picked, and the system does not ask about replacing
  * the name picked; otherwise it does. Null when cancelled.
  */
 export function pickExportFile(options: {

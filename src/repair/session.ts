@@ -15,10 +15,11 @@ import { message } from "@tauri-apps/plugin-dialog";
 import type { TabId } from "../features";
 import { formatCount, triangleCount } from "../info";
 import { browserOnly, errorMessage } from "../io/files";
-import { boundsOf, IDENTITY, type Bounds } from "../mesh";
+import { multiply } from "../matrix";
+import { boundsOf, IDENTITY, makeBox, translation, type Bounds } from "../mesh";
 import { bakeMesh, weldMesh } from "../ops/bake";
 import { BUSY_DELAY_MS, freshColors, meshOperationRunning, WAIT_MESSAGE } from "../ops/meshOps";
-import { useStore, type MeshData, type Part } from "../store";
+import { useStore, type MeshData, type Part, type Vec3 } from "../store";
 import { dialogSlotFree, toast, useUi } from "../ui";
 import { clearTriangleBvh } from "../viewport/triPick";
 import { checkFromStatus, primeCheck } from "./badges";
@@ -43,6 +44,7 @@ import {
   type SelectionInfo,
   type SelectMode,
 } from "./selection";
+import { togglePiece } from "./pieces";
 import { useRepair } from "./store";
 import type {
   ActionId,
@@ -73,6 +75,8 @@ export const DISCARD_LABEL = "Discard";
 /** The question requestApply asks when a run's shape check failed, and its button. */
 export const CHANGED_QUESTION = "Apply the repair anyway?";
 export const APPLY_LABEL = "Apply anyway";
+/** Said with it when a piece came loose. */
+export const LOOK_FIRST = "To look at the piece first, press Cancel and use Show piece in the repair panel. Cancel keeps the repair.";
 
 const repair = () => useRepair.getState();
 const session = () => useRepair.getState().session;
@@ -84,6 +88,27 @@ let tabBefore: TabId | null = null;
 const statuses = new WeakMap<MeshData, { status: RepairStatus; highlights: Highlights | null }>();
 /** The shape checks of the working copies that scripts and Wrap made. */
 const shapes = new WeakMap<MeshData, ShapeCheck>();
+/** The same for parts repaired many at once (Default repair), so opening one in repair mode lists what came loose. */
+const batchShapes = new WeakMap<MeshData, ShapeCheck>();
+const shapeOf = (mesh: MeshData) => shapes.get(mesh) ?? batchShapes.get(mesh) ?? null;
+
+/** Keeps the shape check of a part repaired outside repair mode, in the part's own coordinates. */
+export function keepShape(mesh: MeshData, shape: ShapeCheck): void {
+  batchShapes.set(mesh, shape);
+}
+
+/** `shape` where `matrix` puts the part. */
+function placedShape(shape: ShapeCheck, matrix: readonly number[]): ShapeCheck {
+  const at = <T extends { bounds: [Vec3, Vec3] }>(x: T): T => {
+    const [lo, hi] = x.bounds;
+    const middle = lo.map((v, k) => (v + hi[k]) / 2) as Vec3;
+    const box = boundsOf(makeBox(hi.map((v, k) => v - lo[k]) as Vec3), multiply(matrix, translation(...middle)));
+    return box ? { ...x, bounds: [box.min, box.max] } : x;
+  };
+  const [a, b, c, , d, e, f, , g, h, i] = matrix;
+  const scale = Math.abs(a * (e * i - f * h) - d * (b * i - c * h) + g * (b * f - c * e));
+  return { ...shape, places: shape.places.map(at), loose: shape.loose.map((x) => ({ ...at(x), volume: x.volume * scale })) };
+}
 
 // ---------------------------------------------------------------------------------------------
 // Entering and leaving
@@ -158,6 +183,8 @@ export function enterRepair(partId: string): void {
   const baked = bakeMesh(part.mesh, part.matrix);
   const mesh = baked === part.mesh ? baked : weldMesh(baked);
   const known = statuses.get(mesh);
+  const kept = batchShapes.get(part.mesh);
+  if (kept && mesh !== part.mesh) batchShapes.set(mesh, placedShape(kept, part.matrix));
   setSession({
     partId,
     partName: part.name,
@@ -170,7 +197,7 @@ export function enterRepair(partId: string): void {
     status: known?.status ?? null,
     highlights: known?.highlights ?? null,
     intersecting: null,
-    shape: null,
+    shape: batchShapes.get(mesh) ?? null,
     lastRun: null,
     hiddenTriangles: null,
   });
@@ -241,7 +268,8 @@ export function requestApply(): void {
     open();
     return;
   }
-  void ask(`${failed.map((s) => s.summary[0]).join("\n")}\n\n${CHANGED_QUESTION}`, "Apply repair", APPLY_LABEL).then((yes) => {
+  const look = current.shape?.loose.length ? `\n\n${LOOK_FIRST}` : "";
+  void ask(`${failed.map((s) => s.summary[0]).join("\n")}${look}\n\n${CHANGED_QUESTION}`, "Apply repair", APPLY_LABEL).then((yes) => {
     if (yes && session()?.mesh === current.mesh && !repair().busy) open();
   });
 }
@@ -468,7 +496,11 @@ async function run(request: RunRequest): Promise<RunResult | null> {
     setSession(withResult(now, started.selection, result, request));
     if (request.announce) toast(runSummary(request.label, result.reports));
     for (const w of runWarnings(result.reports, result.warnings)) toast(w, "warn");
-    if (result.shape?.alarming) toast(result.shape.summary[0], "warn");
+    const shape = result.shape;
+    if (shape?.alarming) {
+      const show = () => (session()?.shape === shape ? togglePiece(0) : toast("That repair is no longer open."));
+      toast(shape.summary[0], "warn", shape.loose.length > 0 ? { label: "Show piece", run: show } : undefined);
+    }
     return result;
   } catch (err) {
     if (err !== CANCELLED && repair().busy?.job === job) toast(errorMessage(err, `Could not run ${request.label}`), "error");
@@ -637,7 +669,7 @@ function show(current: RepairSession, move: HistoryMove) {
     status: known?.status ?? null,
     highlights: known?.highlights ?? null,
     intersecting: null,
-    shape: shapes.get(move.target.mesh) ?? null,
+    shape: shapeOf(move.target.mesh),
     hiddenTriangles: move.target.mesh === current.mesh ? current.hiddenTriangles : null,
   });
   if (!known && repair().autoUpdate) void refreshStatus();
@@ -850,6 +882,14 @@ export function hideSelectedTriangles(): { kind: "hidden"; count: number } | { k
     return { kind: "shown" };
   }
   return { kind: "none" };
+}
+
+/** Shows every hidden triangle again; false when none was hidden. */
+export function showHiddenTriangles(): boolean {
+  const current = session();
+  if (!current?.hiddenTriangles || countSelected(current.hiddenTriangles) === 0) return false;
+  setSession({ ...current, hiddenTriangles: null });
+  return true;
 }
 
 export async function extractShells(): Promise<void> {
