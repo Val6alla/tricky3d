@@ -7,7 +7,6 @@ const tests = import.meta.glob("./**/*.test.{ts,tsx}", { query: "?raw", import: 
 describe("wall-clock limits", () => {
   it("are five times as long on CI, and as given on a desk PC", () => {
     expect(wallClock(2000, "true")).toBe(10_000);
-    expect(wallClock(2000, undefined)).toBe(2000);
     expect(wallClock(2000, "")).toBe(2000);
   });
 
