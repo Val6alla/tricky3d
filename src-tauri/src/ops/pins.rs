@@ -6,12 +6,16 @@
 //! (`Fit::clear`, exact, since pin and hole are prisms). Where none fits, it is left out and the
 //! result says so.
 
+use std::sync::atomic::Ordering;
+
+use rayon::prelude::*;
 use serde::Deserialize;
 
 use super::cut::{Plane, cut as plane_cut};
+use super::perforation::walls_on;
 use super::solid::{Keep, Solid, basis, prism, round, try_cut};
 use crate::mesh::Mesh;
-use crate::repair::exact::{P3, add, dot, length, scale, sub};
+use crate::repair::exact::{P3, add, cross, dot, length, scale, sub};
 use crate::repair::{Control, RepairError, RepairResult};
 
 /// `PinSettings` in src/shape/types.ts, mm.
@@ -177,18 +181,79 @@ fn distance_from_axis(polygon: &[P3]) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
-/// Spots tried along the longer side of the section when a count is asked for.
+/// A piece of the section's outline, and the way across it into the material.
+struct Side {
+    ends: [P3; 2],
+    inward: P3,
+}
+
+/// Spots tried along the longer side of the section when a count is asked for, and along its outline.
 const SPOTS: f64 = 64.0;
+const WALL_SPOTS: f64 = 1000.0;
+/// Heights along a pin and its hole at which the wall round them is measured.
+const LEVELS: usize = 5;
+
+/// Points evenly along the outline, moved to the middle of the wall there, so that a wall wide enough
+/// for a pin has a spot however large the part is.
+fn along_walls(fit: &Fit, sides: &[Side]) -> Vec<P3> {
+    let long = |s: &Side| length(sub(s.ends[1], s.ends[0]));
+    let step = (sides.iter().map(long).sum::<f64>() / WALL_SPOTS).max(0.05);
+    let mut from: Vec<(P3, P3)> = Vec::new();
+    let mut next = step / 2.0;
+    for s in sides {
+        let long = long(s);
+        while next < long {
+            let along = scale(sub(s.ends[1], s.ends[0]), next / long);
+            from.push((add(s.ends[0], along), s.inward));
+            next += step;
+        }
+        next -= long;
+    }
+    from.par_iter()
+        .filter_map(|&(p, inward)| wall_middle(fit, p, inward))
+        .collect()
+}
+
+/// The middle of the material across the outline at `p`, as far as it goes straight on along the
+/// whole pin and hole: a wall that leans has less room than its section shows.
+fn wall_middle(fit: &Fit, p: P3, inward: P3) -> Option<P3> {
+    let [lo, hi] = fit.solid.tree.bounds()?;
+    let across = length(sub(hi, lo)) + 1.0;
+    // The walls on the line across the outline `height` mm along the pins, as distances from it.
+    let walls = |height: f64| -> Option<Vec<(f64, f64)>> {
+        let middle = add(p, scale(fit.axis, height));
+        let from = sub(middle, scale(inward, across));
+        let found = walls_on(fit.solid, from, scale(inward, 2.0 * across))?;
+        let mm = |s: f64| (2.0 * s - 1.0) * across;
+        Some(found.into_iter().map(|w| (mm(w.0), mm(w.1))).collect())
+    };
+    let mut room = walls(0.0)?
+        .into_iter()
+        .min_by(|a, b| a.0.abs().total_cmp(&b.0.abs()))?;
+    let s = fit.settings;
+    let (from, to) = (-s.wall, s.length + s.clearance + s.wall);
+    for k in 0..LEVELS {
+        let height = from + (to - from) * k as f64 / (LEVELS - 1) as f64;
+        room = walls(height)?
+            .into_iter()
+            .map(|w| (w.0.max(room.0), w.1.min(room.1)))
+            .max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)))?;
+    }
+    (room.0 < room.1).then(|| add(p, scale(inward, (room.0 + room.1) / 2.0)))
+}
 
 /// Where the pins go (points on the plane), and how many had no room.
 fn places(fit: &Fit, plane: &Plane, control: &Control) -> RepairResult<(Vec<P3>, usize)> {
     let s = fit.settings;
     let base = scale(plane.normal, plane.offset);
-    // The section's box in the plane.
+    // The section's outline, and its box in the plane.
+    let mut sides: Vec<Side> = Vec::new();
     let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
     for t in &fit.solid.tris {
         let corners = t.map(|v| fit.solid.points[v as usize]);
         let d = corners.map(|c| dot(c, plane.normal) - plane.offset);
+        let mut ends = [[0.0; 3]; 2];
+        let mut met = 0;
         for i in 0..3 {
             let j = (i + 1) % 3;
             if (d[i] < 0.0) != (d[j] < 0.0) {
@@ -200,6 +265,19 @@ fn places(fit: &Fit, plane: &Plane, control: &Control) -> RepairResult<(Vec<P3>,
                     lo[k] = lo[k].min(dot(q, *axis));
                     hi[k] = hi[k].max(dot(q, *axis));
                 }
+                ends[met] = q;
+                met += 1;
+            }
+        }
+        if met == 2 {
+            let out = cross(sub(corners[1], corners[0]), sub(corners[2], corners[0]));
+            let inward = sub(scale(plane.normal, dot(out, plane.normal)), out);
+            let long = length(inward);
+            if long > 0.0 {
+                sides.push(Side {
+                    ends,
+                    inward: scale(inward, 1.0 / long),
+                });
             }
         }
     }
@@ -222,6 +300,15 @@ fn places(fit: &Fit, plane: &Plane, control: &Control) -> RepairResult<(Vec<P3>,
             .map(|(x, y)| at(x, y))
             .collect()
     };
+    // The spots with room for a pin, and those without.
+    let cancel = control.cancel_flag();
+    let sorted = |spots: Vec<P3>, wall: f64| -> RepairResult<(Vec<P3>, Vec<P3>)> {
+        let (good, bad) = spots
+            .into_par_iter()
+            .partition(|&p| !cancel.load(Ordering::Relaxed) && fit.clear(p, wall));
+        control.check()?;
+        Ok((good, bad))
+    };
     let apart = 2.0 * s.reach() + s.wall;
     let Some(count) = s.count else {
         let step = s.spacing.max(apart);
@@ -230,15 +317,12 @@ fn places(fit: &Fit, plane: &Plane, control: &Control) -> RepairResult<(Vec<P3>,
                 "The spacing makes too many pins for this part. Enter a wider one.".into(),
             ));
         }
-        let spots = grid(step);
-        let mut good = Vec::new();
-        let mut left_out = 0;
-        for p in spots {
-            control.check()?;
-            if fit.clear(p, s.wall) {
+        let (mut good, bad) = sorted(grid(step), s.wall)?;
+        // Then along the walls, where the grid put none.
+        let free = |good: &[P3], p: P3| good.iter().all(|&q| length(sub(p, q)) >= step);
+        for p in sorted(along_walls(fit, &sides), s.wall)?.0 {
+            if free(&good, p) {
                 good.push(p);
-            } else if fit.solid.inside(p) {
-                left_out += 1;
             }
         }
         if good.len() > MOST_PINS {
@@ -247,22 +331,18 @@ fn places(fit: &Fit, plane: &Plane, control: &Control) -> RepairResult<(Vec<P3>,
                 good.len()
             )));
         }
+        let left_out = bad
+            .into_iter()
+            .filter(|&p| free(&good, p) && fit.solid.inside(p))
+            .count();
         return Ok((good, left_out));
     };
     let step = (size[0].max(size[1]) / SPOTS).max(0.05);
-    let mut spots = Vec::new();
-    for p in grid(step) {
-        control.check()?;
-        if fit.clear(p, s.wall) {
-            spots.push(p);
-        }
-    }
+    let mut spots = grid(step);
+    spots.extend(along_walls(fit, &sides));
+    let spots = sorted(spots, s.wall)?.0;
     // Well inside the part where there is room for all, up to the least wall where there is not.
-    let roomy: Vec<P3> = spots
-        .iter()
-        .copied()
-        .filter(|&p| fit.clear(p, s.wall.max(s.diameter / 2.0)))
-        .collect();
+    let roomy = sorted(spots.clone(), s.wall.max(s.diameter / 2.0))?.0;
     let mut best = spread(&roomy, count, apart);
     if best.len() < count {
         let all = spread(&spots, count, apart);

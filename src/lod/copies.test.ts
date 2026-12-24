@@ -93,7 +93,7 @@ describe("level of detail", () => {
     layer.dispose();
   });
 
-  it("draws the part in full after an edit, and keeps its colours on the copy", async () => {
+  it("makes a new copy after an edit, and keeps its colours on the copy", async () => {
     const colors = new Uint8Array(20_000 * 3).map((_, i) => Math.floor(i / 3) % 251);
     const id = addSheet(100, { colors, lod: 50 });
     await copiesReady();
@@ -102,6 +102,34 @@ describe("level of detail", () => {
     expect([...copy.colors!.slice(0, 6)]).toEqual([10_000 % 251, 10_000 % 251, 10_000 % 251, 10_001 % 251, 10_001 % 251, 10_001 % 251]);
     s().replaceParts([{ remove: [id], add: [{ name: "Hull", mesh: sheet(100) }] }], "Repair");
     expect(lightCopy(s().parts[0])).toBeNull();
+    await copiesReady();
+    expect(lightCopy(s().parts[0])).not.toBeNull();
+    expect(lightCopy(s().parts[0])).not.toBe(copy);
+  });
+
+  it("stays with what a repair and a cut make, and comes back with undo", () => {
+    const levels = () => s().parts.map((p) => p.lod);
+    const hull = addSheet(4);
+    const mast = addSheet(4, { lod: 50 });
+    s().select([hull]);
+    setLevelOfDetail(10);
+    const [repaired] = s().replaceParts([{ remove: [hull], add: [{ name: "Hull", mesh: sheet(4) }] }], "Repair");
+    expect(levels()).toEqual([10, 50]);
+    const halves = s().replaceParts([{ remove: [repaired], add: [{ name: "below", mesh: sheet(3) }, { name: "above", mesh: sheet(3) }] }], "Cut");
+    expect(levels()).toEqual([10, 10, 50]);
+    // The first part's level for a merge; one the edit gives itself; none for a part made from nothing.
+    s().replaceParts([{ remove: [halves[1], mast], add: [{ name: "Merged", mesh: sheet(3) }] }], "Merge");
+    expect(levels()).toEqual([10, 10]);
+    s().replaceParts([{ remove: [], add: [{ name: "Kept", mesh: sheet(3) }], after: halves[0] }, { remove: [], add: [{ name: "Own", mesh: sheet(3), lod: 25 }], after: halves[0] }, { remove: [], add: [{ name: "New", mesh: sheet(3) }] }], "Edit");
+    expect(s().parts.map((p) => [p.name, p.lod])).toEqual([["below", 10], ["Kept", 10], ["Own", 25], ["Merged", 10], ["New", undefined]]);
+    s().undo();
+    s().undo();
+    s().undo();
+    expect(levels()).toEqual([10, 50]);
+    s().undo();
+    expect(levels()).toEqual([10, 50]);
+    s().undo();
+    expect(levels()).toEqual([undefined, 50]);
   });
 
   it("at Automatic draws big parts lighter only while the view moves", async () => {

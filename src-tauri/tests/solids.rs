@@ -141,13 +141,40 @@ fn a_cut_with_pins_does_every_part_it_can_and_says_why_not() {
     assert_eq!(note(&b, 0), "");
     assert_eq!(note(&b, 1), "");
     assert!(
-        note(&b, 2).starts_with("2 of 2 pins were left out"),
+        note(&b, 2).starts_with("Cut without pins: the wall is too thin"),
         "{}",
         note(&b, 2)
     );
     assert!(of(&b, 3).is_empty());
     assert!(note(&b, 3).contains("not closed"));
     survives_stl(&of(&b, 1), "pins-stl");
+}
+
+#[test]
+fn a_curved_hull_gets_pins_in_its_walls_or_says_there_are_none() {
+    let meshes = [hull(40, 48, 3.0), hull(40, 48, 0.5)];
+    for (count, tilt) in [(json!(4), 0.0), (Value::Null, 0.0), (json!(4), 0.2)] {
+        let pins = json!({"count": count, "spacing": 20.0, "diameter": 1.0, "length": 2.0, "clearance": 0.1, "square": false, "wall": 0.4, "swap": false});
+        // Through the middles of both: they lie 100 mm apart along x.
+        let b = run(json!({"type": "pins", "normal": [0.0, tilt, 1.0], "offset": 3.013 + 7.0 * tilt, "gap": 0.0, "pins": pins}), &meshes).unwrap();
+        let round = |r: f64| 24.0 * r * r * (std::f64::consts::TAU / 48.0).sin();
+        let half_step = std::f64::consts::PI / 48.0;
+        let each = 2.0 * round(0.5) - 2.1 * round(0.5 + 0.1 / half_step.cos());
+        let change =
+            |i: usize| of(&b, i).iter().map(|m| volume(m)).sum::<f64>() - stats(&meshes[i]).volume;
+        let made = change(0) / each;
+        assert!((made - made.round()).abs() < 0.05, "{made} pins");
+        assert!(made > 3.5, "{made} pins for {count}");
+        if count == json!(4) {
+            assert_eq!((made.round(), note(&b, 0)), (4.0, String::new()));
+        }
+        assert!(change(1).abs() < 0.05);
+        assert!(
+            note(&b, 1).starts_with("Cut without pins"),
+            "{}",
+            note(&b, 1)
+        );
+    }
 }
 
 #[test]

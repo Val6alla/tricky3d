@@ -100,7 +100,13 @@ impl Tool {
                 let Some(mut made) = pins::cut(part, &plane, pins, control)? else {
                     return Ok(out);
                 };
-                if made.left_out > 0 {
+                if made.pins == 0 {
+                    out.notes.push(
+                        "Cut without pins: the wall is too thin or too short for them everywhere. \
+                         Try thinner or shorter pins, or a smaller least wall."
+                            .into(),
+                    );
+                } else if made.left_out > 0 {
                     let (n, all) = (made.left_out, made.left_out + made.pins);
                     out.notes.push(format!(
                         "{n} of {all} pins {} left out, since there the wall is too thin or too short for {}.",

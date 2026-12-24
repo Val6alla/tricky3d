@@ -367,13 +367,8 @@ pub fn write_painted<W: Write>(
     Ok(w)
 }
 
-/// The files `write_painted`'s colours lie in: "<title>.mtl", and each picture used as "<title>_1.png" and so on.
-pub fn companions(
-    title: &str,
-    parts: &[NamedMesh],
-    looks: &[Option<Look>],
-    pictures: &[Picture],
-) -> Vec<(String, Vec<u8>)> {
+/// The colours the parts have on triangles without a picture, and the pictures (by index) of the others.
+fn used(parts: &[NamedMesh], looks: &[Option<Look>]) -> (BTreeSet<[u8; 3]>, BTreeSet<u32>) {
     let mut colors = BTreeSet::new();
     let mut used = BTreeSet::new();
     for (k, p) in parts.iter().enumerate() {
@@ -387,6 +382,36 @@ pub fn companions(
             };
         }
     }
+    (colors, used)
+}
+
+/// The file picture `k` goes to.
+fn picture_file(title: &str, k: u32, picture: &Picture) -> String {
+    let ext = paint::extension(paint::kind(&picture.bytes).unwrap_or_default());
+    format!("{title}_{}.{ext}", k + 1)
+}
+
+/// The names of `companions`.
+pub fn companion_names(
+    title: &str,
+    parts: &[NamedMesh],
+    looks: &[Option<Look>],
+    pictures: &[Picture],
+) -> Vec<String> {
+    let picture = |k: u32| Some(picture_file(title, k, pictures.get(k as usize)?));
+    std::iter::once(format!("{title}.mtl"))
+        .chain(used(parts, looks).1.into_iter().filter_map(picture))
+        .collect()
+}
+
+/// The files `write_painted`'s colours lie in: "<title>.mtl", and each picture used as "<title>_1.png" and so on.
+pub fn companions(
+    title: &str,
+    parts: &[NamedMesh],
+    looks: &[Option<Look>],
+    pictures: &[Picture],
+) -> Vec<(String, Vec<u8>)> {
+    let (colors, used) = used(parts, looks);
     let mut out = Vec::new();
     let mut text = String::from("# tricky3D\n");
     for c in colors {
@@ -399,8 +424,7 @@ pub fn companions(
     for k in used {
         text += &format!("newmtl picture_{}\nKd 1 1 1\n", k + 1);
         if let Some(p) = pictures.get(k as usize) {
-            let ext = paint::extension(paint::kind(&p.bytes).unwrap_or_default());
-            let name = format!("{title}_{}.{ext}", k + 1);
+            let name = picture_file(title, k, p);
             text += &format!("map_Kd {name}\n");
             out.push((name, p.bytes.clone()));
         }

@@ -1,14 +1,20 @@
 //! Cutting and joining closed solids where they meet only: drain holes and plugs, pins and their
 //! holes, free cuts, perforation. The part's triangles near the tools and the tools' own go through
-//! the exact arrangement of Wrap part surface (src/repair/arrangement.rs); each piece is kept or
+//! the exact arrangement of Wrap part surface (src/repair/arrangement.rs); each patch of it is kept or
 //! dropped by which side of the other solid it lies on, and the rest of the part stays as it was.
 //! Tools should not have faces lying in the part's own: callers place them so.
 
+use std::collections::BTreeMap;
+
+use rayon::prelude::*;
+
 use super::hollow::SEGMENTS;
 use crate::mesh::{Mesh, weld_indexed};
+use crate::repair::arrangement::{self, Arrangement};
 use crate::repair::bvh::{self, Aabb, Bvh};
-use crate::repair::exact::{self, P3, add, cross, dot, scale, sub};
-use crate::repair::{Control, RepairError, RepairResult, arrangement};
+use crate::repair::exact::{self, P3, add, cross, dot, length, scale, sub};
+use crate::repair::wrap::{join, mend_on_grid, root};
+use crate::repair::{Control, RepairError, RepairResult, tritri};
 
 /// A direction square to `n` and to the vector returned with it: `u × v = n`, for a unit `n`. Along
 /// the world's axes where `n` is, so square pins in a level cut stand square to the platform.
@@ -163,6 +169,50 @@ pub(crate) struct Cut {
     pub first_new: usize,
 }
 
+/// The faces in patches that lie on one side of the other solid each: joined through every edge that
+/// only faces of their own solid meet at. With each patch the middle of its roomiest face (the
+/// largest smallest height), where asking for the side is safest: beside the cut there are slivers
+/// so thin that rounding their middle can put it on the wrong side.
+fn one_sided(arr: &Arrangement, of_part: &impl Fn(usize) -> bool) -> Vec<(P3, Vec<u32>)> {
+    let mut sides: Vec<(u32, u32, u32)> = (0..arr.faces.len())
+        .flat_map(|f| {
+            let t = arr.faces[f];
+            [0, 1, 2].map(|k| {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                (a.min(b), a.max(b), f as u32)
+            })
+        })
+        .collect();
+    sides.par_sort_unstable();
+    let mut parent: Vec<u32> = (0..arr.faces.len() as u32).collect();
+    for edge in sides.chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)) {
+        let own = of_part(edge[0].2 as usize);
+        if edge.iter().all(|s| of_part(s.2 as usize) == own) {
+            for s in &edge[1..] {
+                join(&mut parent, edge[0].2, s.2);
+            }
+        }
+    }
+    let mut patches: BTreeMap<u32, (f64, P3, Vec<u32>)> = BTreeMap::new();
+    for f in 0..arr.faces.len() as u32 {
+        let [a, b, c] = arr.faces[f as usize].map(|id| arr.pt(id).p);
+        let longest = length(sub(b, a))
+            .max(length(sub(c, b)))
+            .max(length(sub(a, c)));
+        let height = length(cross(sub(b, a), sub(c, a))) / longest.max(f64::MIN_POSITIVE);
+        let patch =
+            patches
+                .entry(root(&mut parent, f))
+                .or_insert((f64::NEG_INFINITY, a, Vec::new()));
+        if height > patch.0 {
+            patch.0 = height;
+            patch.1 = [0, 1, 2].map(|k| (a[k] + b[k] + c[k]) / 3.0);
+        }
+        patch.2.push(f);
+    }
+    patches.into_values().map(|p| (p.1, p.2)).collect()
+}
+
 /// `part` (closed, oriented) cut by `tools` (closed, oriented, apart from each other): only the
 /// part's triangles whose boxes meet a tool's box take part. With `whole`, the part's other
 /// triangles come first, as they were; without, only the pieces the cut keeps.
@@ -238,18 +288,19 @@ pub(crate) fn cut(
     control.check()?;
     // Which faces stay: the part's pieces outside the tools (inside, for an intersection), and the
     // tools' pieces inside the part.
-    let point = |id: u32| arr.pt(id).p;
-    let kept: Vec<bool> = (0..arr.faces.len())
-        .map(|f| {
-            let [a, b, c] = arr.faces[f].map(point);
-            let centre = [0, 1, 2].map(|k| (a[k] + b[k] + c[k]) / 3.0);
-            if (arr.source[f] as usize) < patch_triangles {
-                tool_solid.inside(centre) == (keep == Keep::Intersection)
-            } else {
-                part_solid.inside(centre) == (keep != Keep::Union)
-            }
-        })
-        .collect();
+    let of_part = |f: usize| (arr.source[f] as usize) < patch_triangles;
+    let mut kept = vec![false; arr.faces.len()];
+    for (at, faces) in one_sided(&arr, &of_part) {
+        control.check()?;
+        let keep = if of_part(faces[0] as usize) {
+            tool_solid.inside(at) == (keep == Keep::Intersection)
+        } else {
+            part_solid.inside(at) == (keep != Keep::Union)
+        };
+        for f in faces {
+            kept[f as usize] = keep;
+        }
+    }
     control.check()?;
     // The new mesh: the part's points (all of them with `whole`), then the tools' points and the
     // points the cut made, as they are used.
@@ -302,6 +353,36 @@ pub(crate) fn cut(
     Ok(Ok(Cut { mesh, first_new }))
 }
 
+/// mm: the step of the grid that crossings beside a cut are mended on. A point moves by a few steps at
+/// most.
+const MEND_STEP: f64 = 1e-4;
+
+/// The cut with the crossings mended that rounding its points to f32 made: slivers beside the cut,
+/// thinner than f32 can tell apart, that cross each other. Only the triangles there change; those of
+/// the part among them count as new.
+fn mend_rounding(made: &Cut, control: &mut Control) -> RepairResult<Cut> {
+    let first = made.first_new as u32;
+    let mut pairs = tritri::intersecting_pairs(&made.mesh, &mut control.sub(0.0, 0.3))?;
+    pairs.retain(|&(a, b)| a >= first || b >= first);
+    let (mesh, origin, _) =
+        mend_on_grid(&made.mesh, &pairs, MEND_STEP, &mut control.sub(0.3, 1.0))?;
+    let same = |t: usize| {
+        origin[t] < first
+            && exact::corners(&mesh, t as u32) == exact::corners(&made.mesh, origin[t])
+    };
+    let (old, new): (Vec<usize>, Vec<usize>) = (0..mesh.triangle_count()).partition(|&t| same(t));
+    let first_new = old.len();
+    let indices = old
+        .into_iter()
+        .chain(new)
+        .flat_map(|t| [0, 1, 2].map(|k| mesh.indices[3 * t + k]))
+        .collect();
+    Ok(Cut {
+        mesh: super::compact(&mesh.positions, indices),
+        first_new,
+    })
+}
+
 /// One cut, checked: closed, oriented and free of new crossings, or what is wrong with it.
 pub(crate) fn try_cut(
     part: &Mesh,
@@ -326,13 +407,16 @@ pub(crate) fn try_cut(
     if made.mesh.triangle_count() == 0 {
         return Ok(Ok(made.mesh));
     }
-    let checked = super::shell::verify(
-        &made.mesh,
-        if whole { made.first_new } else { 0 },
-        &mut control.sub(0.7, 1.0),
-    )?;
+    let mut checked = super::shell::verify(&made.mesh, made.first_new, &mut control.sub(0.7, 0.8))?;
     if checked.closed && checked.oriented && checked.new_crossings == 0 {
         return Ok(Ok(made.mesh));
+    }
+    if checked.closed && checked.oriented {
+        let mended = mend_rounding(&made, &mut control.sub(0.8, 0.9))?;
+        checked = super::shell::verify(&mended.mesh, mended.first_new, &mut control.sub(0.9, 1.0))?;
+        if checked.closed && checked.oriented && checked.new_crossings == 0 {
+            return Ok(Ok(mended.mesh));
+        }
     }
     Ok(Err([
         (!checked.closed).then_some("not closed"),

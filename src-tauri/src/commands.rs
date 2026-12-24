@@ -178,7 +178,10 @@ pub async fn recent_open(
 }
 
 #[tauri::command]
-pub async fn export_mesh(grants: State<'_, Grants>, request: Request<'_>) -> Result<(), String> {
+pub async fn export_mesh(
+    grants: State<'_, Grants>,
+    request: Request<'_>,
+) -> Result<Vec<String>, String> {
     let bundle = bundle_of(&request, "export")?;
     if let Some(path) = target_path(&bundle.meta) {
         let extension = bundle

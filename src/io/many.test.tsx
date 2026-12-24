@@ -62,7 +62,7 @@ describe("many parts at once", () => {
       askOptions: async (_n, last) => last,
       remember: () => {},
       pick: async (r) => ({ path: r.defaultPath, format: r.format }),
-      writeOne: async () => {},
+      writeOne: async () => [],
       writeEach: async (_path, _format, _replace, list): Promise<EachResult> => {
         written.push(...list.map((p) => p.name));
         return { written: ["K7-01 bow.stl"], existing: [], stopped: true };

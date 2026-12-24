@@ -226,9 +226,12 @@ function outMeshes(meshes: MeshOut[]): OutMesh[] {
   return meshes.map(({ mesh, look, ...info }) => ({ info, positions: mesh.positions, indices: mesh.indices, ...(look ? { extra: look as Record<string, Uint32Array | Float32Array> } : {}) }));
 }
 
-/** Writes the meshes into one file of `format`, each with its matrix baked into the vertices. */
-export async function exportMeshes(path: string, format: ExportFormat, meshes: MeshOut[], pictures: readonly PictureFile[] = []): Promise<void> {
-  await invoke("export_mesh", encodeBundle({ path, format, pictures }, outMeshes(meshes)));
+/**
+ * Writes the meshes into one file of `format`, each with its matrix baked into the vertices. Unless `replace`, it writes
+ * nothing while any of the files an OBJ's colours go to beside it is already there, and answers their names instead.
+ */
+export async function exportMeshes(path: string, format: ExportFormat, replace: boolean, meshes: MeshOut[], pictures: readonly PictureFile[] = []): Promise<string[]> {
+  return invoke<string[]>("export_mesh", encodeBundle({ path, format, replace, pictures }, outMeshes(meshes)));
 }
 
 /** What exportEach did: the files it wrote, or, when it wrote none, the files that are already there. */

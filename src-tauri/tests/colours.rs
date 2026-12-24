@@ -4,10 +4,14 @@
 mod common;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
-use tricky3d_lib::formats::paint::{Look, NO_PICTURE, Paint, Picture};
+use serde_json::json;
+use tricky3d_lib::bundle::{BlobRef, Bundle, OutMesh, decode, encode_with_extra};
+use tricky3d_lib::formats::paint::{Look, NO_PICTURE, Paint, Picture, to_base64};
 use tricky3d_lib::formats::{ExportFormat, Imported, NamedMesh, export_painted, import_file};
-use tricky3d_lib::mesh::Mesh;
+use tricky3d_lib::jobs;
+use tricky3d_lib::mesh::{IDENTITY, Mesh};
 use tricky3d_lib::progress::Progress;
 
 const RED: [u8; 3] = [255, 0, 0];
@@ -317,5 +321,101 @@ fn exports_keep_them() {
             got.parts[2].color.is_none() || format == ExportFormat::Obj,
             "{name}: a part without colours gets none"
         );
+    }
+}
+
+/// Tetrahedra with a picture on every triangle, as the window sends them for an OBJ into `folder`.
+fn painted_request(path: &Path, names: &[&str], replace: bool) -> Bundle {
+    let mesh = tetrahedron();
+    let colors = [0xff0000u32; 4];
+    let (uv, picture) = ([0.5f32; 24], [0u32; 4]);
+    let meshes: Vec<OutMesh> = (names.iter())
+        .map(|name| OutMesh {
+            info: json!({"name": name, "matrix": IDENTITY.to_vec()})
+                .as_object()
+                .unwrap()
+                .clone(),
+            positions: &mesh.positions,
+            indices: &mesh.indices,
+            edges: None,
+        })
+        .collect();
+    let extra: Vec<Vec<(&str, BlobRef)>> = (names.iter())
+        .map(|_| {
+            vec![
+                ("colors", BlobRef::U32(&colors)),
+                ("uv", BlobRef::F32(&uv)),
+                ("picture", BlobRef::U32(&picture)),
+            ]
+        })
+        .collect();
+    let picture = json!({"name": "wood.png", "data": to_base64(PNG)});
+    let meta =
+        json!({"job": 1, "path": path, "format": "obj", "replace": replace, "pictures": [picture]});
+    decode(&encode_with_extra(
+        meta.as_object().unwrap(),
+        &meshes,
+        &extra,
+    ))
+    .unwrap()
+}
+
+fn each(path: &Path, names: &[&str], replace: bool) -> jobs::EachResult {
+    let request = painted_request(path, names, replace);
+    jobs::export_each(request, &AtomicBool::new(false), &mut |_| {}).unwrap()
+}
+
+fn files_in(f: &Folder) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(&*f.0)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The .mtl and the pictures beside an OBJ are only replaced after a yes, and until then nothing is written.
+#[test]
+fn files_of_an_objs_colours_are_never_replaced_without_asking() {
+    let read = |f: &Folder, name: &str| std::fs::read(f.0.join(name)).unwrap();
+    let theirs = ["deck.mtl", "deck_1.png"];
+    for one_file in [true, false] {
+        let f = Folder::new("obj-companions");
+        for name in theirs {
+            f.put(name, "theirs");
+        }
+        let path = f.0.join(if one_file { "deck.obj" } else { "picked.obj" });
+        let export = |replace: bool| {
+            if one_file {
+                jobs::export_mesh(painted_request(&path, &["deck"], replace)).unwrap()
+            } else {
+                each(&path, &["deck"], replace).existing
+            }
+        };
+        assert_eq!(export(false), theirs);
+        assert_eq!(files_in(&f), theirs, "nothing was written");
+        for name in theirs {
+            assert_eq!(read(&f, name), b"theirs");
+        }
+        assert!(export(true).is_empty());
+        assert_eq!(files_in(&f), ["deck.mtl", "deck.obj", "deck_1.png"]);
+        assert_eq!(read(&f, "deck_1.png"), PNG);
+        assert_eq!(import(&f.0.join("deck.obj")).pictures[0].bytes, PNG);
+    }
+}
+
+/// Every part has a .mtl and a picture of its own, also when names differ in letter case only.
+#[test]
+fn parts_of_one_export_never_share_the_files_of_their_colours() {
+    let f = Folder::new("obj-companions-own");
+    let done = each(&f.0.join("x.obj"), &["deck", "Deck", "deck_1"], false);
+    assert_eq!(done.written, ["deck.obj", "Deck (2).obj", "deck_1.obj"]);
+    assert_eq!(files_in(&f).len(), 9);
+    for name in &done.written {
+        let title = name.strip_suffix(".obj").unwrap();
+        let text = std::fs::read_to_string(f.0.join(name)).unwrap();
+        assert!(text.contains(&format!("mtllib {title}.mtl")));
+        let library = std::fs::read_to_string(f.0.join(format!("{title}.mtl"))).unwrap();
+        assert!(library.contains(&format!("map_Kd {title}_1.png")));
     }
 }

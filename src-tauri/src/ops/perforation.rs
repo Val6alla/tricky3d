@@ -103,7 +103,7 @@ pub struct Perforated {
 
 /// Where a ray from `from` along `dir` goes into the part and out of it, as distances over `dir`'s length. None when
 /// the walls it meets do not add up (it runs along one).
-fn walls_on(solid: &Solid, from: P3, dir: P3) -> Option<Vec<(f64, f64)>> {
+pub(super) fn walls_on(solid: &Solid, from: P3, dir: P3) -> Option<Vec<(f64, f64)>> {
     let mut hits: Vec<(f64, bool)> = Vec::new();
     solid.tree.segment(from, add(from, dir), |t| {
         let [a, b, c] = solid.tris[t as usize].map(|v| solid.points[v as usize]);

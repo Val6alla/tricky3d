@@ -674,17 +674,17 @@ export const useStore = create<AppState>()((set, get) => {
       const before = begin();
       const index = new Map(before.parts.map((p, i) => [p.id, i]));
       const doomed = new Set(replacements.flatMap((r) => r.remove).filter((id) => index.has(id)));
-      // What an edit makes stays in the group of the first part it works on, and their loose pieces go with it, to be
-      // looked for in the new meshes.
-      const loose = (r: Replacement, made: NewPart) => {
+      // What an edit makes keeps the group and the level of detail of the first part it works on, and their loose pieces
+      // go with it, to be looked for in the new meshes.
+      const carried = (r: Replacement, made: NewPart) => {
         const from = [...r.remove, ...(r.after === undefined ? [] : [r.after])].flatMap((id) => before.parts[index.get(id) ?? -1] ?? []);
-        const named = from[0]?.group && made.group === undefined ? { ...made, group: from[0].group } : made;
+        const named = { ...made, group: made.group ?? from[0]?.group, lod: made.lod ?? from[0]?.lod };
         // What is made of no-build zones alone is one too.
         const p = from.length > 0 && from.every((o) => o.zone) ? { ...named, zone: true } : named;
         return p.loose || from.some((o) => o.loose?.length) ? { ...p, loose: carriedLoose(from, p.matrix ?? IDENTITY, p.loose) } : p;
       };
       const added = buildParts(
-        replacements.flatMap((r) => r.add.map((p) => loose(r, p))),
+        replacements.flatMap((r) => r.add.map((p) => carried(r, p))),
         before.parts.length,
       );
       const kept = patch

@@ -147,3 +147,38 @@ pub fn ply_big_endian(mesh: &Mesh) -> Vec<u8> {
     }
     out
 }
+
+/// A closed ellipsoid with the half axes `half`, its poles on x: `rings` × `segments`, facing out.
+pub fn ellipsoid(half: [f64; 3], rings: usize, segments: usize) -> Mesh {
+    let mut positions = vec![half[0] as f32, 0.0, 0.0];
+    for i in 1..rings {
+        let (s, c) = (std::f64::consts::PI * i as f64 / rings as f64).sin_cos();
+        for j in 0..segments {
+            let (sj, cj) = (std::f64::consts::TAU * j as f64 / segments as f64).sin_cos();
+            positions.extend([half[0] * c, half[1] * s * cj, half[2] * s * sj].map(|x| x as f32));
+        }
+    }
+    positions.extend([-half[0] as f32, 0.0, 0.0]);
+    let last = (positions.len() / 3 - 1) as u32;
+    let id = |i: usize, j: usize| (1 + (i - 1) * segments + j % segments) as u32;
+    let mut indices = Vec::new();
+    for j in 0..segments {
+        indices.extend([0, id(1, j), id(1, j + 1)]);
+        for i in 1..rings - 1 {
+            let (a, b, c, d) = (id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j + 1));
+            indices.extend([a, b, c, a, c, d]);
+        }
+        indices.extend([last, id(rings - 1, j + 1), id(rings - 1, j)]);
+    }
+    Mesh { positions, indices }
+}
+
+/// A hollow curved hull, 120 × 30 × 24 mm, its cavity `wall` mm smaller along every half axis.
+pub fn hull(rings: usize, segments: usize, wall: f64) -> Mesh {
+    let half = [60.0, 15.0, 12.0];
+    let mut cavity = ellipsoid(half.map(|x| x - wall), rings, segments);
+    for t in cavity.indices.as_chunks_mut::<3>().0 {
+        t.swap(1, 2);
+    }
+    tricky3d_lib::ops::concat(&[&ellipsoid(half, rings, segments), &cavity]).unwrap()
+}

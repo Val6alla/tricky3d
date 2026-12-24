@@ -755,8 +755,8 @@ export interface ExportEnv {
   remember(options: ExportOptions): void;
   /** The Export dialog (pickExportFile); null when cancelled. */
   pick(request: { title: string; format: ExportType; each: boolean } & DialogDefault): Promise<ExportPick | null>;
-  /** Writes every part into one file. */
-  writeOne(path: string, format: ExportFormat, parts: Part[]): Promise<void>;
+  /** Writes every part into one file, or, unless `replace`, names the files of its colours that are already there. */
+  writeOne(path: string, format: ExportFormat, replace: boolean, parts: Part[]): Promise<string[]>;
   /** Writes one file per part next to `path` (exportEach), or with `shells` one file per shell of each part. */
   writeEach(path: string, format: ExportFormat, replace: boolean, parts: Part[], shells?: boolean): Promise<EachResult>;
   /** Whether to replace the `existing` files in `folder`. */
@@ -775,7 +775,8 @@ export interface Exported {
  * Exports `parts`, the same from every entry point: the options step (on `options`, the last ones used), then the
  * Export dialog with every type tricky3D writes and the File type picked in the options selected, whatever file the
  * parts came from. A known extension typed there still wins (exportTarget). One file is named and
- * placed as exportDialogDefault says, and the system asks before it replaces a file. One file per part (several parts
+ * placed as exportDialogDefault says, and the system asks before it replaces a file; the .mtl and pictures of an OBJ,
+ * which the system knows nothing of, are asked about here. One file per part (several parts
  * and that option) names each file after its part in the folder picked, and asks before replacing any of them.
  * Null when cancelled at any step; rejects with a writer's error.
  */
@@ -803,7 +804,11 @@ export async function exportParts(
   if (!picked) return null;
   const target = exportTarget(picked.path, picked.format, options.stl);
   if (!each) {
-    await env.writeOne(target.path, target.format, parts);
+    const existing = await env.writeOne(target.path, target.format, false, parts);
+    if (existing.length > 0) {
+      if (!(await env.askReplace(existing, folderOf(target.path)))) return null;
+      await env.writeOne(target.path, target.format, true, parts);
+    }
     return { folder: folderOf(target.path), files: [fileName(target.path)] };
   }
   // Rust takes the folder of the path exactly as picked.
@@ -879,9 +884,9 @@ function appExportEnv(): ExportEnv {
       if (picked) usedFile(picked.path);
       return picked;
     },
-    writeOne: (path, format, parts) => {
+    writeOne: (path, format, replace, parts) => {
       const { meshes, pictures } = exportOut(parts, format);
-      return exportTask(path, () => exportMeshes(path, format, meshes, pictures));
+      return exportTask(path, () => exportMeshes(path, format, replace, meshes, pictures));
     },
     writeEach: (path, format, replace, parts, shells) => {
       const { meshes, pictures } = exportOut(parts, format);

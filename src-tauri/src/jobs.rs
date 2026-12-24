@@ -249,8 +249,17 @@ fn export_format(meta: &Map<String, Value>, file: &str) -> Result<ExportFormat, 
         .ok_or_else(|| format!("Could not write \"{file}\": the export format is unknown."))
 }
 
-/// `export_mesh`: bakes each part's matrix into its vertices and writes one file.
-pub fn export_mesh(bundle: Bundle) -> Result<(), String> {
+/// True when anything has the name `path`, a folder or a broken link too: writing would replace it.
+/// The system answers the way it compares names, so case and short names are its own.
+fn is_there(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
+}
+
+/// `export_mesh`: bakes each part's matrix into its vertices and writes one file. The system's
+/// dialog asked before it gave the name of a file that is there, but knows nothing of the files
+/// colours go to beside it (formats::companion_names): unless the meta says `replace`, it writes
+/// nothing while any of those is there and returns their names, so the window can ask.
+pub fn export_mesh(bundle: Bundle) -> Result<Vec<String>, String> {
     let path = path_field(&bundle.meta)?;
     let file = display_name(&path);
     let format = export_format(&bundle.meta, &file)?;
@@ -267,7 +276,21 @@ pub fn export_mesh(bundle: Bundle) -> Result<(), String> {
     let looks: Vec<Option<Look>> = (bundle.meshes.iter().zip(&parts))
         .map(|(m, (_, matrix, _))| look_from(m, matrix))
         .collect();
-    formats::export_painted(&path, format, &named, &looks, &pictures_from(&bundle))
+    let pictures = pictures_from(&bundle);
+    if !replaces(&bundle.meta) {
+        let mut existing = formats::companion_names(&path, format, &named, &looks, &pictures);
+        existing.retain(|name| is_there(&path.with_file_name(name)));
+        if !existing.is_empty() {
+            return Ok(existing);
+        }
+    }
+    formats::export_painted(&path, format, &named, &looks, &pictures)?;
+    Ok(Vec::new())
+}
+
+/// The window asked, and the files that are there may be replaced.
+fn replaces(meta: &Map<String, Value>) -> bool {
+    meta.get("replace").and_then(Value::as_bool) == Some(true)
 }
 
 /// A part's colours and pictures on the way out: `extra.colors` (0xRRGGBB per triangle), and with them `extra.uv` and
@@ -310,8 +333,8 @@ fn pictures_from(bundle: &Bundle) -> Vec<Picture> {
         .collect()
 }
 
-/// `EachResult` in src/io/ipc.ts: the files `export_each` wrote, or, when it wrote none, the files
-/// that are already there.
+/// `EachResult` in src/io/ipc.ts: the files `export_each` wrote (each part's own, not those its
+/// colours are in), or, when it wrote none, the files that are already there.
 #[derive(Debug, Default, Serialize)]
 pub struct EachResult {
     pub written: Vec<String>,
@@ -321,7 +344,8 @@ pub struct EachResult {
 }
 
 /// `export_each`: one file per part in the folder of `path` (the file picked in the Export dialog),
-/// each named after its part (formats::part_file_names) with its matrix baked in. Unless the meta
+/// each named after its part (formats::part_file_names) with its matrix baked in, and beside it the
+/// files its colours go to (formats::companion_names), for which all of this holds too. Unless the meta
 /// says `replace`, it writes nothing while any of those files is already there and lists them
 /// instead, so the window can ask first. A part never writes over a file this export wrote for
 /// another part, even through another name the system answers to (a short 8.3 name on Windows).
@@ -337,7 +361,7 @@ pub fn export_each(
     let path = path_field(&bundle.meta)?;
     let file = display_name(&path);
     let format = export_format(&bundle.meta, &file)?;
-    let replace = bundle.meta.get("replace").and_then(Value::as_bool) == Some(true);
+    let replace = replaces(&bundle.meta);
     let by_shell = bundle.meta.get("shells").and_then(Value::as_bool) == Some(true);
     let folder = path
         .parent()
@@ -381,10 +405,27 @@ pub fn export_each(
     let pictures = pictures_from(&bundle);
     let ext = format.extension();
     let names = formats::part_file_names(parts.iter().map(|(name, ..)| name.as_str()), ext);
-    // Anything by that name counts, a folder or a broken link too: the write would replace it. The
-    // system answers the way it compares names, so case and short names are its own.
-    let there = |name: &str| std::fs::symlink_metadata(folder.join(name)).is_ok();
-    let existing: Vec<String> = names.iter().filter(|name| there(name)).cloned().collect();
+    let there = |name: &str| is_there(&folder.join(name));
+    // The files of part `i` as `file`: it, and those its colours go to.
+    let files_of = |i: usize, file: &str| -> Vec<String> {
+        let (name, _, mesh, look) = &parts[i];
+        let part = [NamedMesh { name, mesh }];
+        let look = std::slice::from_ref(look);
+        let mut files = vec![file.to_string()];
+        files.extend(formats::companion_names(
+            Path::new(file),
+            format,
+            &part,
+            look,
+            &pictures,
+        ));
+        files
+    };
+    let planned: Vec<Vec<String>> = (names.iter().enumerate())
+        .map(|(i, name)| files_of(i, name))
+        .collect();
+    let mut existing: Vec<String> = planned.concat();
+    existing.retain(|name| there(name));
     if !replace && !existing.is_empty() {
         return Ok(EachResult {
             existing,
@@ -392,12 +433,14 @@ pub fn export_each(
         });
     }
     // Every name planned, in any letter case, as part_file_names counts them.
-    let mut taken: HashSet<String> = names.iter().map(|name| name.to_lowercase()).collect();
+    let mut taken: HashSet<String> = (planned.iter().flatten())
+        .map(|name| name.to_lowercase())
+        .collect();
     let mut written = Vec::with_capacity(names.len());
     // The files written so far, as the system names them (long names, the case on disk).
     let mut ours: Vec<PathBuf> = Vec::new();
     let count = names.len();
-    for (i, ((name, matrix, mesh, look), planned)) in parts.iter().zip(names).enumerate() {
+    for (i, ((name, matrix, mesh, look), mut files)) in parts.iter().zip(planned).enumerate() {
         // Between files, so none is left half written.
         if cancel.load(Ordering::Relaxed) {
             return Ok(EachResult {
@@ -412,20 +455,24 @@ pub fn export_each(
         // stand.stl"). A file that was not there before may also have been made meanwhile. Neither
         // is written over: the part takes the next free name. Only files that were there before
         // are replaced, and only when the window asked (`replace`).
-        let lands_on_ours =
-            || std::fs::canonicalize(folder.join(&planned)).is_ok_and(|file| ours.contains(&file));
-        let file = if there(&planned) && (!existing.contains(&planned) || lands_on_ours()) {
-            let stem = planned.strip_suffix(&format!(".{ext}")).unwrap_or(&planned);
-            let free = (2..)
-                .map(|n| format!("{stem} ({n}).{ext}"))
-                .find(|f| !taken.contains(&f.to_lowercase()) && !there(f))
-                .expect("a free name");
-            taken.insert(free.to_lowercase());
-            free
-        } else {
-            planned
+        // The files of its colours go with it, whichever of them is in the way.
+        let lands_on_ours = |name: &String| {
+            std::fs::canonicalize(folder.join(name)).is_ok_and(|file| ours.contains(&file))
         };
-        let target = folder.join(&file);
+        let in_the_way =
+            |name: &String| there(name) && (!existing.contains(name) || lands_on_ours(name));
+        if files.iter().any(in_the_way) {
+            let planned = &files[0];
+            let stem = planned.strip_suffix(&format!(".{ext}")).unwrap_or(planned);
+            files = (2..)
+                .map(|n| files_of(i, &format!("{stem} ({n}).{ext}")))
+                .find(|files| {
+                    (files.iter()).all(|f| !taken.contains(&f.to_lowercase()) && !there(f))
+                })
+                .expect("a free name");
+            taken.extend(files.iter().map(|f| f.to_lowercase()));
+        }
+        let target = folder.join(&files[0]);
         let baked = bake(mesh, matrix);
         let part = [NamedMesh { name, mesh: &baked }];
         formats::export_painted(
@@ -435,8 +482,8 @@ pub fn export_each(
             std::slice::from_ref(look),
             &pictures,
         )?;
-        ours.extend(std::fs::canonicalize(&target));
-        written.push(file);
+        ours.extend((files.iter()).filter_map(|f| std::fs::canonicalize(folder.join(f)).ok()));
+        written.push(files.swap_remove(0));
     }
     Ok(EachResult {
         written,

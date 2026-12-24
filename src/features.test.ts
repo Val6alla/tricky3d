@@ -1437,7 +1437,7 @@ describe("Export and Save project", () => {
     s().setExportOptions({ type: "stl", stl: "binary", parts: "one-file" });
     s().addParts([{ name: "gun", mesh: makeBox([20, 20, 20]), source: String.raw`D:\Models\gun.stl` }], "Import gun.stl");
     io.pickExportFile.mockResolvedValue({ path: String.raw`D:\Models\gun.stl`, format: "stl" });
-    io.exportMeshes.mockResolvedValue(undefined);
+    io.exportMeshes.mockResolvedValue([]);
 
     runFeature("modify.export");
     const first = await answerOptions({ type: "stl", stl: "ascii", parts: "one-file" });

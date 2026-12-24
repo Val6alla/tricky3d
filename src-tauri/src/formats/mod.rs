@@ -674,6 +674,21 @@ pub fn export_file(path: &Path, format: ExportFormat, parts: &[NamedMesh]) -> Re
     export_painted(path, format, parts, &[], &[])
 }
 
+/// The files `export_painted` writes beside `path` (`obj::companions`), by name; none for the other formats and for
+/// parts without colours.
+pub fn companion_names(
+    path: &Path,
+    format: ExportFormat,
+    parts: &[NamedMesh],
+    looks: &[Option<Look>],
+    pictures: &[Picture],
+) -> Vec<String> {
+    if format != ExportFormat::Obj || looks.iter().all(Option::is_none) {
+        return Vec::new();
+    }
+    obj::companion_names(&file_stem(path), parts, looks, pictures)
+}
+
 /// `export_file` with colours and pictures (`looks[i]` is `parts[i]`'s) for the formats that take them: 3MF, OBJ (in a
 /// .mtl file and picture files beside it, named after it) and PLY (colours only). The others ignore them.
 pub fn export_painted(

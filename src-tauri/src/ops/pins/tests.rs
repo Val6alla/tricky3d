@@ -115,6 +115,82 @@ fn pins_and_holes_match_and_the_volume_adds_up() {
     }
 }
 
+/// Walls of 3 mm that take a pin of 1 mm with its hole in a strip 1 mm wide, however long the part is.
+#[test]
+fn long_hollow_parts_get_their_pins() {
+    for long in [120.0f32, 240.0, 400.0] {
+        let part = hollow_box([long, 30.0, 30.0], 3.0);
+        for count in [Some(4), None] {
+            let s = PinSettings {
+                count,
+                diameter: 1.0,
+                length: 5.0,
+                clearance: 0.1,
+                wall: 0.4,
+                ..PINS
+            };
+            let made = run(&part, &MID, &s);
+            assert!(made.pins >= 4, "{long}: {} pins", made.pins);
+            assert_eq!(made.left_out, 0, "{long}, {count:?}");
+            sound(&made.below, "below");
+            sound(&made.above, "above");
+            adds_up(&part, &made, &s);
+            let level = |m: &Mesh, z: f64| -> Vec<[f64; 2]> {
+                let points = m.positions.as_chunks::<3>().0.iter();
+                points
+                    .filter(|p| (f64::from(p[2]) - z).abs() < 1e-4)
+                    .map(|p| [f64::from(p[0]), f64::from(p[1])])
+                    .collect()
+            };
+            let (pins, holes) = (level(&made.below, 20.0), level(&made.above, 20.1));
+            assert_eq!((pins.len(), holes.len()), (48 * made.pins, 48 * made.pins));
+            let size = [f64::from(long), 30.0];
+            let mut middles: Vec<[f64; 2]> = Vec::new();
+            for h in &holes {
+                // The hole's corners are 0.4 mm or more from the outside and from the cavity.
+                let edge = (0..2).map(|k| h[k].min(size[k] - h[k]));
+                assert!(edge.fold(f64::INFINITY, f64::min) > 0.4 - 1e-4, "{h:?}");
+                let past = [0, 1].map(|k| (3.0 - h[k]).max(h[k] - size[k] + 3.0).max(0.0));
+                assert!(past[0].hypot(past[1]) > 0.4 - 1e-4, "{h:?}");
+            }
+            // Each pin's corners, in the hole round it.
+            for p in &pins {
+                if middles
+                    .iter()
+                    .any(|m| (p[0] - m[0]).hypot(p[1] - m[1]) < 0.6)
+                {
+                    continue;
+                }
+                let about = |list: &[[f64; 2]]| -> Vec<[f64; 2]> {
+                    let near = |q: &&[f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) < 1.2;
+                    list.iter().filter(near).copied().collect()
+                };
+                let pin = around(about(&pins));
+                let hole = around(about(&holes));
+                assert_eq!((pin.len(), hole.len()), (48, 48));
+                middles.push([0, 1].map(|k| pin.iter().map(|q| q[k]).sum::<f64>() / 48.0));
+                let gap = |from: &[[f64; 2]], to: &[[f64; 2]]| {
+                    let each = from.iter().map(|p| distance_from_axis_to(to, *p));
+                    each.fold(f64::INFINITY, f64::min)
+                };
+                let least = gap(&pin, &hole).min(gap(&hole, &pin));
+                // The points are f32, up to 400 mm out.
+                assert!((least - s.clearance).abs() < 5e-5, "{long}: {least}");
+            }
+            assert_eq!(middles.len(), made.pins);
+        }
+    }
+}
+
+/// The corners in order round their middle.
+fn around(mut ps: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+    let n = ps.len() as f64;
+    let c = [0, 1].map(|k| ps.iter().map(|p| p[k]).sum::<f64>() / n);
+    let angle = |p: &[f64; 2]| (p[1] - c[1]).atan2(p[0] - c[0]);
+    ps.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
+    ps
+}
+
 /// The least distance between the pin's side and the hole's, measured on the meshes made: from each
 /// corner of either to the other's sides, seen along the axis.
 #[test]
@@ -130,7 +206,7 @@ fn a_pin_has_exactly_the_clearance_asked_for() {
             };
             let made = run(&part, &MID, &s);
             let ring = |m: &Mesh, at: f64| -> Vec<[f64; 2]> {
-                let mut ps: Vec<[f64; 2]> = m
+                let ps = m
                     .positions
                     .as_chunks::<3>()
                     .0
@@ -138,16 +214,7 @@ fn a_pin_has_exactly_the_clearance_asked_for() {
                     .filter(|p| (p[2] as f64 - at).abs() < 1e-4)
                     .map(|p| [p[0] as f64, p[1] as f64])
                     .collect();
-                let n = ps.len() as f64;
-                let c = ps
-                    .iter()
-                    .fold([0.0; 2], |c, p| [c[0] + p[0] / n, c[1] + p[1] / n]);
-                ps.sort_by(|a, b| {
-                    (a[1] - c[1])
-                        .atan2(a[0] - c[0])
-                        .total_cmp(&(b[1] - c[1]).atan2(b[0] - c[0]))
-                });
-                ps
+                around(ps)
             };
             let pin = ring(&made.below, 15.0 + s.length);
             let hole = ring(&made.above, 15.0 + s.length + clearance);
