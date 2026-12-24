@@ -3,13 +3,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // Applying is the session's work (one main undo step); the dialog only hands over the choice.
 const session = vi.hoisted(() => ({ applyRepair: vi.fn() }));
-vi.mock("../session", () => session);
+const pieces = vi.hoisted(() => ({ togglePiece: vi.fn() }));
+vi.mock("../session", async (importOriginal) => ({ ...(await importOriginal<typeof import("../session")>()), ...session }));
+vi.mock("../pieces", () => pieces);
+vi.mock("../../viewport/api", () => ({ viewport: {}, registerViewport: vi.fn() }));
 
-import type { RepairStatus } from "../types";
-import { ApplyRepairDialog, ApplyRepairForm, applyChoices, applyWarning, confirmApply } from "./ApplyRepairDialog";
+import { makeBox } from "../../mesh";
+import type { LoosePiece, RepairStatus } from "../types";
+import { ApplyRepairDialog, ApplyRepairForm, applyChoices, applySummary, applyWarning, confirmApply, lookAtPiece } from "./ApplyRepairDialog";
 
-const render = (props: { changed?: boolean; warning?: string | null } = {}) =>
-  renderToStaticMarkup(<ApplyRepairForm partName="Bracket" changed={props.changed ?? true} warning={props.warning ?? null} onClose={() => {}} />);
+const render = (props: { changed?: boolean; changes?: string[]; warnings?: string[]; loose?: LoosePiece[] } = {}) =>
+  renderToStaticMarkup(
+    <ApplyRepairForm partName="Bracket" changed={props.changed ?? true} changes={props.changes ?? []} warnings={props.warnings ?? []} loose={props.loose ?? []} onClose={() => {}} />,
+  );
 
 /** The radio input right before the choice labelled `label`. */
 const radioBefore = (html: string, label: string) =>
@@ -60,16 +66,51 @@ describe("ApplyRepairForm", () => {
   });
 
   it("notes when nothing was changed, instead of any warning", () => {
-    const html = render({ changed: false, warning: "Needs repair: 4 holes" });
+    const html = render({ changed: false, warnings: ["Needs repair: 4 holes"] });
     expect(html).toContain("Nothing was changed, so the part stays as it was.");
     expect(html).not.toContain("Needs repair");
   });
 
   it("warns about what the working copy still needs", () => {
-    const html = render({ warning: "Needs repair: 4 holes, 12 inverted triangles" });
+    const html = render({ warnings: ["Needs repair: 4 holes, 12 inverted triangles"] });
     expect(html).toMatch(/<p class="rp-warning"><svg[^>]*lucide-triangle-alert[^>]*>.*<\/svg>Needs repair: 4 holes, 12 inverted triangles<\/p>/);
     expect(render()).not.toContain("rp-warning");
     expect(render()).not.toContain("Nothing was changed");
+  });
+});
+
+describe("what the window says about the repair", () => {
+  const loose: LoosePiece[] = [
+    { volume: 240, bounds: [[0, 0, 0], [3, 4, 20]], triangle: 5 },
+    { volume: 8, bounds: [[0, 0, 0], [2, 2, 2]], triangle: 90 },
+  ];
+
+  it("lists each loose piece with its size and a Show piece button, and says they stay listed", () => {
+    const html = render({ changes: ["The shape was kept."], loose });
+    expect(html).toContain("The shape was kept.");
+    expect(html).toContain("3.00 × 4.00 × 20.00 mm, 240.00 mm³");
+    expect(html).toContain("2.00 × 2.00 × 2.00 mm, 8.00 mm³");
+    expect(html.match(/>Show piece<\/button>/g)).toHaveLength(2);
+    expect(html).toContain("Loose pieces stay listed under the part in the parts tree.");
+    expect(render()).not.toContain("Show piece");
+  });
+
+  it("closes the window and shows the piece; the repair is not applied", () => {
+    const close = vi.fn();
+    lookAtPiece(1, close);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(pieces.togglePiece).toHaveBeenCalledWith(1);
+    expect(session.applyRepair).not.toHaveBeenCalled();
+  });
+
+  it("counts triangles when no shape check ran, and says what is still wrong", () => {
+    const mesh = makeBox([1, 1, 1]);
+    const less = { positions: mesh.positions, indices: mesh.indices.slice(0, 30) };
+    expect(applySummary({ mesh: less, initialMesh: mesh, past: [], status: { ...FIXED, closed: false, holes: 1, borderEdges: 4 } })).toEqual({
+      changes: ["The part went from 12 to 10 triangles."],
+      warnings: ["Needs repair: 1 hole"],
+    });
+    expect(applySummary({ mesh, initialMesh: mesh, past: [], status: null }).changes).toEqual(["The part still has 12 triangles."]);
   });
 });
 

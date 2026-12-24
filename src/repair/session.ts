@@ -15,17 +15,17 @@ import { message } from "@tauri-apps/plugin-dialog";
 import type { TabId } from "../features";
 import { formatCount, triangleCount } from "../info";
 import { browserOnly, errorMessage } from "../io/files";
-import { multiply } from "../matrix";
-import { boundsOf, IDENTITY, makeBox, translation, type Bounds } from "../mesh";
+import { placedPiece, settledPieces } from "../loose/carry";
+import { boundsOf, IDENTITY, type Bounds } from "../mesh";
 import { bakeMesh, weldMesh } from "../ops/bake";
 import { BUSY_DELAY_MS, freshColors, meshOperationRunning, WAIT_MESSAGE } from "../ops/meshOps";
-import { useStore, type MeshData, type Part, type Vec3 } from "../store";
+import { useStore, type MeshData, type Part } from "../store";
 import { dialogSlotFree, toast, useUi } from "../ui";
 import { clearTriangleBvh } from "../viewport/triPick";
 import { checkFromStatus, primeCheck } from "./badges";
 import { runSummary, runWarnings, selectionInfoText } from "./format";
 import { redoStep, pushStep, undoStep, type HistoryMove } from "./history";
-import { CANCELLED, cancelRepair, runRepair } from "./ipc";
+import { CANCELLED, cancelRepair, findPieces, runRepair } from "./ipc";
 import { actionSpec, enabledSteps, loadScripts, scriptProblems } from "./scripts";
 import {
   applySelection,
@@ -58,7 +58,9 @@ import type {
   RunResult,
   ScriptStep,
   SelectTool,
+  LoosePiece,
   ShapeCheck,
+  ShapePlace,
 } from "./types";
 import { CLOSE_LABEL_FIRST, isLabelOpen } from "../label/session";
 import { nextJob } from "../jobs";
@@ -72,11 +74,6 @@ export const SELECT_TRIANGLES_FIRST = "Select triangles first.";
 /** The question closeRepair asks when the working copy changed, and its buttons. */
 export const DISCARD_QUESTION = "Discard repair changes?";
 export const DISCARD_LABEL = "Discard";
-/** The question requestApply asks when a run's shape check failed, and its button. */
-export const CHANGED_QUESTION = "Apply the repair anyway?";
-export const APPLY_LABEL = "Apply anyway";
-/** Said with it when a piece came loose. */
-export const LOOK_FIRST = "To look at the piece first, press Cancel and use Show piece in the repair panel. Cancel keeps the repair.";
 
 const repair = () => useRepair.getState();
 const session = () => useRepair.getState().session;
@@ -99,15 +96,23 @@ export function keepShape(mesh: MeshData, shape: ShapeCheck): void {
 
 /** `shape` where `matrix` puts the part. */
 function placedShape(shape: ShapeCheck, matrix: readonly number[]): ShapeCheck {
-  const at = <T extends { bounds: [Vec3, Vec3] }>(x: T): T => {
-    const [lo, hi] = x.bounds;
-    const middle = lo.map((v, k) => (v + hi[k]) / 2) as Vec3;
-    const box = boundsOf(makeBox(hi.map((v, k) => v - lo[k]) as Vec3), multiply(matrix, translation(...middle)));
-    return box ? { ...x, bounds: [box.min, box.max] } : x;
-  };
-  const [a, b, c, , d, e, f, , g, h, i] = matrix;
-  const scale = Math.abs(a * (e * i - f * h) - d * (b * i - c * h) + g * (b * f - c * e));
-  return { ...shape, places: shape.places.map(at), loose: shape.loose.map((x) => ({ ...at(x), volume: x.volume * scale })) };
+  const at = (place: ShapePlace): ShapePlace => ({ ...place, bounds: placedPiece({ ...place, volume: 0, triangle: 0 }, matrix).bounds });
+  return { ...shape, places: shape.places.map(at), loose: shape.loose.map((x) => placedPiece(x, matrix)) };
+}
+
+/** A shape check that only lists pieces from earlier repairs. */
+function onlyLoose(mesh: MeshData, loose: readonly LoosePiece[]): ShapeCheck {
+  const what = loose.length === 1 ? "A piece that came loose is still in the part." : `${loose.length} pieces that came loose are still in the part.`;
+  return { alarming: true, summary: [what], places: [], placeCount: 0, loose: [...loose], codes: new Uint32Array(triangleCount(mesh)) };
+}
+
+/** What repair mode lists on entering a part: what its last repair changed, with the pieces that are still loose. */
+function shapeOfPart(part: Part): ShapeCheck | null {
+  const kept = batchShapes.get(part.mesh);
+  const loose = part.loose && settledPieces(part);
+  if (!loose) return kept ?? null;
+  if (kept) return { ...kept, loose: [...loose] };
+  return loose.length > 0 ? onlyLoose(part.mesh, loose) : null;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -183,8 +188,8 @@ export function enterRepair(partId: string): void {
   const baked = bakeMesh(part.mesh, part.matrix);
   const mesh = baked === part.mesh ? baked : weldMesh(baked);
   const known = statuses.get(mesh);
-  const kept = batchShapes.get(part.mesh);
-  if (kept && mesh !== part.mesh) batchShapes.set(mesh, placedShape(kept, part.matrix));
+  const kept = shapeOfPart(part);
+  if (kept) batchShapes.set(mesh, placedShape(kept, part.matrix));
   setSession({
     partId,
     partName: part.name,
@@ -255,23 +260,43 @@ export function failedChecks(current: Pick<RepairSession, "mesh" | "past">): Sha
   return [...current.past.map((s) => s.mesh), current.mesh].flatMap((mesh) => shapes.get(mesh) ?? []).filter((s) => s.alarming);
 }
 
+/** The last shape check on the way to the working copy, its own first; null when no script or Wrap ran. */
+export function lastCheck(current: Pick<RepairSession, "mesh" | "past">): ShapeCheck | null {
+  for (const mesh of [current.mesh, ...current.past.map((s) => s.mesh).reverse()]) {
+    const shape = shapes.get(mesh);
+    if (shape) return shape;
+  }
+  return null;
+}
+
+/** The pieces that came loose on the way to the working copy, the newest first. */
+function loosened(current: Pick<RepairSession, "mesh" | "past" | "shape">): LoosePiece[] {
+  return [...(current.shape?.loose ?? []), ...failedChecks(current).reverse().flatMap((s) => s.loose)];
+}
+
 /**
- * Apply repair (ribbon and panel button): opens the Apply dialog, after a question when a run changed more of the part
- * than its damage explains. Does nothing while a run is going.
+ * Apply repair (ribbon and panel button): opens the Apply dialog, which says what the repair changed. Pieces that came
+ * loose before a later edit are looked for in the working copy first, so the dialog lists and shows them as they are.
+ * Does nothing while a run is going.
  */
-export function requestApply(): void {
+export async function requestApply(): Promise<void> {
   const current = session();
   if (!current || repair().busy) return;
-  const open = () => useUi.getState().openDialog({ kind: "repair-apply" });
-  const failed = failedChecks(current);
-  if (failed.length === 0) {
-    open();
-    return;
+  const earlier = current.shape ? [] : loosened(current);
+  if (earlier.length > 0) {
+    try {
+      const pieces = (await findPieces(current.mesh, earlier)).filter((p): p is LoosePiece => p !== null);
+      if (session() !== current || repair().busy) return;
+      if (pieces.length > 0) {
+        const shape = onlyLoose(current.mesh, pieces);
+        batchShapes.set(current.mesh, shape);
+        setSession({ ...current, shape });
+      }
+    } catch (err) {
+      console.error("find_pieces failed", err);
+    }
   }
-  const look = current.shape?.loose.length ? `\n\n${LOOK_FIRST}` : "";
-  void ask(`${failed.map((s) => s.summary[0]).join("\n")}${look}\n\n${CHANGED_QUESTION}`, "Apply repair", APPLY_LABEL).then((yes) => {
-    if (yes && session()?.mesh === current.mesh && !repair().busy) open();
-  });
+  if (session()?.mesh === current.mesh && !repair().busy) useUi.getState().openDialog({ kind: "repair-apply" });
 }
 
 /**
@@ -297,14 +322,16 @@ export function applyRepair(mode: ApplyMode): void {
   if (current.status) primeCheck(mesh, checkFromStatus(current.status));
   const store = useStore.getState();
   const part = store.parts.find((p) => p.id === current.partId);
+  // They stay listed under the part in the tree (src/loose), next to those the part had.
+  const loose = loosened(current);
   if (!part) {
-    store.addParts([{ name: current.partName, mesh }], "Repair");
+    store.addParts([{ name: current.partName, mesh, loose }], "Repair");
     toast(`The original part was removed meanwhile, so "${current.partName}" was added as a new part.`, "warn");
   } else if (mode === "remove") {
     const { name, color, visible, transparent, locked, packing } = part;
-    store.replaceParts([{ remove: [part.id], add: [{ name, mesh, color, visible, transparent, locked, packing, source: part.source }] }], "Repair");
+    store.replaceParts([{ remove: [part.id], add: [{ name, mesh, color, visible, transparent, locked, packing, loose, source: part.source }] }], "Repair");
   } else {
-    const repaired = { name: `${part.name} (repaired)`, mesh, color: freshColors([part.color], 1)[0], source: part.source };
+    const repaired = { name: `${part.name} (repaired)`, mesh, color: freshColors([part.color], 1)[0], loose, source: part.source };
     const patch = mode === "compare" ? { ids: [part.id], patch: { transparent: true, visible: true } } : undefined;
     store.replaceParts([{ remove: [], add: [repaired], after: part.id }], "Repair", patch);
   }

@@ -1,6 +1,7 @@
 import { closeAnalysisView, isAnalysisOpen } from "./analysis/session";
 import { deleteSelectedHole, isHollowOpen, selectHole, useHollow } from "./hollow/session";
 import { useEffect } from "react";
+import { finishPolygon } from "./shape/outline";
 import { IS_MAC, blockedReason, featureById, runFeature } from "./features";
 import { isMenuOpen } from "./menus/Menu";
 import { dropPending } from "./measure/session";
@@ -231,6 +232,10 @@ function onKeyDown(e: KeyboardEvent) {
   if (e.key === "Escape" && useUi.getState().viewTool !== null) {
     e.preventDefault();
     useUi.getState().setViewTool(null);
+    return;
+  }
+  if (e.key === "Enter" && !isTextEntry(e.target) && finishPolygon()) {
+    e.preventDefault();
     return;
   }
   if (e.key === "Escape" && dropPending()) {

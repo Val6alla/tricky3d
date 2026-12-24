@@ -3,7 +3,9 @@ import { create } from "zustand";
 import type { TabId } from "./features";
 import type { PackMethod } from "./arrange/pack";
 import type { DuplicateMode } from "./arrange/types";
-import type { ExportOptions, TransformMode, Vec3 } from "./store";
+import type { FaceMatch } from "./arrange/fit";
+import type { NamePattern } from "./order/names";
+import type { ExportOptions, Part, TransformMode, Vec3 } from "./store";
 
 export type ToastKind = "info" | "warn" | "error";
 
@@ -33,9 +35,26 @@ export type ObjectsAnswer = "single" | "split";
 /** Answer to "Split into many parts?": split as asked, or repair the part first. */
 export type SplitAnswer = "split" | "repair";
 
+/** What Export many parts at once writes: one file per part, named by the pattern. */
+export interface ManyExport extends Pick<ExportOptions, "type" | "stl"> {
+  pattern: NamePattern;
+}
+
 export type Dialog =
   | { kind: "platform" }
   | { kind: "rename"; partId: string }
+  // Order in a big kit (src/order).
+  | { kind: "group"; rename?: string }
+  | { kind: "rename-pattern" }
+  | { kind: "report" }
+  /** Several platforms and no-build zones (src/plates). */
+  | { kind: "plates" }
+  | { kind: "zone" }
+  | { kind: "layers" }
+  | { kind: "perforation" }
+  | { kind: "base-plate" }
+  | { kind: "select-by-property" }
+  | { kind: "display-colour" }
   | { kind: "settings" }
   | { kind: "about" }
   | { kind: "formats" }
@@ -76,6 +95,8 @@ export type Dialog =
   | { kind: "export-options"; count: number; shells?: number; options: ExportOptions; resolve(answer: ExportOptions | null): void }
   /** File › Import options: the unit files are read in, and what a file with several objects becomes. */
   | { kind: "import-options" }
+  /** Export many parts at once: the name pattern and the type. */
+  | { kind: "export-many"; parts: Part[]; options: ExportOptions; resolve(answer: ManyExport | null): void }
   // Repair mode (src/repair/dialogs).
   /** Several parts selected: pick the one to repair. */
   | { kind: "repair-choose-part"; ids: string[] }
@@ -93,21 +114,27 @@ export interface ContextMenuState {
   /** World point under the cursor when the menu opened on a part, used by "Centre view here". */
   point: Vec3 | null;
   /** What was right-clicked, which picks the menu (src/menus/contextMenus.ts); a part in the view when missing. */
-  place?: "part" | "tree" | "space" | "parts" | "slices";
+  place?: "part" | "tree" | "space" | "parts" | "slices" | "loose" | "group";
   /** In repair mode: the working copy's triangle under the cursor (the repair context menu's "this triangle"). */
   triangle?: number | null;
+  /** On a loose piece's row in the tree: its part and its place in the part's list. */
+  loose?: { partId: string; index: number };
 }
 
 /** The tools that stay open in the right panel while the parts are worked on: Move, Rotate, Scale and Plane cut. */
-export type PanelTool = TransformMode | "cut";
+export type PanelTool = TransformMode | "cut" | "free-cut";
 
 export type PanelSection = "clip" | "cuts" | "information";
 
 /**
  * A one-shot view tool: from Zoom to, the next left drag zooms into its rectangle or the next click centres the view;
  * with Arrange › Lay a face on the platform, the next click on a part lays that face on the platform.
+ * The Cut panel's own: its plane from three clicked points or a clicked face, and the outline of a free cut.
  */
-export type ViewTool = "zoom-area" | "zoom-point" | "lay-flat";
+export type ViewTool = "zoom-area" | "zoom-point" | "lay-flat" | "cut-points" | "cut-face" | `match-${FaceMatch}` | OutlineTool;
+
+/** Drawing a free cut's outline: a polygon click by click, a rectangle or a circle with two clicks. */
+export type OutlineTool = "cut-polygon" | "cut-rectangle" | "cut-circle";
 
 /** Long-running work shown in the status bar (imports, saves). */
 export interface Task {
@@ -115,6 +142,8 @@ export interface Task {
   label: string;
   /** 0..1, or null when the amount of work is unknown. */
   progress: number | null;
+  /** What its Cancel does; absent when it cannot be cancelled. */
+  cancel?: () => void;
 }
 
 interface UiState {
@@ -223,10 +252,10 @@ export interface TaskHandle {
   end(): void;
 }
 
-/** Shows `label` with a busy indicator in the status bar until end() is called. */
-export function startTask(label: string): TaskHandle {
+/** Shows `label` with a busy indicator in the status bar until end() is called; with `cancel`, a Cancel button too. */
+export function startTask(label: string, cancel?: () => void): TaskHandle {
   const id = ++taskSeq;
-  useUi.setState((s) => ({ tasks: [...s.tasks, { id, label, progress: null }] }));
+  useUi.setState((s) => ({ tasks: [...s.tasks, { id, label, progress: null, cancel }] }));
   return {
     progress(fraction) {
       useUi.setState((s) => ({ tasks: s.tasks.map((t) => (t.id === id ? { ...t, progress: fraction } : t)) }));

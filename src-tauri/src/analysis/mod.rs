@@ -5,6 +5,7 @@
 
 pub mod compare;
 pub mod gravity;
+pub mod layers;
 pub mod lift;
 pub mod shadow;
 pub mod skin;

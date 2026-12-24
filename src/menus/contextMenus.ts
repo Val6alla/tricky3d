@@ -74,6 +74,8 @@ const ANALYZE: Row = {
       ],
     },
     "-",
+    "analyze.layer-area",
+    "analyze.report",
     "analyze.platform-statistics",
     "analyze.information",
     "analyze.wall-thickness",
@@ -124,6 +126,7 @@ const ARRANGE: Row = {
   icon: Move3d,
   rows: [
     "context.packing-settings",
+    "arrange.auto-arrange",
     "arrange.min-box",
     ["arrange.orient", "Orient part"],
     "arrange.platform-to-part",
@@ -150,11 +153,11 @@ const PART_IN_VIEW: Row[] = [
 const NEW_GROUP: Row = { soon: "Create new group", icon: SquareDashedMousePointer };
 
 const PART_IN_TREE: Row[] = [
-  NEW_GROUP, "home.group-parts",
+  "home.group-parts",
   "-", "context.copy", "context.paste",
   "-", "home.add-part", "context.delete",
   "-", EXPORT, DUPLICATE,
-  "-", "context.rename", "home.display-colour", "home.no-build-zone",
+  "-", "context.rename", "context.rename-pattern", "home.display-colour", "home.random-colours", "context.ungroup", "home.no-build-zone",
   "-", ["view.zoom-selected", "Zoom to selected parts"], ...LOOK,
   "-", ...TRANSFORM,
   "-", ...VISIBILITY,
@@ -170,17 +173,31 @@ const EMPTY_SPACE: Row[] = [
   {
     menu: "Arrange",
     icon: Blocks,
-    rows: ["arrange.pack-box", "arrange.pack-2d", "arrange.pack-3d", "arrange.pack-monte-carlo", "arrange.pack-gravity", "arrange.pack-true-shape-2d", "arrange.pack-true-shape-3d"],
+    rows: ["arrange.pack-box", "arrange.pack-2d", "arrange.pack-3d", "arrange.pack-monte-carlo", "arrange.pack-gravity", "arrange.pack-true-shape-2d", "arrange.pack-true-shape-3d", "arrange.auto-arrange", "arrange.platforms", "arrange.no-build-zones"],
   },
   { menu: "Analyze", icon: ChartArea, rows: ["analyze.collisions", "analyze.interlock", ["analyze.lift-out", "Z-removability check…"]] },
 ];
 
 const PARTS_HEADING: Row[] = [
-  NEW_GROUP, "home.add-part", { soon: "Export platform", icon: FileOutput },
+  "home.group-parts", "home.add-part", { soon: "Export platform", icon: FileOutput },
   "-", { soon: "Show part numbers", icon: Tag }, { soon: "Renumber parts", icon: Ruler }, "home.random-colours",
   "-", "home.select-all", "home.deselect-all", "home.invert-selection",
   "-", "view.show-all", "view.hide-all", "view.invert-visibility",
 ];
+
+/** A group's row in the tree: its parts are selected. */
+const GROUP_ROW: Row[] = [
+  "context.rename-group", "context.ungroup",
+  "-", "context.copy", "context.delete",
+  "-", EXPORT, DUPLICATE,
+  "-", "context.rename-pattern", "home.display-colour", "home.random-colours",
+  "-", ...LOOK,
+  "-", ...TRANSFORM,
+  "-", ...VISIBILITY,
+  "-", ...SUBMENUS,
+];
+
+const LOOSE_PIECE: Row[] = ["loose.show", "loose.repair", "-", "loose.remove", "loose.dismiss"];
 
 const SLICES_HEADING: Row[] = [
   NEW_GROUP, { soon: "Open slice file", icon: Layers }, { soon: "Calculate build time statistics", icon: ChartArea },
@@ -196,6 +213,8 @@ export const CONTEXT_MENUS: Record<ContextPlace | "repair", { label: string; ent
   space: { label: "Empty space", entries: () => build(EMPTY_SPACE, "space") },
   parts: { label: "Parts heading", entries: () => build(PARTS_HEADING, "parts") },
   slices: { label: "Slices heading", entries: () => build(SLICES_HEADING, "slices") },
+  group: { label: "Group in the tree", entries: () => build(GROUP_ROW, "group") },
+  loose: { label: "Loose piece", entries: () => build(LOOSE_PIECE, "loose") },
   repair: { label: "Part repair", entries: () => sectioned(FEATURES.filter((f) => f.tab === "repair-context" && !f.parent)) },
 };
 

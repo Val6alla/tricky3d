@@ -7,6 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 import { decodeBundle, encodeBundle, type ExtraBlob } from "../io/bundle";
 import type { MeshStats } from "../io/ipc";
 import { primeMeshCaches } from "../meshCache";
+import type { LooseEntry } from "../loose/carry";
 import type { MeshData, Vec3 } from "../store";
 import type {
   ActionReport,
@@ -16,6 +17,7 @@ import type {
   RepairProgress,
   RepairScript,
   RepairStatus,
+  LoosePiece,
   RunResult,
   ScriptStep,
   ShapeCheck,
@@ -135,6 +137,11 @@ function u32(extra: Record<string, ExtraBlob>, name: string): Uint32Array | null
   if (blob === undefined) return null;
   if (!(blob instanceof Uint32Array)) throw new Error(`The repair result's ${name} array has the wrong type.`);
   return blob;
+}
+
+/** Where each of `pieces` is in a part's mesh now, or null for one that is gone or was joined to something. */
+export function findPieces(mesh: MeshData, pieces: readonly LooseEntry[]): Promise<(LoosePiece | null)[]> {
+  return invoke<(LoosePiece | null)[]>("find_pieces", encodeBundle({ pieces }, [{ info: {}, positions: mesh.positions, indices: mesh.indices }]));
 }
 
 /** Asks the run `job` to stop; it then rejects with CANCELLED. Unknown or finished jobs are ignored. */

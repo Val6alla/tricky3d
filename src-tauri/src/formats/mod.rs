@@ -6,6 +6,7 @@ pub mod amf;
 pub mod gts;
 pub mod obj;
 pub mod off;
+pub mod paint;
 pub mod ply;
 pub mod scene;
 pub mod stl;
@@ -20,6 +21,7 @@ use std::io::{self, BufWriter, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use self::paint::{Found, Look, NO_PICTURE, Paint, Picture};
 use crate::mesh::{Matrix, Mesh};
 use crate::progress::{Progress, Stage};
 
@@ -133,6 +135,8 @@ pub struct Object {
     pub color: Option<[u8; 3]>,
     /// A colour per triangle (r, g, b), where the file gives several.
     pub colors: Option<Vec<u8>>,
+    /// Pictures over its triangles: indices into `Loaded::pictures`.
+    pub paint: Option<Paint>,
 }
 
 /// What a reader returns.
@@ -147,6 +151,7 @@ pub struct Loaded {
     /// Millimetres per unit, when the file names its unit (3MF and AMF always do: millimetres
     /// unless they say otherwise; X3D with a UNIT statement). The reader has applied it.
     pub unit: Option<f64>,
+    pub pictures: Vec<Found>,
 }
 
 impl Loaded {
@@ -169,10 +174,13 @@ pub struct ImportedPart {
     pub mesh: Mesh,
     pub color: Option<[u8; 3]>,
     pub colors: Option<Vec<u8>>,
+    /// Its pictures are indices into `Imported::pictures`.
+    pub paint: Option<Paint>,
 }
 
 #[derive(Debug)]
 pub struct Imported {
+    pub pictures: Vec<Picture>,
     pub format: ImportFormat,
     pub object_count: usize,
     pub splittable: bool,
@@ -206,8 +214,9 @@ pub fn import_with(
     let Loaded {
         objects,
         object_count,
-        warnings,
+        mut warnings,
         unit,
+        pictures,
         ..
     } = loaded;
     let mut objects: Vec<Object> = objects
@@ -217,6 +226,12 @@ pub fn import_with(
     if objects.is_empty() {
         return Err(fail("it has no triangles".into()));
     }
+    let pictures = place_pictures(
+        objects.iter_mut().map(|o| &mut o.paint),
+        pictures,
+        path.parent(),
+        &mut warnings,
+    );
     let splittable = objects.len() > 1 && !options.merge;
     if options.merge && objects.len() > 1 {
         objects = vec![merged(objects).map_err(fail)?];
@@ -244,9 +259,11 @@ pub fn import_with(
             mesh: o.mesh,
             color: o.color,
             colors: o.colors,
+            paint: o.paint,
         })
         .collect();
     Ok(Imported {
+        pictures,
         format,
         object_count,
         splittable,
@@ -254,6 +271,40 @@ pub fn import_with(
         parts,
         unit,
     })
+}
+
+/// Reads the pictures the objects use and points their triangles at them. One that cannot be read leaves its triangles
+/// without a picture (a warning says so), and an object without any left without `paint`.
+pub(crate) fn place_pictures<'a>(
+    objects: impl Iterator<Item = &'a mut Option<Paint>>,
+    found: Vec<Found>,
+    folder: Option<&Path>,
+    warnings: &mut Vec<String>,
+) -> Vec<Picture> {
+    if found.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let place: Vec<u32> = paint::load(found, folder, warnings)
+        .into_iter()
+        .map(|p| {
+            p.map_or(NO_PICTURE, |p| {
+                out.push(p);
+                out.len() as u32 - 1
+            })
+        })
+        .collect();
+    for o in objects {
+        if let Some(paint) = o {
+            for p in &mut paint.picture {
+                *p = place.get(*p as usize).copied().unwrap_or(NO_PICTURE);
+            }
+            if paint.picture.iter().all(|&p| p == NO_PICTURE) {
+                *o = None;
+            }
+        }
+    }
+    out
 }
 
 /// The objects as one: each placed by its matrix, side by side in one mesh (not welded together,
@@ -287,17 +338,34 @@ fn merged(objects: Vec<Object>) -> Result<Object, String> {
         out
     });
     let color = objects.iter().find_map(|o| o.color);
+    let painted = objects.iter().any(|o| o.paint.is_some()).then(|| {
+        let mut out = Paint::default();
+        for o in &objects {
+            let turned = o
+                .matrix
+                .is_some_and(|m| crate::mesh::linear_determinant(&m) < 0.0);
+            let paint = o
+                .paint
+                .clone()
+                .unwrap_or_else(|| Paint::none(o.mesh.triangle_count()));
+            let paint = if turned { paint.turned() } else { paint };
+            out.uv.extend(paint.uv);
+            out.picture.extend(paint.picture);
+        }
+        out
+    });
     Ok(Object {
         name: None,
         matrix: None,
         mesh,
         color,
         colors,
+        paint: painted,
     })
 }
 
 /// The colour a triangle gets in a part with colours per triangle when its own object had none.
-const DEFAULT_COLOR: [u8; 3] = [204, 204, 204];
+pub(crate) const DEFAULT_COLOR: [u8; 3] = [204, 204, 204];
 
 /// Every length of the object times `factor`: its points, and its matrix's translation.
 fn rescale(o: &mut Object, factor: f64) {
@@ -320,7 +388,9 @@ fn read_format(
     match format {
         // Binary STL streams from the file, so a 250 MB file is not held in memory twice.
         ImportFormat::Stl => stl::read_path(path, progress),
-        ImportFormat::Obj => obj::read(&read_all(path, progress)?, merge, progress),
+        ImportFormat::Obj => {
+            obj::read_beside(&read_all(path, progress)?, merge, path.parent(), progress)
+        }
         ImportFormat::Ply => ply::read(&read_all(path, progress)?, progress),
         ImportFormat::ThreeMf => {
             threemf::read(&read_all(path, progress)?, progress).map(threemf::Package::into_loaded)
@@ -601,6 +671,18 @@ pub fn write_export<W: Write + Seek>(
 
 /// Exports to `path` with a message naming the file on failure.
 pub fn export_file(path: &Path, format: ExportFormat, parts: &[NamedMesh]) -> Result<(), String> {
+    export_painted(path, format, parts, &[], &[])
+}
+
+/// `export_file` with colours and pictures (`looks[i]` is `parts[i]`'s) for the formats that take them: 3MF, OBJ (in a
+/// .mtl file and picture files beside it, named after it) and PLY (colours only). The others ignore them.
+pub fn export_painted(
+    path: &Path,
+    format: ExportFormat,
+    parts: &[NamedMesh],
+    looks: &[Option<Look>],
+    pictures: &[Picture],
+) -> Result<(), String> {
     let file = display_name(path);
     let fail = |reason: String| format!("Could not write \"{file}\": {reason}.");
     // Commands take paths from the window; only ever write mesh files, never anything else.
@@ -618,8 +700,33 @@ pub fn export_file(path: &Path, format: ExportFormat, parts: &[NamedMesh]) -> Re
         return Err(fail("binary STL cannot hold this many triangles".into()));
     }
     let title = file_stem(path);
-    write_atomic(path, |w| write_export(w, format, &title, parts))
-        .map_err(|e| fail(write_error(&e)))
+    if looks.iter().all(Option::is_none) {
+        return write_atomic(path, |w| write_export(w, format, &title, parts))
+            .map_err(|e| fail(write_error(&e)));
+    }
+    write_atomic(path, |w| match format {
+        ExportFormat::Obj => obj::write_painted(w, &title, parts, looks),
+        ExportFormat::Ply => ply::write_painted(w, parts, looks),
+        ExportFormat::ThreeMf => threemf::write_painted(w, parts, looks, pictures),
+        _ => write_export(w, format, &title, parts),
+    })
+    .map_err(|e| fail(write_error(&e)))?;
+    if format != ExportFormat::Obj {
+        return Ok(());
+    }
+    for (name, bytes) in obj::companions(&title, parts, looks, pictures) {
+        write_atomic(&path.with_file_name(&name), |mut w| {
+            w.write_all(&bytes)?;
+            Ok(w)
+        })
+        .map_err(|e| {
+            format!(
+                "Could not write \"{name}\", which holds the colours: {}.",
+                write_error(&e)
+            )
+        })?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

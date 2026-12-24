@@ -12,8 +12,11 @@ use std::io::{self, Seek, Write};
 use std::path::Path;
 
 use crate::arrange::pack::Rotation;
+use crate::formats::paint::{self, Paint, Picture};
 use crate::formats::threemf::{self, ModelOut, ObjectOut, Package};
-use crate::formats::{display_name, has_extension, read_all, write_atomic, write_error};
+use crate::formats::{
+    display_name, has_extension, place_pictures, read_all, write_atomic, write_error,
+};
 use crate::measure::invert;
 use crate::mesh::{IDENTITY, Matrix, Mesh, bake, multiply};
 use crate::progress::Progress;
@@ -44,6 +47,8 @@ pub struct PartOut<'a> {
     pub colors: Option<&'a str>,
     /// The file the part (or the part it was made from) was imported from, or None.
     pub source: Option<&'a str>,
+    /// What else the window keeps on the part, as its JSON (src/io/extras.ts), or None.
+    pub extras: Option<&'a str>,
     /// Part-local, as the window holds it; written with `matrix` baked in.
     pub mesh: &'a Mesh,
 }
@@ -67,19 +72,32 @@ pub struct Part {
     pub colors: Option<String>,
     /// The file the part was imported from, as saved.
     pub source: Option<String>,
+    /// The window's other fields' JSON as saved; the window checks it.
+    pub extras: Option<String>,
     /// Part-local: `matrix` places it.
     pub mesh: Mesh,
+    /// The pictures another program put over its triangles, as indices into `Project::pictures`.
+    pub paint: Option<Paint>,
 }
 
 #[derive(Debug)]
 pub struct Project {
     /// From tricky3d:platform; None for a 3MF written by another program.
     pub platform: Option<[f64; 3]>,
+    /// What the window keeps for the whole project (its JSON, src/io/extras.ts), as saved.
+    pub extras: Option<String>,
     pub parts: Vec<Part>,
     pub warnings: Vec<String>,
+    pub pictures: Vec<Picture>,
 }
 
-pub fn write<W: Write + Seek>(w: W, platform: [f64; 3], parts: &[PartOut]) -> io::Result<W> {
+/// `extras`: what the window keeps for the whole project, as its JSON, or None.
+pub fn write<W: Write + Seek>(
+    w: W,
+    platform: [f64; 3],
+    extras: Option<&str>,
+    parts: &[PartOut],
+) -> io::Result<W> {
     let baked: Vec<Mesh> = parts.iter().map(|p| bake(p.mesh, &p.matrix)).collect();
     let objects = parts
         .iter()
@@ -110,35 +128,49 @@ pub fn write<W: Write + Seek>(w: W, platform: [f64; 3], parts: &[PartOut]) -> io
             if let Some(source) = p.source {
                 metadata.push(("tricky3d:source", source.to_string()));
             }
+            if let Some(json) = p.extras {
+                metadata.push(("tricky3d:part", json.to_string()));
+            }
             ObjectOut {
                 name: p.name,
                 mesh,
                 transform: None,
                 metadata,
+                look: None,
             }
         })
         .collect();
     let platform_text = format!("{} {} {}", platform[0], platform[1], platform[2]);
+    let mut metadata = vec![
+        ("Application", threemf::application()),
+        ("tricky3d:platform", platform_text),
+    ];
+    if let Some(json) = extras {
+        metadata.push(("tricky3d:project", json.to_string()));
+    }
     let model = ModelOut {
         namespaces: &[(PREFIX, NAMESPACE)],
-        metadata: vec![
-            ("Application", threemf::application()),
-            ("tricky3d:platform", platform_text),
-        ],
+        metadata,
         objects,
+        pictures: &[],
     };
     threemf::write(w, &model)
 }
 
 /// Saves a project to `path` with a message naming the file on failure.
-pub fn save_file(path: &Path, platform: [f64; 3], parts: &[PartOut]) -> Result<(), String> {
+pub fn save_file(
+    path: &Path,
+    platform: [f64; 3],
+    extras: Option<&str>,
+    parts: &[PartOut],
+) -> Result<(), String> {
     let file = display_name(path);
     if !has_extension(path, "3mf") {
         return Err(format!(
             "Could not save \"{file}\": the file name must end in .3mf."
         ));
     }
-    write_atomic(path, |w| write(w, platform, parts))
+    write_atomic(path, |w| write(w, platform, extras, parts))
         .map_err(|e| format!("Could not save \"{file}\": {}.", write_error(&e)))
 }
 
@@ -200,7 +232,7 @@ fn keys(local: &str) -> [String; 2] {
 }
 
 pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Project, String> {
-    let package: Package = threemf::read(bytes, progress)?;
+    let mut package: Package = threemf::read(bytes, progress)?;
     let mut warnings = package.warnings.clone();
     let platform = keys("platform")
         .iter()
@@ -220,6 +252,17 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Project, String> {
             }
         }
     });
+    let extras = keys("project")
+        .iter()
+        .find_map(|k| package.metadata_value(k))
+        .filter(|t| t.len() <= MAX_ANALYSES)
+        .map(str::to_string);
+    let pictures = place_pictures(
+        package.items.iter_mut().map(|i| &mut i.paint),
+        std::mem::take(&mut package.pictures),
+        None,
+        &mut warnings,
+    );
     let parts = package
         .items
         .into_iter()
@@ -248,7 +291,9 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Project, String> {
                 name: crate::formats::clean_name(item.object_name.as_deref())
                     .unwrap_or_else(|| format!("Part {}", n + 1)),
                 matrix,
-                color: field("color").filter(|c| !c.is_empty() && c.len() <= 64),
+                color: field("color")
+                    .filter(|c| !c.is_empty() && c.len() <= 64)
+                    .or_else(|| item.color.map(crate::formats::scene::hex)),
                 visible: flag("visible"),
                 transparent: flag("transparent"),
                 locked: flag("locked"),
@@ -261,9 +306,13 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Project, String> {
                 measurements: field("measurements")
                     .filter(|m| !m.is_empty() && m.len() <= MAX_MEASUREMENTS),
                 analyses: field("analyses").filter(|a| !a.is_empty() && a.len() <= MAX_ANALYSES),
-                colors: field("colors").filter(|c| !c.is_empty() && c.len() <= MAX_ANALYSES),
+                colors: field("colors")
+                    .filter(|c| !c.is_empty() && c.len() <= MAX_ANALYSES)
+                    .or_else(|| item.colors.as_deref().map(paint::to_base64)),
+                paint: item.paint.clone(),
                 source: field("source")
                     .filter(|s| !s.is_empty() && s.len() <= MAX_SOURCE && !s.contains('\0')),
+                extras: field("part").filter(|e| !e.is_empty() && e.len() <= MAX_ANALYSES),
                 mesh,
             }
         })
@@ -277,8 +326,10 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Project, String> {
     }
     Ok(Project {
         platform,
+        extras,
         parts,
         warnings,
+        pictures,
     })
 }
 

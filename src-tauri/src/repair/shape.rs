@@ -21,7 +21,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::Ordering;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::arrangement::par_chunks;
 use super::bvh::{self, Aabb, Bvh};
@@ -30,7 +30,7 @@ use super::levelset::segment_hit;
 use super::topology::{Edges, Link, components};
 use super::{Control, RepairResult, doubles, flipped};
 use crate::analysis::compare::closest_on_triangle;
-use crate::mesh::{self, Mesh, fmt_count};
+use crate::mesh::{self, IDENTITY, Matrix, Mesh, fmt_count, linear_determinant};
 
 /// mm: what lies further than this from the other surface has changed.
 pub const TOLERANCE: f64 = 0.05;
@@ -397,6 +397,104 @@ fn came_loose(part: &Surface, result: &Surface, control: &mut Control) -> Repair
     }
     loose.sort_by(|a, b| b.volume.total_cmp(&a.volume));
     Ok(loose)
+}
+
+/// A piece that came loose earlier, to look for again in the part's mesh as it is now
+/// (`LoosePiece` in src/repair/types.ts).
+#[derive(Clone, Debug, Deserialize)]
+pub struct Wanted {
+    volume: f64,
+    bounds: Aabb,
+    /// Where the mesh's coordinates stand in the ones `volume` and `bounds` were measured in.
+    #[serde(default = "identity")]
+    frame: Matrix,
+}
+
+fn identity() -> Matrix {
+    IDENTITY
+}
+
+/// How far a found piece's middle may have moved, as a share of the wanted piece's own size.
+const MOVED: f64 = 0.25;
+/// The found piece's size and volume, as shares of the wanted ones.
+const SIZE_KEPT: std::ops::RangeInclusive<f64> = 0.7..=1.4;
+const VOLUME_KEPT: std::ops::RangeInclusive<f64> = 0.5..=2.0;
+
+/// The shell of `mesh` each of `wanted` is now, in the mesh's own coordinates; None for a piece
+/// that is gone or was joined to something. A shell stands for one piece only, and the biggest
+/// shell of the mesh is the part itself, never a loose piece.
+pub fn find_loose(
+    mesh: &Mesh,
+    wanted: &[Wanted],
+    control: &mut Control,
+) -> RepairResult<Vec<Option<Loose>>> {
+    control.check()?;
+    let (of, count) = components(mesh, &Edges::new(mesh), Link::Shell);
+    let mut faces = vec![Vec::new(); count];
+    for (t, &s) in of.iter().enumerate() {
+        faces[s as usize].push(t as u32);
+    }
+    control.check()?;
+    // Volume and bounds of a shell, seen through `frame`.
+    let measure = |list: &[u32], frame: &Matrix| {
+        let at = |p: P3| -> P3 {
+            [0, 1, 2].map(|k| {
+                frame[k] * p[0] + frame[4 + k] * p[1] + frame[8 + k] * p[2] + frame[12 + k]
+            })
+        };
+        let origin = exact::corners(mesh, list[0])[0];
+        let (mut volume, mut bounds) = (0.0, bvh::EMPTY);
+        for &t in list {
+            let c = exact::corners(mesh, t);
+            c.iter().for_each(|&p| bvh::include(&mut bounds, at(p)));
+            let [a, b, c] = c.map(|p| sub(p, origin));
+            volume += dot(a, exact::cross(b, c)) / 6.0;
+        }
+        (volume * linear_determinant(frame).abs(), bounds)
+    };
+    let own: Vec<(f64, Aabb)> = faces.iter().map(|f| measure(f, &IDENTITY)).collect();
+    let biggest = (0..count).max_by(|&a, &b| own[a].0.total_cmp(&own[b].0));
+    let mut taken = vec![false; count];
+    let mut out = Vec::with_capacity(wanted.len());
+    for w in wanted {
+        control.check()?;
+        let size = |b: &Aabb| [0, 1, 2].map(|k| b[1][k] - b[0][k]);
+        let middle = |b: &Aabb| [0, 1, 2].map(|k| (b[0][k] + b[1][k]) / 2.0);
+        let (want, mid) = (size(&w.bounds), middle(&w.bounds));
+        // Even a flat piece may move by the shape check's tolerance.
+        let slack = |k: usize| (MOVED * want[k]).max(TOLERANCE);
+        let mut best: Option<(f64, usize)> = None;
+        for s in 0..count {
+            if taken[s] || Some(s) == biggest || own[s].0 <= 0.0 {
+                continue;
+            }
+            let (volume, bounds) = if w.frame == IDENTITY {
+                own[s]
+            } else {
+                measure(&faces[s], &w.frame)
+            };
+            let (is, at) = (size(&bounds), middle(&bounds));
+            let fits = VOLUME_KEPT.contains(&(volume / w.volume))
+                && (0..3).all(|k| {
+                    (at[k] - mid[k]).abs() <= slack(k)
+                        && (SIZE_KEPT.contains(&(is[k] / want[k]))
+                            || (is[k] - want[k]).abs() <= TOLERANCE)
+                });
+            let off = dot(sub(at, mid), sub(at, mid));
+            if fits && best.is_none_or(|(b, _)| off < b) {
+                best = Some((off, s));
+            }
+        }
+        out.push(best.map(|(_, s)| {
+            taken[s] = true;
+            Loose {
+                volume: own[s].0,
+                bounds: own[s].1,
+                triangle: faces[s][0],
+            }
+        }));
+    }
+    Ok(out)
 }
 
 /// A triangle that lies further than `TOLERANCE` from the other surface, all or in part.
@@ -771,6 +869,52 @@ mod tests {
         assert!((s.loose[0].volume - 240.0).abs() < 1e-6);
         // Gone altogether is lost, not loose.
         assert!(of(&joined, &big).loose.is_empty());
+    }
+
+    #[test]
+    fn a_loose_piece_is_found_again_until_it_is_gone_or_joined() {
+        let big = make_box([0.0; 3], [20.0; 3]);
+        let piece = make_box([25.0, 25.0, 0.0], [28.0, 29.0, 20.0]);
+        let part = concat(&[&big, &piece]).unwrap();
+        let wanted = |frame: Matrix| Wanted {
+            volume: 240.0,
+            bounds: [[25.0, 25.0, 0.0], [28.0, 29.0, 20.0]],
+            frame,
+        };
+        let find = |mesh: &Mesh, w: &[Wanted]| silent(|c| find_loose(mesh, w, c)).unwrap();
+        let found = find(&part, &[wanted(IDENTITY)]);
+        assert_eq!(found[0].as_ref().unwrap().triangle, 12);
+        // Another triangulation with the order turned round, and one that moved a little.
+        let mut fine = quartered(&concat(&[&piece, &big]).unwrap());
+        assert_eq!(
+            find(&fine, &[wanted(IDENTITY)])[0]
+                .as_ref()
+                .unwrap()
+                .triangle,
+            0
+        );
+        fine.positions.iter_mut().for_each(|v| *v += 0.1);
+        assert!(find(&fine, &[wanted(IDENTITY)])[0].is_some());
+        // The mesh in other coordinates than the piece was measured in: a quarter turn, twice the size.
+        let turn = [
+            0.0, 2.0, 0.0, 0.0, -2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 7.0, 0.0, 0.0, 1.0,
+        ];
+        let local = mesh::bake(&part, &crate::measure::invert(&turn).unwrap());
+        let found = find(&local, &[wanted(turn)]);
+        let found = found[0].as_ref().unwrap();
+        assert!((found.volume - 30.0).abs() < 1e-3, "{found:?}");
+        assert!(find(&local, &[wanted(IDENTITY)])[0].is_none());
+        // Gone; joined to the part; on its own; and one shell never stands for two pieces.
+        assert_eq!(find(&big, &[wanted(IDENTITY)]), [None]);
+        let bridge = make_box([10.0, 10.0, 5.0], [26.0, 26.0, 6.0]);
+        let all = concat(&[&part, &bridge]).unwrap();
+        let joined = silent(|c| crate::repair::wrap::run(&all, &[], c))
+            .unwrap()
+            .mesh;
+        assert_eq!(find(&joined, &[wanted(IDENTITY)]), [None]);
+        assert_eq!(find(&piece, &[wanted(IDENTITY)]), [None]);
+        let two = find(&part, &[wanted(IDENTITY), wanted(IDENTITY)]);
+        assert!(two[0].is_some() && two[1].is_none());
     }
 
     #[test]

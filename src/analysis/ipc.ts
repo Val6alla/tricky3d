@@ -19,8 +19,8 @@ export interface AnalysisReply {
  * which makes this reject with CANCELLED.
  */
 export async function runAnalysis(
-  kind: AnalysisKind | "collisions" | "interlock",
-  settings: AnalysisSettings | { minDistance: number },
+  kind: AnalysisKind | "collisions" | "interlock" | "layers",
+  settings: AnalysisSettings | { minDistance: number } | { height: number },
   parts: PartMesh[],
   job: number,
   onProgress?: (fraction: number) => void,

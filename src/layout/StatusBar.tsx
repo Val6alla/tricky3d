@@ -39,6 +39,11 @@ function TaskStatus({ tasks }: { tasks: Task[] }) {
           {percent}%
         </span>
       )}
+      {first.cancel && (
+        <button type="button" className="statusbar-cancel" onClick={first.cancel}>
+          Cancel
+        </button>
+      )}
       {tasks.length > 1 && <span className="statusbar-task-more">+{tasks.length - 1} more</span>}
     </span>
   );

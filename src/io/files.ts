@@ -11,6 +11,9 @@ import { closeRepair } from "../repair/session";
 import {
   DEFAULT_PACKING,
   isDirty,
+  allPlates,
+  realParts,
+  savedNow,
   targetIds,
   useStore,
   type AppState,
@@ -19,11 +22,18 @@ import {
   type ImportPlacement,
   type MeshData,
   type UnitChoice,
+  PART_COLORS,
   type NewPart,
   type Part,
   type Vec3,
 } from "../store";
-import { prompt, startTask, toast, type ObjectsAnswer, type PlaceAnswer, type TaskHandle } from "../ui";
+import { prompt, startTask, toast, type ObjectsAnswer, type PlaceAnswer, type ManyExport, type TaskHandle } from "../ui";
+import { nextJob } from "../jobs";
+import { patternNames } from "../order/names";
+import { treeOrder } from "../order/session";
+import { cancelRepair } from "../repair/ipc";
+import { readPartExtras, readPictures, readPlates, writePartExtras } from "./extras";
+import { badPicturesText, decodePictures, flatColours, hasColours, NO_PICTURE, withoutPictures, type PictureFile } from "../texture/paint";
 import { readMeasurements } from "../measure/persist";
 import { fromBase64, readAnalyses, toBase64, writeAnalyses } from "../analysis/persist";
 
@@ -35,6 +45,9 @@ function readColors(text: string | undefined, bytes: number): Uint8Array | undef
 import { viewport } from "../viewport/api";
 import {
   exportEach,
+  splitShells,
+  type AnalyzedMesh,
+  type PartMesh,
   exportMeshes,
   importMesh,
   openProjectFile,
@@ -321,7 +334,7 @@ export function fileColor(color: unknown): string | undefined {
 }
 
 /** A project mesh as a new part, with the display fields the file stored. */
-export function projectPart(m: LoadedMesh): NewPart {
+export function projectPart(m: LoadedMesh, pictures: readonly PictureFile[] = []): NewPart {
   return {
     name: m.name,
     mesh: m.mesh,
@@ -333,15 +346,40 @@ export function projectPart(m: LoadedMesh): NewPart {
     measurements: readMeasurements(m.measurements),
     analyses: readAnalyses(m.analyses, m.mesh.indices.length / 3),
     colors: readColors(m.colors, m.mesh.indices.length),
+    ...(m.paint ? { paint: m.paint } : {}),
     ...(m.priority !== undefined || m.rotation !== undefined
       ? { packing: { priority: m.priority ?? DEFAULT_PACKING.priority, rotation: m.rotation ?? DEFAULT_PACKING.rotation } }
       : {}),
     ...(typeof m.source === "string" && m.source ? { source: m.source } : {}),
+    ...readPartExtras(m.extras, pictures),
   };
 }
 
+/** The parts of a project file, their pictures ready to draw. A damaged picture is left out with a warning. */
+export async function projectParts(result: ProjectResult): Promise<NewPart[]> {
+  const pictures = readPictures(result.extras);
+  const parts = result.meshes.map((m) => projectPart(m, pictures));
+  const bad = await decodePictures([...pictures, ...(result.pictures ?? [])]);
+  if (bad.size === 0) return parts;
+  result.warnings.push(badPicturesText(bad));
+  return parts.map((p) => ({ ...p, paint: withoutPictures(p.paint, bad) }));
+}
+
+/** The parts as a project file keeps them, and what it keeps once for all of them (JSON). */
+export function projectOut(s: Pick<AppState, "parts" | "plates" | "plate">): { meshes: MeshOut[]; extras?: string } {
+  const pictures: PictureFile[] = [];
+  const plates = allPlates(s);
+  const meshes = plates.flatMap((plate, k) => plate.parts.map((p) => projectMesh(p, pictures, k)));
+  const extras = {
+    ...(pictures.length > 0 ? { pictures } : {}),
+    ...(plates.length > 1 ? { plates: plates.map((p) => p.name), plate: plates.findIndex((p) => p.id === s.plate) } : {}),
+  };
+  return { meshes, ...(Object.keys(extras).length > 0 ? { extras: JSON.stringify(extras) } : {}) };
+}
+
 /** A part as a project file keeps it: projectPart() turns it back into the same part. */
-export function projectMesh(p: Part): MeshOut {
+export function projectMesh(p: Part, pictures: PictureFile[] = [], plate = 0): MeshOut {
+  const extras = writePartExtras(p, pictures, plate);
   return {
     name: p.name,
     matrix: p.matrix,
@@ -355,6 +393,7 @@ export function projectMesh(p: Part): MeshOut {
     ...(p.analyses && p.analyses.length > 0 ? { analyses: writeAnalyses(p.analyses) } : {}),
     ...(p.colors ? { colors: toBase64(p.colors) } : {}),
     ...(p.source ? { source: p.source } : {}),
+    ...(extras ? { extras } : {}),
   };
 }
 
@@ -437,6 +476,8 @@ export interface ImportEnv {
   /** Whether to place the file on the platform; null when cancelled. */
   askPlace(fileName: string): Promise<boolean | null>;
   platform(): Vec3;
+  /** Import file as separate parts: the meshes with every separate piece on its own; null when cancelled. */
+  pieces?(fileName: string, meshes: LoadedMesh[]): Promise<LoadedMesh[] | null>;
   /** False once New project or Open project has replaced the project the import started in. */
   current(): boolean;
   /** Adds the file's parts as one undo step labelled `label`. */
@@ -486,6 +527,12 @@ export async function importFile(path: string, env: ImportEnv): Promise<"added" 
     if (scale) result = { ...result, meshes: scaledMeshes(result.meshes, 1000) };
   }
 
+  if (env.pieces) {
+    const meshes = await env.pieces(name, result.meshes);
+    if (meshes === null || closed()) return "skipped";
+    result = { ...result, meshes };
+  }
+
   const place = await env.askPlace(name);
   if (place === null || closed()) return "skipped";
   const placed = place ? placedMatrices(result.meshes, env.platform()) : null;
@@ -497,6 +544,7 @@ export async function importFile(path: string, env: ImportEnv): Promise<"added" 
       source: path,
       ...(fileColor(m.color) ? { color: fileColor(m.color) } : {}),
       ...(m.triangleColors && m.triangleColors.length === m.mesh.indices.length ? { colors: m.triangleColors } : {}),
+      ...(m.paint ? { paint: m.paint } : {}),
     }),
   );
   env.add(parts, `Import ${name}`);
@@ -548,7 +596,10 @@ function appImportEnv(): ImportEnv {
         const result = await importMesh(path, merge, progressTo(task), units);
         // Rust measured the meshes while welding; keep that so the info panel and viewport do not redo it.
         for (const m of result.meshes) primeMeshCaches(m.mesh, { stats: m.stats, edges: m.edges });
-        return result;
+        const bad = await decodePictures(result.pictures ?? []);
+        if (bad.size === 0) return result;
+        const meshes = result.meshes.map((m) => ({ ...m, paint: withoutPictures(m.paint, bad) }));
+        return { ...result, meshes, warnings: [...result.warnings, badPicturesText(bad)] };
       } finally {
         task.end();
       }
@@ -571,19 +622,79 @@ export function browserOnly(what: string): boolean {
   return true;
 }
 
+/** More separate pieces than this in a file, and tricky3D asks before it makes a part of each. */
+export const MANY_PIECES = 500;
+
+/**
+ * Every separate piece of the meshes as a mesh of its own, where it sits, a cavity with the piece round it. One with
+ * colours or pictures stays whole, since a piece would lose them; `whole` names those.
+ */
+export async function separatePieces(
+  meshes: LoadedMesh[],
+  split: (parts: PartMesh[]) => Promise<{ count: number; shells: AnalyzedMesh[] }[]>,
+): Promise<{ meshes: LoadedMesh[]; whole: string[] }> {
+  const coloured = (m: LoadedMesh) => !!m.paint || !!m.triangleColors;
+  const plain = meshes.filter((m) => !coloured(m));
+  const pieces = new Map((await split(plain.map((m) => ({ name: m.name, mesh: m.mesh, matrix: m.matrix ?? IDENTITY })))).map((r, i) => [plain[i], r.shells]));
+  return {
+    // The pieces come back in the file's millimetres, so they have no matrix.
+    meshes: meshes.flatMap((m) => {
+      const shells = pieces.get(m) ?? [];
+      return shells.length < 2 ? [m] : shells.map((s, k): LoadedMesh => ({ name: `${m.name} ${k + 1}`, matrix: null, mesh: s.mesh, stats: s.stats, edges: s.edges, color: m.color }));
+    }),
+    whole: meshes.filter((m) => coloured(m) && (m.stats?.shells ?? 1) > 1).map((m) => m.name),
+  };
+}
+
+/** The app's `pieces` (ImportEnv): split in Rust, with a question when there are very many. */
+async function appPieces(name: string, meshes: LoadedMesh[]): Promise<LoadedMesh[] | null> {
+  let stop = () => {};
+  const cancelled = new Promise<null>((resolve) => (stop = () => resolve(null)));
+  const task = startTask(`Separating ${name}`, () => stop());
+  try {
+    const made = await Promise.race([separatePieces(meshes, (parts) => splitShells(parts, true)), cancelled]);
+    if (!made) return null;
+    for (const m of made.meshes) primeMeshCaches(m.mesh, { stats: m.stats, edges: m.edges });
+    if (made.whole.length > 0) toast(`${made.whole.map((n) => `"${n}"`).join(", ")} stayed in one piece, to keep the colours. Split shells separates it without them.`);
+    if (made.meshes.length <= MANY_PIECES) return made.meshes;
+    const all = await ask(`"${name}" holds ${made.meshes.length} separate pieces. That many often means a damaged mesh. Make a part of each?`, {
+      title: "Import as separate parts",
+      kind: "warning",
+      okLabel: "Make them all",
+      cancelLabel: "Keep it whole",
+    });
+    return all ? made.meshes : meshes;
+  } finally {
+    task.end();
+  }
+}
+
+/** File › Import file as separate parts: one part per object of the file, and per separate piece of an object. */
+export async function importSeparate(): Promise<void> {
+  if (browserOnly("Importing")) return;
+  await pickAndImport("Import file as separate parts", {
+    options: () => ({ ...useStore.getState().importOptions, objects: "separate" }),
+    pieces: appPieces,
+  });
+}
+
 /** File › Import part…: pick mesh files and import them. */
 export async function importPart(): Promise<void> {
   if (browserOnly("Importing")) return;
+  await pickAndImport("Import part");
+}
+
+async function pickAndImport(title: string, changes: Partial<ImportEnv> = {}): Promise<void> {
   let picked: string[];
   try {
-    picked = await pickFiles({ title: "Import part", multiple: true });
+    picked = await pickFiles({ title, multiple: true });
   } catch (err) {
     toast(errorMessage(err, "Could not show the file dialog"), "error");
     return;
   }
   if (picked.length) {
     usedFile(picked[0]);
-    await importPaths(picked);
+    await importPaths(picked, changes);
   }
 }
 
@@ -591,14 +702,14 @@ export async function importPart(): Promise<void> {
  * Imports files by path (file dialog or drag-and-drop). Each file imports on its own: Rust reads
  * them in parallel, prompts queue, and one file failing does not stop the others.
  */
-export async function importPaths(paths: string[]): Promise<void> {
+export async function importPaths(paths: string[], changes: Partial<ImportEnv> = {}): Promise<void> {
   if (browserOnly("Importing")) return;
   const unsupported = paths.filter((p) => importFormatOf(p) === null);
   if (unsupported.length) toast(unsupportedMessage(unsupported), "error");
   const supported = paths.filter((p) => importFormatOf(p) !== null);
   // A drop is a use of its folder too.
   if (supported.length) usedFile(supported[0]);
-  const env = appImportEnv();
+  const env = { ...appImportEnv(), ...changes };
   await Promise.all(
     supported.map(async (path) => {
       try {
@@ -617,9 +728,9 @@ export async function importPaths(paths: string[]): Promise<void> {
 function partsToExport(): Part[] | null {
   const s = useStore.getState();
   const ids = new Set(targetIds(s));
-  const parts = s.parts.filter((p) => ids.has(p.id));
+  const parts = realParts(s.parts).filter((p) => ids.has(p.id));
   if (parts.length === 0) {
-    toast("Nothing to export. Add or show a part first.");
+    toast(s.parts.some((p) => p.zone && ids.has(p.id)) ? "No-build zones are not exported. Select or show a part first." : "Nothing to export. Add or show a part first.");
     return null;
   }
   return parts;
@@ -656,6 +767,8 @@ export interface ExportEnv {
 export interface Exported {
   folder: string;
   files: string[];
+  /** Cancelled before the last file. */
+  stopped?: boolean;
 }
 
 /**
@@ -700,7 +813,7 @@ export async function exportParts(
     if (!(await env.askReplace(result.existing, folder))) return null;
     result = await env.writeEach(picked.path, target.format, true, parts, shells);
   }
-  return { folder, files: result.written };
+  return { folder, files: result.written, ...(result.stopped ? { stopped: true } : {}) };
 }
 
 /** The parts' shells in all, as their measurements counted them (a part not measured yet counts as one). */
@@ -709,12 +822,42 @@ export function shellCount(parts: readonly Part[]): number {
 }
 
 /** The toast after an export of `count` parts. */
-export function exportedMessage(count: number, { folder, files }: Exported): string {
+export function exportedMessage(count: number, { folder, files, stopped }: Exported): string {
+  if (stopped) return `Export stopped. ${files.length} ${files.length === 1 ? "file was" : "files were"} written to ${shownFolder(folder)}.`;
   if (files.length === 1) return `Exported ${countParts(count)} to ${files[0]}`;
   return `Exported ${countParts(count)} to ${files.length} files in ${shownFolder(folder)}`;
 }
 
-const meshesOut = (parts: Part[]) => parts.map((p) => ({ name: p.name, matrix: p.matrix, mesh: p.mesh }));
+/** A part's one colour on every triangle, when it is not just one the palette gave it: a file with a single colour. */
+function ownColour(p: Part): Uint8Array | undefined {
+  if (PART_COLORS.includes(p.color.toLowerCase()) || !fileColor(p.color)) return undefined;
+  const n = parseInt(p.color.slice(1), 16);
+  const out = new Uint8Array(p.mesh.indices.length);
+  for (let i = 0; i < out.length; i += 3) out.set([n >> 16, (n >> 8) & 255, n & 255], i);
+  return out;
+}
+
+/** The formats that take colours, and of them the ones that take pictures. */
+const COLOUR_FORMATS: readonly ExportFormat[] = ["3mf", "obj", "ply"];
+const PICTURE_FORMATS: readonly ExportFormat[] = ["3mf", "obj"];
+
+/**
+ * The parts as an export sends them, with the colours and pictures of those that have any for the formats that take
+ * them, shown or not: PLY gets the pictures' colours, one per triangle.
+ */
+export function exportOut(parts: readonly Part[], format: ExportFormat): { meshes: MeshOut[]; pictures: PictureFile[] } {
+  const pictures: PictureFile[] = [];
+  const meshes = parts.map((p): MeshOut => {
+    const out = { name: p.name, matrix: p.matrix, mesh: p.mesh };
+    const rgb = !COLOUR_FORMATS.includes(format) ? undefined : hasColours(p) ? flatColours(p) : ownColour(p);
+    if (!rgb) return out;
+    const colors = Uint32Array.from({ length: rgb.length / 3 }, (_, t) => (rgb[3 * t] << 16) | (rgb[3 * t + 1] << 8) | rgb[3 * t + 2]);
+    if (!p.paint || !PICTURE_FORMATS.includes(format)) return { ...out, look: { colors } };
+    const places = p.paint.pictures.map((f) => (pictures.includes(f) ? pictures.indexOf(f) : pictures.push(f) - 1));
+    return { ...out, look: { colors, uv: p.paint.uv, picture: p.paint.picture.map((k) => (k === NO_PICTURE ? k : places[k])) } };
+  });
+  return { meshes, pictures };
+}
 
 /** Runs `write` as a status-bar task named after the file. */
 async function exportTask<T>(path: string, write: () => Promise<T>): Promise<T> {
@@ -736,8 +879,16 @@ function appExportEnv(): ExportEnv {
       if (picked) usedFile(picked.path);
       return picked;
     },
-    writeOne: (path, format, parts) => exportTask(path, () => exportMeshes(path, format, meshesOut(parts))),
-    writeEach: (path, format, replace, parts, shells) => exportTask(path, () => exportEach(path, format, replace, meshesOut(parts), shells)),
+    writeOne: (path, format, parts) => {
+      const { meshes, pictures } = exportOut(parts, format);
+      return exportTask(path, () => exportMeshes(path, format, meshes, pictures));
+    },
+    writeEach: (path, format, replace, parts, shells) => {
+      const { meshes, pictures } = exportOut(parts, format);
+      const job = nextJob();
+      const task = startTask(`Exporting ${countParts(parts.length)}`, () => void cancelRepair(job));
+      return exportEach(path, format, replace, meshes, shells === true, pictures, { job, onProgress: task.progress }).finally(task.end);
+    },
     askReplace: (existing, folder) =>
       ask(replaceQuestion(existing, folder), { title: "Replace files?", kind: "warning", okLabel: "Replace", cancelLabel: "Cancel" }),
   };
@@ -750,11 +901,47 @@ function appExportEnv(): ExportEnv {
 export async function exportSelection(preset: Partial<ExportOptions> = {}): Promise<void> {
   if (browserOnly("Exporting")) return;
   const parts = partsToExport();
-  if (!parts) return;
+  if (parts) await runExport(parts, preset, appExportEnv());
+}
+
+/**
+ * Export many parts at once: one file per part, named by a pattern, in the type picked. The parts are the same as
+ * Export's, numbered as the parts tree lists them.
+ */
+export async function exportMany(): Promise<void> {
+  if (browserOnly("Exporting")) return;
+  const found = partsToExport();
+  if (!found) return;
+  const parts = treeOrder(found);
+  const chosen = await prompt<ManyExport>((resolve) => ({ kind: "export-many", parts, options: useStore.getState().exportOptions, resolve }));
+  if (!chosen) return;
+  const { pattern, type, stl } = chosen;
+  const names = patternNames(parts, pattern);
+  // No source: the files are named by the pattern, not after the file the parts came from.
+  const named = parts.map((p, i) => ({ ...p, name: names[i], source: undefined }));
+  const { lastFolder, setLastFolder } = useStore.getState();
+  const source = sourceOf(parts);
+  if (!lastFolder && source) setLastFolder(folderOf(source));
+  await runExport(named, { type, stl, parts: "per-part" }, {
+    ...appExportEnv(),
+    askOptions: async (_count, options) => options,
+    // The next Export keeps its own answer about one file or several.
+    remember: (options) => useStore.getState().setExportOptions({ ...options, parts: useStore.getState().exportOptions.parts }),
+  });
+}
+
+/** Said after an export while other platforms have parts, since those are not in it. */
+function otherPlatforms(): string {
+  const s = useStore.getState();
+  const n = s.plates.filter((p) => p.id !== s.plate && realParts(p.parts).length > 0).length;
+  return n === 0 ? "" : ` Only the shown platform's parts: ${n === 1 ? "1 other platform has" : `${n} other platforms have`} parts too.`;
+}
+
+async function runExport(parts: Part[], preset: Partial<ExportOptions>, env: ExportEnv): Promise<void> {
   const { exportOptions, projectName, lastFolder } = useStore.getState();
   try {
-    const done = await exportParts(parts, { options: { ...exportOptions, ...preset }, projectName, lastFolder }, appExportEnv());
-    if (done) toast(exportedMessage(parts.length, done));
+    const done = await exportParts(parts, { options: { ...exportOptions, ...preset }, projectName, lastFolder }, env);
+    if (done) toast(exportedMessage(parts.length, done) + otherPlatforms());
   } catch (err) {
     toast(errorMessage(err, "Could not export"), "error");
   }
@@ -808,11 +995,12 @@ export async function openRecentFile(path: string, grant: (path: string) => Prom
  * A project restored from an autosave after a crash: it replaces the open one (which is empty at start) as a new
  * project with changes, so Save asks where to put it and closing asks first.
  */
-export function loadRecovered(result: ProjectResult, savedAt: Date): void {
+export async function loadRecovered(result: ProjectResult, savedAt: Date): Promise<void> {
+  const parts = await projectParts(result);
   for (const m of result.meshes) primeMeshCaches(m.mesh, { stats: m.stats, edges: m.edges });
   const s = useStore.getState();
   const platform = projectPlatform(result.platform, s.platform);
-  s.loadProject({ name: "Recovered project", path: null, platform, parts: result.meshes.map(projectPart) });
+  s.loadProject({ name: "Recovered project", path: null, platform, parts, ...readPlates(result.extras) });
   // Nothing of it is in a file of the user's: it counts as unsaved.
   useStore.setState({ saved: { parts: [], platform } });
   for (const w of result.warnings) toast(w, "warn");
@@ -876,6 +1064,7 @@ async function openProject(path: string): Promise<void> {
   } finally {
     task.end();
   }
+  const parts = await projectParts(result);
   if (!(await mayReplace(name, generation, before))) return;
 
   try {
@@ -885,7 +1074,8 @@ async function openProject(path: string): Promise<void> {
       name: fileStem(path),
       path,
       platform: projectPlatform(result.platform, s.platform),
-      parts: result.meshes.map(projectPart),
+      parts,
+      ...readPlates(result.extras),
     });
     for (const w of result.warnings) toast(w, "warn");
     viewport.zoomTo("everything");
@@ -896,12 +1086,14 @@ async function openProject(path: string): Promise<void> {
 
 /** Writes every part and the platform to `path`. Resolves true once the file is written and the project is marked saved. */
 async function writeProject(path: string): Promise<boolean> {
-  const { parts, platform } = useStore.getState();
+  const written = savedNow(useStore.getState());
+  const project = useStore.getState();
   const generation = documentGeneration();
   const name = fileName(path);
   const task = startTask(`Saving ${name}`);
   try {
-    await saveProjectFile(path, platform, parts.map(projectMesh));
+    const { meshes, extras } = projectOut(project);
+    await saveProjectFile(path, project.platform, meshes, extras);
   } catch (err) {
     toast(errorMessage(err, `Could not save "${name}"`), "error");
     return false;
@@ -914,7 +1106,7 @@ async function writeProject(path: string): Promise<boolean> {
   // the old project, so the open one keeps its own name, path and saved state.
   if (documentGeneration() !== generation) return true;
   // Edits made while the file was being written are not in it, so they stay unsaved.
-  useStore.getState().markSaved(path, fileStem(path), { parts, platform });
+  useStore.getState().markSaved(path, fileStem(path), written);
   return true;
 }
 

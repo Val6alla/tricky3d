@@ -10,7 +10,7 @@ import { errorMessage, withExtension } from "../io/files";
 import { copyText } from "../io/clipboard";
 import { pickSaveFile } from "../io/ipc";
 import { CANCELLED, cancelRepair } from "../repair/ipc";
-import { useStore, type Vec3 } from "../store";
+import { realParts, useStore, type Vec3 } from "../store";
 import { toast } from "../ui";
 import {
   COLUMNS,
@@ -50,12 +50,13 @@ export function PlatformStatsDialog({ onClose }: { onClose(): void }) {
   useEffect(() => {
     if (job === null) return;
     const s = useStore.getState();
-    const parts = s.parts.map((p, index) => ({ id: p.id, name: p.name, index }));
+    const real = realParts(s.parts);
+    const parts = real.map((p, index) => ({ id: p.id, name: p.name, index }));
     const selected = new Set(s.selection);
     const platform: Vec3 = [...s.platform];
     let live = true;
     fetchPlatformStats(
-      s.parts.map((p) => ({ name: p.name, mesh: p.mesh, matrix: p.matrix })),
+      real.map((p) => ({ name: p.name, mesh: p.mesh, matrix: p.matrix })),
       platform,
       parts.filter((p) => selected.has(p.id)).map((p) => p.index),
       job,

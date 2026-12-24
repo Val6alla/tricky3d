@@ -431,9 +431,18 @@ export function cutTargets(scope: CutScope): Part[] {
 
 /** Cut button and the Cuts panel's Cut: opens the Cut dialog if the panel's scope has parts to cut. */
 export function openCutDialog(): void {
+  openCutTool("cut");
+}
+
+/** Modify › Cut › Free cut: the same for the Polygon cut tab. */
+export function openFreeCut(): void {
+  openCutTool("free-cut");
+}
+
+function openCutTool(tool: "cut" | "free-cut"): void {
   if (refuseWhileRepairing() || refuseWhileBusy()) return;
   const scope = useClip.getState().cutScope;
-  if (targetsOrExplain(scopeTargets(useStore.getState(), scope), CUT_WORDS, scope)) useUi.getState().setPanelTool("cut");
+  if (targetsOrExplain(scopeTargets(useStore.getState(), scope), CUT_WORDS, scope)) useUi.getState().setPanelTool(tool);
 }
 
 /**

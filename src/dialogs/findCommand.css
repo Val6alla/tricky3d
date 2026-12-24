@@ -45,3 +45,14 @@
   font-family: inherit;
   font-size: var(--fs-sm);
 }
+
+.find-row.is-blocked svg,
+.find-row.is-blocked .find-name,
+.find-row.is-blocked .find-key {
+  opacity: 0.5;
+}
+
+.find-missing {
+  flex: none;
+  font-size: var(--fs-sm);
+}

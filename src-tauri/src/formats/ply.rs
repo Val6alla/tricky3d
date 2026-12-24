@@ -7,13 +7,42 @@ use std::io::{self, Write};
 use ply_rs::parser::Parser;
 use ply_rs::ply::{ElementDef, Encoding, Property, PropertyAccess, PropertyType, ScalarType};
 
-use super::{Loaded, NamedMesh};
+use super::paint::{Found, Look, NO_PICTURE, Paint, look_of, mean, settle};
+use super::{DEFAULT_COLOR, Loaded, NamedMesh};
 use crate::mesh::{fmt_count, weld_indexed};
 use crate::progress::{Progress, Stage};
 
 #[derive(Default)]
 struct Vertex {
     p: [f32; 3],
+    color: [Option<u8>; 3],
+    uv: [Option<f32>; 2],
+}
+
+/// Which of red, green, blue a property is.
+fn channel(name: &str) -> Option<usize> {
+    match name {
+        "red" | "diffuse_red" | "r" => Some(0),
+        "green" | "diffuse_green" | "g" => Some(1),
+        "blue" | "diffuse_blue" | "b" => Some(2),
+        _ => None,
+    }
+}
+
+/// A colour value as a byte: whole numbers as they are (16 bits scaled down), fractions of 1 as shares.
+fn level(property: &Property) -> Option<u8> {
+    Some(match *property {
+        Property::UChar(v) => v,
+        Property::UShort(v) => (v / 257) as u8,
+        Property::Float(_) | Property::Double(_) => {
+            (scalar(property)?.clamp(0.0, 1.0) * 255.0).round() as u8
+        }
+        _ => scalar(property)?.clamp(0.0, 255.0) as u8,
+    })
+}
+
+fn whole(color: [Option<u8>; 3]) -> Option<[u8; 3]> {
+    Some([color[0]?, color[1]?, color[2]?])
 }
 
 impl PropertyAccess for Vertex {
@@ -22,6 +51,19 @@ impl PropertyAccess for Vertex {
     }
 
     fn set_property(&mut self, name: String, property: Property) {
+        if let Some(k) = channel(&name) {
+            self.color[k] = level(&property);
+            return;
+        }
+        let along = match name.as_str() {
+            "s" | "u" | "texture_u" => Some(0),
+            "t" | "v" | "texture_v" => Some(1),
+            _ => None,
+        };
+        if let Some(k) = along {
+            self.uv[k] = scalar(&property);
+            return;
+        }
         let axis = match name.as_str() {
             "x" => 0,
             "y" => 1,
@@ -51,6 +93,10 @@ fn scalar(property: &Property) -> Option<f32> {
 #[derive(Default)]
 struct Face {
     corners: Option<Property>,
+    color: [Option<u8>; 3],
+    /// u, v of each corner.
+    uv: Vec<f32>,
+    picture: u32,
 }
 
 impl PropertyAccess for Face {
@@ -61,6 +107,16 @@ impl PropertyAccess for Face {
     fn set_property(&mut self, name: String, property: Property) {
         if name == "vertex_indices" || name == "vertex_index" {
             self.corners = Some(property);
+        } else if let Some(k) = channel(&name) {
+            self.color[k] = level(&property);
+        } else if name == "texcoord" {
+            self.uv = match property {
+                Property::ListFloat(v) => v,
+                Property::ListDouble(v) => v.iter().map(|&x| x as f32).collect(),
+                _ => Vec::new(),
+            };
+        } else if name == "texnumber" {
+            self.picture = scalar(&property).map_or(0, |v| v.max(0.0) as u32);
         }
     }
 }
@@ -127,6 +183,18 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
     let mut done = 0usize;
     let mut positions: Vec<f32> = Vec::with_capacity(vertex_count.min(bytes.len() / 3) * 3);
     let mut indices: Vec<u32> = Vec::with_capacity(face.count.min(bytes.len() / 4) * 3);
+    // "comment TextureFile hull.png": the picture the texture coordinates are for.
+    let pictures: Vec<Found> = head
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("comment TextureFile "))
+        .map(|name| Found::Named(name.trim().to_string()))
+        .collect();
+    let mut vertex_colors: Vec<Option<[u8; 3]>> = Vec::new();
+    let mut vertex_uv: Vec<Option<[f32; 2]>> = Vec::new();
+    let mut colors: Vec<Option<[u8; 3]>> = Vec::new();
+    let mut paint = Paint::default();
+    let coloured = |def: &ElementDef| def.properties.keys().any(|k| channel(k).is_some());
+    let coloured = coloured(vertex) || coloured(face);
     let mut corners = Vec::new();
     let mut skipped = 0usize;
     let mut face_number = 0usize;
@@ -140,6 +208,12 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
         match name.as_str() {
             "vertex" => read_elements::<Vertex>(&mut reader, def, header.encoding, |v| {
                 positions.extend_from_slice(&v.p);
+                if coloured {
+                    vertex_colors.push(whole(v.color));
+                }
+                if !pictures.is_empty() {
+                    vertex_uv.push(v.uv[0].zip(v.uv[1]).map(|(u, v)| [u, v]));
+                }
                 tick(&mut done);
                 Ok(())
             })?,
@@ -164,6 +238,25 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
                     ));
                 }
                 for k in 1..corners.len() - 1 {
+                    let at = [0, k, k + 1];
+                    if coloured {
+                        // A file may give its faces before its vertices: those keep the face colours only.
+                        let of =
+                            |c: usize| vertex_colors.get(corners[c] as usize).copied().flatten();
+                        let mixed = || Some(mean([of(at[0])?, of(at[1])?, of(at[2])?]));
+                        colors.push(whole(f.color).or_else(mixed));
+                    }
+                    if !pictures.is_empty() {
+                        let own = f.uv.as_chunks::<2>().0;
+                        let of = |c: usize| match own.len() == corners.len() {
+                            true => Some(own[c]),
+                            false => vertex_uv.get(corners[c] as usize).copied().flatten(),
+                        };
+                        match (of(at[0]), of(at[1]), of(at[2])) {
+                            (Some(a), Some(b), Some(c)) => paint.push(f.picture, [a, b, c]),
+                            _ => paint.push(NO_PICTURE, [[0.0; 2]; 3]),
+                        }
+                    }
                     indices.extend_from_slice(&[
                         corners[0] as u32,
                         corners[k] as u32,
@@ -182,6 +275,17 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
     let mesh = weld_indexed(&positions, &indices)?;
     progress.report(Stage::Weld, 1.0);
     let mut loaded = Loaded::single(mesh);
+    if colors.iter().any(Option::is_some) {
+        let all = colors
+            .into_iter()
+            .map(|c| c.unwrap_or(DEFAULT_COLOR))
+            .collect();
+        (loaded.objects[0].color, loaded.objects[0].colors) = settle(all);
+    }
+    if paint.picture.iter().any(|&p| p != NO_PICTURE) {
+        loaded.objects[0].paint = Some(paint);
+        loaded.pictures = pictures;
+    }
     if skipped > 0 {
         loaded.warnings.push(format!(
             "{} faces with fewer than three corners were skipped.",
@@ -269,7 +373,7 @@ fn zero_unused(line: &str, def: &ElementDef) -> Option<String> {
         let used = matches!(
             name.as_str(),
             "x" | "y" | "z" | "vertex_indices" | "vertex_index"
-        );
+        ) || channel(name).is_some();
         match p.data_type {
             PropertyType::Scalar(_) => {
                 let value = values.next()?;
@@ -352,7 +456,22 @@ fn ends_header(line: &[u8]) -> bool {
 }
 
 /// Binary little-endian PLY with all parts merged into one mesh.
-pub fn write<W: Write>(mut w: W, parts: &[NamedMesh]) -> io::Result<W> {
+pub fn write<W: Write>(w: W, parts: &[NamedMesh]) -> io::Result<W> {
+    write_painted(w, parts, &[])
+}
+
+/// `write` with a colour per face when any part has colours.
+pub fn write_painted<W: Write>(
+    mut w: W,
+    parts: &[NamedMesh],
+    looks: &[Option<Look>],
+) -> io::Result<W> {
+    let painted = looks.iter().any(Option::is_some);
+    let colors = if painted {
+        "property uchar red\nproperty uchar green\nproperty uchar blue\n"
+    } else {
+        ""
+    };
     let vertices: usize = parts.iter().map(|p| p.mesh.vertex_count()).sum();
     let faces: usize = parts.iter().map(|p| p.mesh.triangle_count()).sum();
     if i32::try_from(vertices).is_err() {
@@ -360,7 +479,7 @@ pub fn write<W: Write>(mut w: W, parts: &[NamedMesh]) -> io::Result<W> {
     }
     write!(
         w,
-        "ply\nformat binary_little_endian 1.0\ncomment tricky3D\nelement vertex {vertices}\nproperty float x\nproperty float y\nproperty float z\nelement face {faces}\nproperty list uchar int vertex_indices\nend_header\n"
+        "ply\nformat binary_little_endian 1.0\ncomment tricky3D\nelement vertex {vertices}\nproperty float x\nproperty float y\nproperty float z\nelement face {faces}\nproperty list uchar int vertex_indices\n{colors}end_header\n"
     )?;
     for p in parts {
         for v in &p.mesh.positions {
@@ -370,12 +489,16 @@ pub fn write<W: Write>(mut w: W, parts: &[NamedMesh]) -> io::Result<W> {
     let mut base = 0i32;
     let mut record = [0u8; 13];
     record[0] = 3;
-    for p in parts {
-        for t in p.mesh.indices.as_chunks::<3>().0 {
+    for (n, p) in parts.iter().enumerate() {
+        let look = look_of(looks, n, p.mesh.triangle_count());
+        for (f, t) in p.mesh.indices.as_chunks::<3>().0.iter().enumerate() {
             for (k, &i) in t.iter().enumerate() {
                 record[1 + k * 4..5 + k * 4].copy_from_slice(&(base + i as i32).to_le_bytes());
             }
             w.write_all(&record)?;
+            if painted {
+                w.write_all(&look.map_or(DEFAULT_COLOR, |l| l.colors[f]))?;
+            }
         }
         base += p.mesh.vertex_count() as i32;
     }

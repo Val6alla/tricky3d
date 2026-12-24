@@ -25,6 +25,13 @@ export interface ViewportApi {
   surfaceAt(clientX: number, clientY: number): { partId: string; point: Vec3; normal: Vec3 } | null;
   /** Mesh compare on show: the compared surface under the pointer and the distance there. */
   probeAt(clientX: number, clientY: number): { point: Vec3; value: number } | null;
+  /** The view as a picture, over the view's own background; null while nothing is drawn. The page's own overlays (rulers, captions) are not on it. */
+  snapshot(): HTMLCanvasElement | null;
+  /**
+   * JPEG data URLs of parts from the front right above, each group of ids alone on white and in its own colours, `width`
+   * × `height` px or as much of that as the view has. Leaves the view as it was. Empty while nothing is drawn.
+   */
+  partPictures(groups: readonly (readonly string[])[], width: number, height: number): string[];
   /** The world ray through a page point. */
   rayAt(clientX: number, clientY: number): { origin: Vec3; direction: Vec3 } | null;
 }
@@ -46,5 +53,7 @@ export const viewport: ViewportApi = {
   viewDirection: () => current?.viewDirection() ?? [0, 1, 0],
   surfaceAt: (x, y) => current?.surfaceAt(x, y) ?? null,
   probeAt: (x, y) => current?.probeAt(x, y) ?? null,
+  snapshot: () => current?.snapshot() ?? null,
+  partPictures: (groups, w, h) => current?.partPictures(groups, w, h) ?? [],
   rayAt: (x, y) => current?.rayAt(x, y) ?? null,
 };

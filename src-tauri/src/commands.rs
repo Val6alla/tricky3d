@@ -25,6 +25,8 @@ use crate::progress::Progress;
 use crate::recent;
 use crate::repair::defaults::Catalog;
 use crate::repair::scripts::{Imported, Script, StoredScripts};
+use crate::repair::shape;
+use crate::report::{self, Report};
 use crate::save_dialog;
 use crate::workers;
 
@@ -193,6 +195,7 @@ pub async fn export_mesh(grants: State<'_, Grants>, request: Request<'_>) -> Res
 /// Export with one file per part: `path` must have been picked for it (pick_export_file with `each`).
 #[tauri::command]
 pub async fn export_each(
+    window: Window,
     grants: State<'_, Grants>,
     request: Request<'_>,
 ) -> Result<jobs::EachResult, String> {
@@ -200,7 +203,15 @@ pub async fn export_each(
     if let Some(path) = target_path(&bundle.meta) {
         grants.check_each(path)?;
     }
-    heavy(move || jobs::export_each(bundle)).await
+    heavy(move || {
+        let job = bundle.meta.get("job").and_then(Value::as_u64).unwrap_or(0);
+        let registry = window.state::<RepairJobs>();
+        let running = registry.start(job);
+        jobs::export_each(bundle, running.cancel_flag(), &mut |fraction| {
+            let _ = window.emit(jobs::SHAPE_PROGRESS, jobs::ShapeProgress { job, fraction });
+        })
+    })
+    .await
 }
 
 #[tauri::command]
@@ -295,6 +306,13 @@ pub async fn mesh_stats(request: Request<'_>) -> Result<Vec<MeshStats>, String> 
 
 // ---------------------------------------------------------------------------------------------
 // Mesh operations: bundles in, bundles out (src/io/ipc.ts, "Mesh operations").
+
+/// Where a part's loose pieces are in its mesh now (src/loose/pieces.ts).
+#[tauri::command]
+pub async fn find_pieces(request: Request<'_>) -> Result<Vec<Option<shape::Loose>>, String> {
+    let bundle = bundle_of(&request, "check the loose pieces")?;
+    heavy(move || jobs::find_pieces(bundle)).await
+}
 
 #[tauri::command]
 pub async fn split_shells(request: Request<'_>) -> Result<Response, String> {
@@ -853,6 +871,38 @@ pub fn hollow_close(cache: State<'_, jobs::HollowCache>) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Cuts with pins and free cuts (src/shape/ipc.ts).
+
+#[tauri::command]
+pub async fn shape_run(window: Window, request: Request<'_>) -> Result<Response, String> {
+    let bundle = bundle_of(&request, "run the tool")?;
+    heavy(move || {
+        let registry = window.state::<RepairJobs>();
+        jobs::shape_run(bundle, &registry, &mut |progress| {
+            let _ = window.emit(jobs::SHAPE_PROGRESS, progress);
+        })
+    })
+    .await
+    .map(Response::new)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The lighter copy a part is drawn with (src/lod/copies.ts).
+
+#[tauri::command]
+pub async fn lighten(window: Window, request: Request<'_>) -> Result<Response, String> {
+    let bundle = bundle_of(&request, "make the lighter copy")?;
+    heavy(move || {
+        let registry = window.state::<RepairJobs>();
+        jobs::lighten(bundle, &registry, &mut |progress| {
+            let _ = window.emit(jobs::SHAPE_PROGRESS, progress);
+        })
+    })
+    .await
+    .map(Response::new)
+}
+
+// ---------------------------------------------------------------------------------------------
 // Part analyses (src/analysis/ipc.ts).
 
 #[tauri::command]
@@ -923,6 +973,41 @@ pub async fn export_text(
     let path = PathBuf::from(path);
     grants.check_write(&path, "csv", "write")?;
     blocking(move || jobs::export_text(&path, &text)).await
+}
+
+/// Generate report: `path` must be a file picked in the save dialog; its extension says PDF or HTML.
+#[tauri::command]
+pub async fn export_report(
+    grants: State<'_, Grants>,
+    path: String,
+    report: Report,
+) -> Result<(), String> {
+    let path = PathBuf::from(path);
+    let page = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("html"));
+    grants.check_write(&path, if page { "html" } else { "pdf" }, "write")?;
+    heavy(move || {
+        let bytes = if page {
+            report::html(&report)?.into_bytes()
+        } else {
+            report::pdf(&report)?
+        };
+        jobs::export_bytes(&path, &bytes)
+    })
+    .await
+}
+
+/// Save screenshot: a PNG in base64 to a file picked in the save dialog.
+#[tauri::command]
+pub async fn export_picture(
+    grants: State<'_, Grants>,
+    path: String,
+    png: String,
+) -> Result<(), String> {
+    let path = PathBuf::from(path);
+    grants.check_write(&path, "png", "write")?;
+    heavy(move || jobs::export_bytes(&path, &report::png(&png)?)).await
 }
 
 /// The app's config folder, which holds the user's repair scripts. `action` starts the message.
@@ -1035,9 +1120,10 @@ mod tests {
             analyses: None,
             colors: None,
             source: None,
+            extras: None,
             mesh: &mesh,
         };
-        project::save_file(&project_file, [200.0; 3], &[part]).unwrap();
+        project::save_file(&project_file, [200.0; 3], None, &[part]).unwrap();
 
         let grants = Grants::default();
         // Picked in Import part or File › Open (a mesh): readable.

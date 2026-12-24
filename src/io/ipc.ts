@@ -1,6 +1,8 @@
 // Typed wrappers for the Rust commands in src-tauri/src/commands.rs. Meshes travel as bundles
 // (src/io/bundle.ts), never as JSON arrays.
+import type { Paint, PictureFile } from "../texture/paint";
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { CutPlane } from "../ops/types";
 import type { MeshData, PartRotation, Vec3 } from "../store";
 import { decodeBundle, encodeBundle, type InMesh, type OutMesh } from "./bundle";
@@ -58,8 +60,12 @@ export interface LoadedMesh {
   colors?: string;
   /** The file the part was imported from, as the project file holds it. */
   source?: string;
+  /** tricky3D's other fields of the part, as the project file holds them (JSON); checked by src/io/extras.ts. */
+  extras?: string;
   /** Imports only: a colour per triangle (r, g, b bytes) where the file gives several. */
   triangleColors?: Uint8Array;
+  /** Pictures over the triangles, where the file has any. */
+  paint?: Paint;
 }
 
 export interface ImportResult {
@@ -72,6 +78,7 @@ export interface ImportResult {
   meshes: LoadedMesh[];
   /** Millimetres per unit the file was read in: the unit asked for, else the one the file names; null when it names none (read as millimetres). */
   unit?: number | null;
+  pictures?: PictureFile[];
 }
 
 export interface ProjectResult {
@@ -79,6 +86,10 @@ export interface ProjectResult {
   platform: Vec3 | null;
   warnings: string[];
   meshes: LoadedMesh[];
+  /** What tricky3D keeps for the whole project (JSON); checked by src/io/extras.ts. */
+  extras?: string;
+  /** The pictures of a 3MF another program wrote. */
+  pictures?: PictureFile[];
 }
 
 /**
@@ -104,6 +115,10 @@ export interface MeshOut {
   colors?: string;
   /** The file the part was imported from (projects only). */
   source?: string;
+  /** JSON of the part's other fields (projects only). */
+  extras?: string;
+  /** Exports only: 0xRRGGBB per triangle, and with it the pictures over them (indices into the export's list). */
+  look?: { colors: Uint32Array; uv?: Float32Array; picture?: Uint32Array };
 }
 
 interface MeshInfo {
@@ -120,6 +135,7 @@ interface MeshInfo {
   analyses?: string;
   colors?: string;
   source?: string;
+  extras?: string;
 }
 
 function loadedMeshes(buffer: ArrayBuffer) {
@@ -143,9 +159,11 @@ function toLoaded(m: {
   indices: Uint32Array;
   edges: Float32Array | null;
   extra?: Record<string, Float32Array | Uint32Array>;
-}): LoadedMesh {
+}, pictures: PictureFile[]): LoadedMesh {
   const { name, matrix, stats, ...rest } = m.info;
   const packed = m.extra?.colors;
+  const { uv, picture } = m.extra ?? {};
+  const paint = uv instanceof Float32Array && picture instanceof Uint32Array && picture.length * 3 === m.indices.length ? { uv, picture, pictures } : undefined;
   return {
     ...rest,
     name,
@@ -154,6 +172,7 @@ function toLoaded(m: {
     edges: m.edges,
     mesh: { positions: m.positions, indices: m.indices },
     ...(packed instanceof Uint32Array && packed.length * 3 === m.indices.length ? { triangleColors: unpackColors(packed) } : {}),
+    ...(paint ? { paint } : {}),
   };
 }
 
@@ -176,12 +195,14 @@ export async function importMesh(
 ): Promise<ImportResult> {
   const buffer = await invoke<ArrayBuffer>("import_mesh", { path, merge, units, onProgress: progressChannel(onProgress) });
   const { meta, meshes } = loadedMeshes(buffer);
+  const pictures = picturesOf(meta);
   return {
     format: meta.format as ImportFormat,
     objectCount: meta.objectCount as number,
     splittable: meta.splittable as boolean,
     warnings: (meta.warnings as string[] | undefined) ?? [],
-    meshes: meshes.map(toLoaded),
+    meshes: meshes.map((m) => toLoaded(m, pictures)),
+    pictures,
     unit: typeof meta.unit === "number" ? meta.unit : null,
   };
 }
@@ -193,37 +214,58 @@ export async function openProjectFile(path: string, onProgress?: (p: ImportProgr
   return {
     platform: (meta.platform as Vec3 | null | undefined) ?? null,
     warnings: (meta.warnings as string[] | undefined) ?? [],
-    meshes: meshes.map(toLoaded),
+    meshes: meshes.map((m) => toLoaded(m, picturesOf(meta))),
+    pictures: picturesOf(meta),
+    extras: typeof meta.extras === "string" ? meta.extras : undefined,
   };
 }
 
+const picturesOf = (meta: Record<string, unknown>) => (meta.pictures as PictureFile[] | undefined) ?? [];
+
 function outMeshes(meshes: MeshOut[]): OutMesh[] {
-  return meshes.map(({ mesh, ...info }) => ({ info, positions: mesh.positions, indices: mesh.indices }));
+  return meshes.map(({ mesh, look, ...info }) => ({ info, positions: mesh.positions, indices: mesh.indices, ...(look ? { extra: look as Record<string, Uint32Array | Float32Array> } : {}) }));
 }
 
 /** Writes the meshes into one file of `format`, each with its matrix baked into the vertices. */
-export async function exportMeshes(path: string, format: ExportFormat, meshes: MeshOut[]): Promise<void> {
-  await invoke("export_mesh", encodeBundle({ path, format }, outMeshes(meshes)));
+export async function exportMeshes(path: string, format: ExportFormat, meshes: MeshOut[], pictures: readonly PictureFile[] = []): Promise<void> {
+  await invoke("export_mesh", encodeBundle({ path, format, pictures }, outMeshes(meshes)));
 }
 
 /** What exportEach did: the files it wrote, or, when it wrote none, the files that are already there. */
 export interface EachResult {
   written: string[];
   existing: string[];
+  /** Cancelled before the last file: `written` names those that were done. */
+  stopped?: boolean;
 }
 
 /**
  * Writes one file of `format` per part into the folder of `path` (picked with pickExportFile for one file per part),
  * each named after its part with its matrix baked in. Unless `replace`, it writes nothing while any of those files is
- * already there and names them instead.
+ * already there and names them instead. `run`: its job number, which cancelRepair stops between two files, and progress.
  */
-export function exportEach(path: string, format: ExportFormat, replace: boolean, meshes: MeshOut[], shells = false): Promise<EachResult> {
-  return invoke<EachResult>("export_each", encodeBundle({ path, format, replace, shells }, outMeshes(meshes)));
+export async function exportEach(
+  path: string,
+  format: ExportFormat,
+  replace: boolean,
+  meshes: MeshOut[],
+  shells: boolean,
+  pictures: readonly PictureFile[],
+  run: { job: number; onProgress(fraction: number): void },
+): Promise<EachResult> {
+  const unlisten = await listen<{ job: number; fraction: number }>("shape-progress", ({ payload }) => {
+    if (payload.job === run.job) run.onProgress(payload.fraction);
+  });
+  try {
+    return await invoke<EachResult>("export_each", encodeBundle({ job: run.job, path, format, replace, shells, pictures }, outMeshes(meshes)));
+  } finally {
+    unlisten();
+  }
 }
 
 /** Writes the project as the next autosave, into tricky3D's own folder (src-tauri/src/autosave.rs). */
-export async function autosaveProject(platform: Vec3, meshes: MeshOut[]): Promise<void> {
-  await invoke("autosave_write", encodeBundle({ platform }, outMeshes(meshes)));
+export async function autosaveProject(platform: Vec3, meshes: MeshOut[], extras?: string): Promise<void> {
+  await invoke("autosave_write", encodeBundle({ platform, extras }, outMeshes(meshes)));
 }
 
 /** The autosave a crashed run left: its id and when it was written (ms since 1970). */
@@ -243,7 +285,9 @@ export async function openAutosave(id: string, onProgress?: (p: ImportProgress) 
   return {
     platform: (meta.platform as Vec3 | null | undefined) ?? null,
     warnings: (meta.warnings as string[] | undefined) ?? [],
-    meshes: meshes.map(toLoaded),
+    meshes: meshes.map((m) => toLoaded(m, picturesOf(meta))),
+    pictures: picturesOf(meta),
+    extras: typeof meta.extras === "string" ? meta.extras : undefined,
   };
 }
 
@@ -269,8 +313,8 @@ export function grantRecent(path: string): Promise<RecentFile["kind"]> {
 }
 
 /** Writes a project 3MF: one object and one build item per part, each where it sits on the platform, plus the platform. */
-export async function saveProjectFile(path: string, platform: Vec3, meshes: MeshOut[]): Promise<void> {
-  await invoke("save_project", encodeBundle({ path, platform }, outMeshes(meshes)));
+export async function saveProjectFile(path: string, platform: Vec3, meshes: MeshOut[], extras?: string): Promise<void> {
+  await invoke("save_project", encodeBundle({ path, platform, extras }, outMeshes(meshes)));
 }
 
 /** Measures meshes in Rust, in the given order. */
@@ -321,9 +365,12 @@ export function analyzed(m: InMesh<OpInfo>): AnalyzedMesh {
   return { mesh: { positions: m.positions, indices: m.indices }, stats: m.info.stats, edges: m.edges };
 }
 
-/** Each part's connected shells, largest volume first. `count` 1 means the part has one shell; `shells` is then empty. */
-export async function splitShells(parts: PartMesh[]): Promise<{ count: number; shells: AnalyzedMesh[] }[]> {
-  const { meta, meshes } = opResult(await invoke<ArrayBuffer>("split_shells", encodeBundle({}, partMeshes(parts))));
+/**
+ * Each part's connected shells, largest volume first. `count` 1 means the part has one shell; `shells` is then empty.
+ * With `keepCavities` a cavity stays with the shell round it.
+ */
+export async function splitShells(parts: PartMesh[], keepCavities = false): Promise<{ count: number; shells: AnalyzedMesh[] }[]> {
+  const { meta, meshes } = opResult(await invoke<ArrayBuffer>("split_shells", encodeBundle({ keepCavities }, partMeshes(parts))));
   const counts = meta.counts as number[];
   return parts.map((_, i) => ({ count: counts[i], shells: meshes.filter((m) => m.info.source === i).map(analyzed) }));
 }

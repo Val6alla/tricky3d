@@ -220,6 +220,10 @@ useModify.subscribe((state, prev) => {
   tabBefore = null;
 });
 
+export function isManipulateOpen(): boolean {
+  return m().session !== null;
+}
+
 /** Leaves the panel; a result not applied with OK is dropped, and a run going is cancelled. */
 export function closeManipulate(): void {
   const busy = m().busy;

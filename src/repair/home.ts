@@ -269,6 +269,7 @@ export async function batchRepair(): Promise<void> {
             transparent: part.transparent,
             locked: part.locked,
             packing: part.packing,
+            loose: shape?.loose,
             source: part.source,
           },
         ],

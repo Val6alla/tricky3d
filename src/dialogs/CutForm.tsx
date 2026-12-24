@@ -1,12 +1,16 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { sceneBounds, useClip, type ClipAxis, type CutScope } from "../clip";
-import { useCutPreview } from "../cutPreview";
+import { pickCutPlane, useCutPreview } from "../cutPreview";
 import type { Bounds } from "../mesh";
 import { cutTargets, runCut } from "../ops/meshOps";
 import { axisCutPlane, centreAlong, enabledCutPlanes, type AxisName, type PlaneChoice } from "../ops/planes";
 import type { CutOptions, CutPlane } from "../ops/types";
+import { runPinCut } from "../shape/session";
+import type { PinSettings } from "../shape/types";
 import { useStore } from "../store";
 import { formatField, groupBox, MAX_MM, parseField, stepField } from "../transformTools";
+import { useUi } from "../ui";
+import { CheckRow, NumberRow, Section, SelectRow, within } from "./fields";
 import { ToolForm } from "./ToolForm";
 
 const AXES: { value: AxisName; label: string }[] = [
@@ -26,6 +30,50 @@ export interface CutFields {
   separate: boolean;
   /** "Separate cut parts by" distance text. */
   gap: string;
+  /** Distance text of a plane picked on the parts, mm along its normal. */
+  distance: string;
+  /** Null while Pins and holes is off. */
+  pins: PinFields | null;
+}
+
+/** What Pins and holes' fields hold. */
+export interface PinFields {
+  spread: "count" | "spacing";
+  count: string;
+  spacing: string;
+  diameter: string;
+  length: string;
+  clearance: string;
+  wall: string;
+  square: boolean;
+  swap: boolean;
+}
+
+/** Fit for small resin prints. */
+export const DEFAULT_PINS: PinFields = { spread: "count", count: "2", spacing: "20", diameter: "3", length: "4", clearance: "0.1", wall: "0.8", square: false, swap: false };
+
+const PIN_LIMITS = {
+  count: [1, 200, "a number of pins"],
+  spacing: [1, 10_000, "a spacing"],
+  diameter: [0.5, 100, "a diameter"],
+  length: [0.5, 200, "a length"],
+  clearance: [0, 5, "a clearance"],
+  wall: [0.2, 100, "a least wall"],
+} as const;
+export type PinNumber = keyof typeof PIN_LIMITS;
+
+/** The pins the fields ask for, or the first field that is wrong and why. */
+export function checkPins(f: PinFields): { pins: PinSettings } | { problem: string; bad: PinNumber } {
+  const values = {} as Record<PinNumber, number>;
+  for (const key of Object.keys(PIN_LIMITS) as PinNumber[]) {
+    const [lo, hi, what] = PIN_LIMITS[key];
+    const unused = key === (f.spread === "count" ? "spacing" : "count");
+    const v = unused ? lo : within(f[key], lo, hi);
+    if (v === null || (key === "count" && !Number.isInteger(v))) return { problem: `Enter ${what} from ${lo} to ${hi}${key === "count" ? "" : " mm"}.`, bad: key };
+    values[key] = v;
+  }
+  const { count, spacing, diameter, length, clearance, wall } = values;
+  return { pins: { count: f.spread === "count" ? count : null, spacing, diameter, length, clearance, wall, square: f.square, swap: f.swap } };
 }
 
 export const defaultCutFields = (planes: readonly PlaneChoice[]): CutFields => ({
@@ -36,17 +84,19 @@ export const defaultCutFields = (planes: readonly PlaneChoice[]): CutFields => (
   cap: true,
   separate: false,
   gap: "5",
+  distance: "0",
+  pins: null,
 });
 
 export interface CutCheck {
   /** What Cut runs; null keeps it disabled. */
-  options: CutOptions | null;
+  options: (CutOptions & { pins?: PinSettings }) | null;
   /** The plane to preview, also while a field below it is wrong. */
   plane: CutPlane | null;
   /** Why Cut is disabled. Null when it is enabled, or when the plane list's own note says why. */
   problem: string | null;
   /** The field the problem is in. */
-  bad: "position" | "gap" | null;
+  bad: "position" | "gap" | "distance" | PinNumber | null;
 }
 
 /** The Position field as shown: what was typed, else the box centre on the axis. */
@@ -56,10 +106,14 @@ export const positionText = (f: CutFields, box: Bounds) => f.position ?? formatF
  * What Cut would run, or why it cannot. `planes` are the enabled clip planes: with any on, the cut
  * uses the one picked; with none, the axis and position. `targets` is how many parts the scope gives.
  */
-export function checkCut(f: CutFields, planes: readonly PlaneChoice[], box: Bounds, scope: CutScope, targets: number): CutCheck {
+export function checkCut(f: CutFields, planes: readonly PlaneChoice[], box: Bounds, scope: CutScope, targets: number, picked: CutPlane | null = null): CutCheck {
   const fail = (problem: string, bad: CutCheck["bad"], plane: CutPlane | null = null): CutCheck => ({ options: null, plane, problem, bad });
   let plane: CutPlane | null;
-  if (planes.length) {
+  if (picked) {
+    const distance = parseField(f.distance);
+    if (!Number.isFinite(distance) || Math.abs(distance) > MAX_MM) return fail("Enter a number for the distance.", "distance");
+    plane = { normal: picked.normal, offset: picked.offset + distance };
+  } else if (planes.length) {
     plane = planes.find((p) => p.axis === f.picked)?.plane ?? null;
   } else {
     const position = f.position === null ? centreAlong(f.axis, box) : parseField(f.position);
@@ -69,12 +123,14 @@ export function checkCut(f: CutFields, planes: readonly PlaneChoice[], box: Boun
   }
   const gap = f.separate ? parseField(f.gap) : 0;
   if (f.separate && !(gap > 0 && gap <= MAX_MM)) return fail(`Enter a distance greater than 0 and up to ${MAX_MM} mm.`, "gap", plane);
+  const pins = f.pins && checkPins(f.pins);
+  if (pins && "problem" in pins) return fail(pins.problem, pins.bad, plane);
   if (targets === 0) {
     const why = scope === "selected" ? "Select a shown, unlocked part to cut." : "There are no shown, unlocked parts to cut.";
     return fail(why, null, plane);
   }
   if (!plane) return { options: null, plane, problem: null, bad: null };
-  return { options: { plane, scope, cap: f.cap, gap }, plane, problem: null, bad: null };
+  return { options: { plane, scope, cap: f.cap || pins !== null, gap, ...(pins ? { pins: pins.pins } : {}) }, plane, problem: null, bad: null };
 }
 
 /** The Plane cut tab: the plane, which parts, capping and separation. Cut runs it and leaves the tab open. */
@@ -106,7 +162,9 @@ export interface CutFormProps {
 
 export function CutForm({ planes, box, scope, targets }: CutFormProps) {
   const [fields, setFields] = useState(() => defaultCutFields(planes));
-  const check = checkCut(fields, planes, box, scope, targets);
+  const picked = useCutPreview((c) => c.picked);
+  const viewTool = useUi((u) => u.viewTool);
+  const check = checkCut(fields, planes, box, scope, targets, picked);
   const titleId = useId();
   const radioName = useId();
   const pickNoteId = useId();
@@ -136,7 +194,9 @@ export function CutForm({ planes, box, scope, targets }: CutFormProps) {
     if (!check.options) return;
     // The next cut starts at the centre of what this one leaves selected.
     edit({ position: null });
-    void runCut(check.options);
+    const { pins, plane, scope, gap } = check.options;
+    if (pins) void runPinCut(plane, scope, gap, pins);
+    else void runCut(check.options);
   }
 
   /** Up / Down step the position by 1 mm, with Shift by 10, moving the preview. */
@@ -148,6 +208,20 @@ export function CutForm({ planes, box, scope, targets }: CutFormProps) {
     edit({ position: next });
   }
 
+  // The plane picked on the parts is dropped with the tab.
+  useEffect(
+    () => () => {
+      useCutPreview.setState({ picked: null, points: [] });
+      const { viewTool, setViewTool } = useUi.getState();
+      if (viewTool === "cut-points" || viewTool === "cut-face") setViewTool(null);
+    },
+    [],
+  );
+
+  const editPins = (patch: Partial<PinFields>) => setFields((f) => ({ ...f, pins: f.pins && { ...f.pins, ...patch } }));
+  const pinRow = (key: PinNumber, label: string, title?: string) =>
+    fields.pins && <NumberRow label={label} unit={key === "count" ? "" : "mm"} value={fields.pins[key]} bad={check.bad === key} title={title} onChange={(v) => editPins({ [key]: v })} />;
+
   const describe = (field: CutCheck["bad"]) => (check.bad === field ? problemId : undefined);
 
   return (
@@ -156,7 +230,14 @@ export function CutForm({ planes, box, scope, targets }: CutFormProps) {
         <h3 id={titleId} className="dlg-section-title">
           Plane
         </h3>
-        {planes.length > 0 ? (
+        {picked ? (
+          <>
+            <NumberRow label="Distance" value={fields.distance} bad={check.bad === "distance"} title="How far the plane is moved from where it was picked." onChange={(distance) => edit({ distance })} />
+            <button type="button" className="clip-btn" onClick={() => useCutPreview.setState({ picked: null })}>
+              Drop the picked plane
+            </button>
+          </>
+        ) : planes.length > 0 ? (
           <>
             {planes.length > 1 && (
               <p id={pickNoteId} className="dlg-note">
@@ -210,6 +291,14 @@ export function CutForm({ planes, box, scope, targets }: CutFormProps) {
             </div>
           </>
         )}
+        <div className="fc-shapes" role="group" aria-label="Pick the plane on a part">
+          <button type="button" className={`clip-btn${viewTool === "cut-points" ? " clip-btn-primary" : ""}`} aria-pressed={viewTool === "cut-points"} title="Click three points on a part: the plane goes through them." onClick={() => pickCutPlane("cut-points")}>
+            Through 3 points
+          </button>
+          <button type="button" className={`clip-btn${viewTool === "cut-face" ? " clip-btn-primary" : ""}`} aria-pressed={viewTool === "cut-face"} title="Click a face of a part: the plane lies along it, moved into the part by the distance." onClick={() => pickCutPlane("cut-face")}>
+            Along a face
+          </button>
+        </div>
       </section>
       <label className="tf-row">
         <span className="dlg-label">Scope</span>
@@ -223,7 +312,7 @@ export function CutForm({ planes, box, scope, targets }: CutFormProps) {
         </select>
       </label>
       <label className="dlg-check">
-        <input type="checkbox" checked={fields.cap} aria-describedby={capHelpId} onChange={(e) => edit({ cap: e.target.checked })} />
+        <input type="checkbox" checked={fields.cap || fields.pins !== null} disabled={fields.pins !== null} aria-describedby={capHelpId} onChange={(e) => edit({ cap: e.target.checked })} />
         <span>
           <span className="dlg-check-label">Close cut surfaces</span>
           <span id={capHelpId} className="dlg-help">
@@ -251,6 +340,19 @@ export function CutForm({ planes, box, scope, targets }: CutFormProps) {
         />
         <span className="dlg-unit">mm</span>
       </div>
+      <CheckRow label="Pins and holes" help="Pins on one cut surface and matching holes in the other, where the part has room for them." checked={fields.pins !== null} onChange={(on) => edit({ pins: on ? DEFAULT_PINS : null })} />
+      {fields.pins && (
+        <Section title="Pins">
+          <SelectRow label="Spread" value={fields.pins.spread} options={[["count", "Number of pins"], ["spacing", "Spacing"]]} onChange={(spread) => editPins({ spread })} />
+          {fields.pins.spread === "count" ? pinRow("count", "Pins per part") : pinRow("spacing", "Spacing")}
+          <SelectRow label="Shape" value={fields.pins.square ? "square" : "round"} options={[["round", "Round"], ["square", "Square"]]} onChange={(v) => editPins({ square: v === "square" })} />
+          {pinRow("diameter", fields.pins.square ? "Width" : "Diameter")}
+          {pinRow("length", "Length", "How far a pin stands out of the cut surface.")}
+          {pinRow("clearance", "Clearance", "Between pin and hole, on every side and at the end.")}
+          {pinRow("wall", "Least wall", "A pin or hole that would leave less material than this around it is left out.")}
+          <CheckRow label="Pins on the other piece" checked={fields.pins.swap} onChange={(swap) => editPins({ swap })} />
+        </Section>
+      )}
       {check.problem &&
         (check.bad ? (
           <p id={problemId} className="dlg-error" role="alert">

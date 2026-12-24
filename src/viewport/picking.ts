@@ -1,4 +1,6 @@
 import { probeClick } from "../analysis/session";
+import { cutPlaneClick } from "../cutPreview";
+import { isOutlineTool, outlineClick, outlineMove } from "../shape/outline";
 import type { Vector3 } from "three";
 import { isBooleanOpen, selectInList } from "../boolean/session";
 import { addCutPoint } from "../repair/cut/session";
@@ -7,6 +9,7 @@ import { IS_MAC } from "../platform";
 import { isMeasureOpen, measureClick, type MeasureHit } from "../measure/session";
 import { isLabelOpen, labelClick } from "../label/session";
 import { addHoleAt, isHollowOpen, selectHole } from "../hollow/session";
+import { matchClick, type FaceMatch } from "../arrange/fit";
 import { layFlatAt } from "../arrange/session";
 import { isRepairing, selectAt, selectNone, selectTriangles } from "../repair/session";
 import { useRepair } from "../repair/store";
@@ -103,6 +106,7 @@ export function attachPicking(
     if (boxStartsAt(e)) drag = { pointer: e.pointerId, x: e.clientX, y: e.clientY, drawing: false };
   };
   const onMove = (e: PointerEvent) => {
+    if (isOutlineTool(useUi.getState().viewTool)) outlineMove(e.clientX, e.clientY);
     if (brush && e.pointerId === brush.pointer) {
       if (Math.hypot(e.clientX - brush.x, e.clientY - brush.y) < CLICK_SLOP) return;
       if (!brush.moved) {
@@ -171,6 +175,13 @@ export function attachPicking(
       // A click with Area does nothing: it waits for its drag.
       if (viewTool === "zoom-point") centreAt(e);
       else if (viewTool === "lay-flat") layFlatClick(e);
+      else if (viewTool === "cut-points" || viewTool === "cut-face") {
+        const hit = viewport.surfaceAt(e.clientX, e.clientY);
+        if (hit) cutPlaneClick(viewTool, hit);
+      } else if (viewTool === "match-parallel" || viewTool === "match-opposite" || viewTool === "match-stack") {
+        const hit = viewport.surfaceAt(e.clientX, e.clientY);
+        if (hit) matchClick(viewTool.slice("match-".length) as FaceMatch, hit);
+      } else if (isOutlineTool(viewTool)) outlineClick(viewTool, e.clientX, e.clientY);
       return;
     }
     if (isLabelOpen()) {
@@ -220,6 +231,8 @@ export function attachPicking(
    */
   function boxStartsAt(e: PointerEvent): boolean {
     if (isBooleanOpen()) return useBoolean.getState().tool === "zoom-area";
+    // Drawing an outline or picking a plane: clicks only.
+    if (isOutlineTool(useUi.getState().viewTool)) return false;
     if (isMeasureOpen() || isLabelOpen() || isHollowOpen()) return false;
     if (isRepairing() && useRepair.getState().editTool !== null) return false;
     if (isRepairing() && useRepair.getState().selectTool === "area") return true;

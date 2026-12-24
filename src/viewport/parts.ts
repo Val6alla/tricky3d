@@ -12,15 +12,20 @@ import {
   MeshBasicMaterial,
   MeshStandardMaterial,
   Plane,
+  RepeatWrapping,
+  SRGBColorSpace,
+  Texture,
   type Material,
   type Object3D,
   type Side,
 } from "three";
 import { isBoxCut, type PlaneSpec } from "../clip";
+import { lightCopy } from "../lod/copies";
 import { partBounds } from "../mesh";
 import { cachedProblemEdges } from "../meshCache";
 import type { MeshData, Part, Shading } from "../store";
 import { featureEdgePositions, problemEdgePositions } from "./edges";
+import { bitmapOf, flatColours, NO_PICTURE, showsColours, type Paint, type PictureFile } from "../texture/paint";
 import type { VpTheme } from "./theme";
 
 const TRANSPARENT_OPACITY = 0.35;
@@ -35,18 +40,31 @@ const DIMMED_OPACITY = 0.25;
  */
 const DIMMED_ORDER = 20;
 
+/** No-build zones: see-through red. */
+const ZONE_COLOR = "#d64541";
+
 /** GPU-side data derived from one MeshData, shared by every part that uses it. */
 interface GeometryEntry {
   mesh: MeshData;
   surface: BufferGeometry;
   openEdges: BufferGeometry;
   featureEdges: BufferGeometry | null;
+  /** Its triangles with a picture, by picture, and the others (Part.paint). */
+  skins: { picture: PictureFile; geometry: BufferGeometry }[];
+  rest: BufferGeometry | null;
   users: number;
 }
 
 interface PartView {
   part: Part;
   entry: GeometryEntry;
+  /** The triangle colours `entry` is drawn with: the part's, while they show. */
+  colors?: Uint8Array;
+  /** The triangles with a picture, one mesh per picture. */
+  skins: Mesh<BufferGeometry, MeshStandardMaterial>[];
+  /** Its lighter copy, when it has one to draw with (src/lod/copies.ts). */
+  light: GeometryEntry | null;
+  lightColors?: Uint8Array;
   root: Group;
   front: Mesh<BufferGeometry, MeshStandardMaterial>;
   back: Mesh<BufferGeometry, MeshStandardMaterial>;
@@ -89,8 +107,15 @@ export interface PartsLayer {
   /** Brings the scene in line with the store and the mode's look. Cheap to call: unchanged parts only get their materials re-set. */
   sync(parts: Part[], selection: string[], shading: Shading, look: PartsLook): void;
   applyTheme(theme: VpTheme): void;
+  /** The view is moving: parts at Automatic level of detail draw their lighter copy. True when that changed the drawing. */
+  setMoving(moving: boolean): boolean;
   /** Raycast targets for the visible, pickable parts; `userData.partId` names the part. */
   pickTargets(): Object3D[];
+  /**
+   * For pictures of parts: `show` draws only the parts named, plainly (own colours, no selection, no cuts), and gives
+   * their world box; `end` puts the drawing back as it was.
+   */
+  portraits(): { show(ids: readonly string[]): Box3; end(): void };
   /** Union of the drawn parts' world boxes (loose for rotated parts). Empty when none are drawn. */
   visibleBox(out: Box3): Box3;
   /**
@@ -130,6 +155,7 @@ export function createPartsLayer(theme: VpTheme): PartsLayer {
   // triangle has a geometry of its own, keyed by its colours.
   const entries = new WeakMap<MeshData, GeometryEntry>();
   const painted = new WeakMap<Uint8Array, GeometryEntry>();
+  const textures = new Map<PictureFile, { texture: Texture; users: number }>();
   const shared = {
     back: surfaceMaterial(BackSide),
     /** Back faces of see-through parts while a plane cuts them, so the cut shows red there too. */
@@ -138,7 +164,7 @@ export function createPartsLayer(theme: VpTheme): PartsLayer {
     featureEdge: new LineBasicMaterial(),
     pick: new MeshBasicMaterial({ side: DoubleSide }),
   };
-  const state = { theme, selection: new Set<string>(), shading: "shaded" as Shading, look: PLAIN_LOOK };
+  const state = { theme, selection: new Set<string>(), shading: "shaded" as Shading, look: PLAIN_LOOK, moving: false };
   const scratch = new Box3();
   const clipWatchers = new Set<(planes: Plane[], ghostPlanes: Plane[], ghost: boolean) => void>();
   // Every clipped material holds one of these two arrays, so setClipping() edits them in place.
@@ -156,12 +182,15 @@ export function createPartsLayer(theme: VpTheme): PartsLayer {
   }
   setTransparent(shared.backSeeThrough, true);
 
-  function acquire(mesh: MeshData, colors?: Uint8Array): GeometryEntry {
+  /** `bare`: a lighter copy, whose problem edges are never drawn (the part's own are). */
+  function acquire(mesh: MeshData, colors?: Uint8Array, bare = false, paint?: Paint): GeometryEntry {
+    const problems = () => (bare ? new Float32Array(0) : (cachedProblemEdges(mesh) ?? problemEdgePositions(mesh.positions, mesh.indices)));
     if (colors) {
       let entry = painted.get(colors);
       if (!entry) {
-        const edges = cachedProblemEdges(mesh) ?? problemEdgePositions(mesh.positions, mesh.indices);
-        entry = { mesh, surface: paintedSurface(mesh, colors), openEdges: segmentGeometry(edges), featureEdges: null, users: 0 };
+        const edges = problems();
+        const surface = paintedSurface(mesh, colors);
+        entry = { mesh, surface, openEdges: segmentGeometry(edges), featureEdges: null, ...skinsOf(surface, paint), users: 0 };
         painted.set(colors, entry);
       }
       entry.users++;
@@ -176,9 +205,9 @@ export function createPartsLayer(theme: VpTheme): PartsLayer {
       surface.computeBoundingBox();
       surface.computeBoundingSphere();
       // Imported meshes arrive with their problem edges from Rust; computing them here would stall big imports.
-      const edges = cachedProblemEdges(mesh) ?? problemEdgePositions(mesh.positions, mesh.indices);
+      const edges = problems();
       const openEdges = segmentGeometry(edges);
-      entry = { mesh, surface, openEdges, featureEdges: null, users: 0 };
+      entry = { mesh, surface, openEdges, featureEdges: null, skins: [], rest: null, users: 0 };
       entries.set(mesh, entry);
     }
     entry.users++;
@@ -192,10 +221,53 @@ export function createPartsLayer(theme: VpTheme): PartsLayer {
     entry.surface.dispose();
     entry.openEdges.dispose();
     entry.featureEdges?.dispose();
+    entry.rest?.dispose();
+    for (const s of entry.skins) s.geometry.dispose();
+  }
+
+  function takeTexture(picture: PictureFile): Texture {
+    let held = textures.get(picture);
+    if (!held) {
+      const texture = new Texture(bitmapOf(picture));
+      texture.colorSpace = SRGBColorSpace;
+      texture.wrapS = texture.wrapT = RepeatWrapping;
+      // The bitmap is stored bottom row first already.
+      texture.flipY = false;
+      texture.needsUpdate = true;
+      textures.set(picture, (held = { texture, users: 0 }));
+    }
+    held.users++;
+    return held.texture;
+  }
+
+  function dropSkins(view: PartView) {
+    view.skins.forEach((skin, i) => {
+      view.root.remove(skin);
+      skin.material.dispose();
+      const held = textures.get(view.entry.skins[i].picture);
+      if (held && --held.users === 0) {
+        held.texture.dispose();
+        textures.delete(view.entry.skins[i].picture);
+      }
+    });
+    view.skins = [];
+  }
+
+  function makeSkins(view: PartView) {
+    view.skins = view.entry.skins.map(({ picture, geometry }) => {
+      const material = surfaceMaterial(FrontSide);
+      material.map = takeTexture(picture);
+      material.clippingPlanes = clip.planes;
+      const skin = new Mesh(geometry, material);
+      skin.matrixAutoUpdate = false;
+      view.root.add(skin);
+      return skin;
+    });
   }
 
   function createView(part: Part): PartView {
-    const entry = acquire(part.mesh, part.colors);
+    const colors = showsColours(part) ? flatColours(part) : undefined;
+    const entry = acquire(part.mesh, colors, false, part.paint);
     const root = new Group();
     root.matrixAutoUpdate = false;
     const front = new Mesh(entry.surface, surfaceMaterial(FrontSide));
@@ -210,25 +282,51 @@ export function createPartsLayer(theme: VpTheme): PartsLayer {
     for (const child of [front, back, wire, openEdges, pick]) child.matrixAutoUpdate = false;
     root.add(front, back, wire, openEdges, pick);
     group.add(root);
-    return { part, entry, root, front, back, wire, openEdges, featureEdges: null, pick, ghost: null, redInside: true };
+    const view: PartView = { part, entry, colors, skins: [], light: null, root, front, back, wire, openEdges, featureEdges: null, pick, ghost: null, redInside: true };
+    makeSkins(view);
+    return view;
   }
 
-  function swapMesh(view: PartView, mesh: MeshData, colors?: Uint8Array) {
-    const entry = acquire(mesh, colors);
+  function swapMesh(view: PartView, part: Part, colors?: Uint8Array) {
+    const entry = acquire(part.mesh, colors, false, part.paint);
+    dropSkins(view);
     release(view.entry);
     view.entry = entry;
-    for (const m of [view.front, view.back, view.wire, view.pick, view.ghost]) if (m) m.geometry = entry.surface;
+    view.colors = colors;
+    makeSkins(view);
+    view.pick.geometry = entry.surface;
     view.openEdges.geometry = entry.openEdges;
-    if (view.featureEdges) {
-      view.root.remove(view.featureEdges);
-      view.featureEdges = null;
+  }
+
+  /** What the part is drawn with now: its lighter copy at a level below 100%, at Automatic only while the view moves. */
+  const drawnEntry = (view: PartView) => (view.light && (view.part.lod !== "auto" || state.moving) ? view.light : view.entry);
+
+  /** Points the drawings at drawnEntry(); clicks (`pick`) always hit the part itself. */
+  function applyLevel(view: PartView) {
+    const copy = lightCopy(view.part);
+    if (copy?.mesh !== view.light?.mesh || copy?.colors !== view.lightColors) {
+      const light = copy && acquire(copy.mesh, copy.colors, true);
+      if (view.light) release(view.light);
+      view.light = light;
+      view.lightColors = copy?.colors;
     }
+    const drawn = drawnEntry(view);
+    const { surface } = drawn;
+    // Triangles with a picture are drawn by the skins; everything is drawn plain in a mode's own colour.
+    const skinned = drawn.skins.length > 0 && !state.look.colors.has(view.part.id);
+    view.front.geometry = skinned ? drawn.rest! : surface;
+    for (const skin of view.skins) skin.visible = skinned;
+    for (const m of [view.back, view.wire, view.ghost]) if (m) m.geometry = surface;
   }
 
   /** Feature edges are costly on big meshes, so they are built the first time "shaded-edges" needs them. */
-  function addFeatureEdges(view: PartView) {
-    const entry = view.entry;
+  function showFeatureEdges(view: PartView) {
+    const entry = drawnEntry(view);
     entry.featureEdges ??= segmentGeometry(featureEdgePositions(entry.mesh.positions, entry.mesh.indices, FEATURE_EDGE_ANGLE));
+    if (view.featureEdges) {
+      view.featureEdges.geometry = entry.featureEdges;
+      return;
+    }
     const lines = new LineSegments(entry.featureEdges, shared.featureEdge);
     lines.matrixAutoUpdate = false;
     view.root.add(lines);
@@ -237,10 +335,10 @@ export function createPartsLayer(theme: VpTheme): PartsLayer {
 
   // A part with its own triangle colours shows them as they are (white multiplies by 1), tinted when selected.
   const colorOf = (part: Part) =>
-    state.look.colors.get(part.id) ?? (state.selection.has(part.id) ? state.theme.selected : part.colors ? "#ffffff" : part.color);
+    state.look.colors.get(part.id) ?? (state.selection.has(part.id) ? state.theme.selected : showsColours(part) ? "#ffffff" : part.color);
   /** A part the mode does not draw in its own colours, while it dims the others. */
   const isDimmed = (part: Part) => state.look.dimOthers && !state.look.colors.has(part.id) && !state.look.keep?.has(part.id);
-  const isSeeThrough = (part: Part) => part.transparent || isDimmed(part);
+  const isSeeThrough = (part: Part) => part.transparent || !!part.zone || isDimmed(part);
 
   /**
    * A see-through part shows its far walls in its own colour rather than as red back faces, except while
@@ -258,7 +356,7 @@ export function createPartsLayer(theme: VpTheme): PartsLayer {
     if (!shown && !view.ghost) return;
     if (!view.ghost) {
       const ghost = new Mesh(
-        view.entry.surface,
+        drawnEntry(view).surface,
         new MeshStandardMaterial({
           side: DoubleSide,
           flatShading: true,
@@ -281,46 +379,52 @@ export function createPartsLayer(theme: VpTheme): PartsLayer {
   }
 
   function applyPart(view: PartView, part: Part) {
-    if (part.mesh !== view.part.mesh || part.colors !== view.part.colors) swapMesh(view, part.mesh, part.colors);
-    setVertexColors(view.front.material, !!part.colors && !state.look.colors.has(part.id));
+    const colors = showsColours(part) ? flatColours(part) : undefined;
+    if (part.mesh !== view.part.mesh || colors !== view.colors) swapMesh(view, part, colors);
+    setVertexColors(view.front.material, !!colors && !state.look.colors.has(part.id));
     view.part = part;
+    applyLevel(view);
     view.root.matrix.fromArray(part.matrix);
     view.root.matrixWorldNeedsUpdate = true;
     view.root.visible = part.visible && part.id !== state.look.hidden && !state.look.hiddenMore?.has(part.id);
 
-    const color = colorOf(part);
+    const color = part.zone && !state.selection.has(part.id) && !state.look.colors.has(part.id) ? ZONE_COLOR : colorOf(part);
     const dimmed = isDimmed(part);
     const seeThrough = isSeeThrough(part);
     const opacity = dimmed ? DIMMED_OPACITY : TRANSPARENT_OPACITY;
-    view.front.material.color.set(color);
+    const fronts = [view.front, ...view.skins];
+    for (const f of fronts) f.material.color.set(color);
     view.wire.material.color.set(color);
-    setTransparent(view.front.material, seeThrough, opacity);
+    for (const f of fronts) setTransparent(f.material, seeThrough, opacity);
     setTransparent(view.wire.material, seeThrough, opacity);
     view.redInside = showsRedInside(part);
-    setSide(view.front.material, view.redInside ? FrontSide : DoubleSide);
+    for (const f of fronts) setSide(f.material, view.redInside ? FrontSide : DoubleSide);
     view.back.material = seeThrough ? shared.backSeeThrough : shared.back;
     // See-through back faces are blended before any see-through front face, so far walls sit behind near ones.
     view.back.renderOrder = dimmed ? DIMMED_ORDER - 1 : seeThrough ? -1 : 0;
-    view.front.renderOrder = view.wire.renderOrder = dimmed ? DIMMED_ORDER : 0;
+    for (const m of [...fronts, view.wire]) m.renderOrder = dimmed ? DIMMED_ORDER : 0;
 
     const shaded = state.shading !== "wireframe";
     view.front.visible = shaded;
+    for (const skin of view.skins) skin.visible &&= shaded;
     view.back.visible = shaded && view.redInside;
     view.wire.visible = !shaded || !!state.look.wire?.has(part.id);
     // Dimmed parts are only context for the mode: their problem and feature edges stay out of the way.
     view.openEdges.visible = !dimmed;
     const edges = state.shading === "shaded-edges" && !dimmed;
-    if (edges && !view.featureEdges) addFeatureEdges(view);
+    if (edges) showFeatureEdges(view);
     if (view.featureEdges) view.featureEdges.visible = edges;
     applyGhost(view);
   }
 
   function removeView(view: PartView) {
     group.remove(view.root);
+    dropSkins(view);
     view.front.material.dispose();
     view.wire.material.dispose();
     view.ghost?.material.dispose();
     release(view.entry);
+    if (view.light) release(view.light);
   }
 
   function applyTheme(t: VpTheme) {
@@ -358,11 +462,45 @@ export function createPartsLayer(theme: VpTheme): PartsLayer {
       }
     },
 
+    setMoving(moving) {
+      if (moving === state.moving) return false;
+      state.moving = moving;
+      const auto = [...views.values()].filter((v) => v.light && v.part.lod === "auto");
+      for (const view of auto) applyPart(view, view.part);
+      return auto.length > 0;
+    },
+
     pickTargets() {
       const out: Object3D[] = [];
       const pickable = state.look.pickable;
       for (const view of views.values()) if (view.root.visible && (!pickable || pickable.has(view.part.id))) out.push(view.pick);
       return out;
+    },
+
+    portraits() {
+      const before = { ...state };
+      const cuts = clip.planes.splice(0);
+      Object.assign(state, { selection: new Set<string>(), shading: "shaded" as Shading, look: PLAIN_LOOK });
+      return {
+        show(ids) {
+          for (const view of views.values()) view.root.visible = false;
+          const box = new Box3();
+          for (const id of ids) {
+            const view = views.get(id);
+            if (!view) continue;
+            applyPart(view, view.part);
+            view.root.visible = true;
+            view.openEdges.visible = false;
+            if (view.entry.surface.boundingBox) box.union(scratch.copy(view.entry.surface.boundingBox).applyMatrix4(view.root.matrix));
+          }
+          return box;
+        },
+        end() {
+          Object.assign(state, before);
+          clip.planes.push(...cuts);
+          for (const view of views.values()) applyPart(view, view.part);
+        },
+      };
     },
 
     visibleBox(out) {
@@ -403,6 +541,44 @@ export function createPartsLayer(theme: VpTheme): PartsLayer {
   };
 }
 
+/** `surface`'s triangles (paintedSurface) split by the picture they have; nothing to split without pictures to draw. */
+function skinsOf(surface: BufferGeometry, paint: Paint | undefined): Pick<GeometryEntry, "skins" | "rest"> {
+  const drawable = (paint?.pictures ?? []).map((p) => bitmapOf(p) !== undefined);
+  if (!paint || !drawable.includes(true)) return { skins: [], rest: null };
+  const position = surface.getAttribute("position").array as Float32Array;
+  const triangles: number[][] = paint.pictures.map(() => []);
+  const others: number[] = [];
+  paint.picture.forEach((k, t) => (k !== NO_PICTURE && drawable[k] ? triangles[k] : others).push(t));
+  const skins = triangles.flatMap((list, k) => {
+    if (list.length === 0) return [];
+    const points = new Float32Array(9 * list.length);
+    const uv = new Float32Array(6 * list.length);
+    list.forEach((t, i) => {
+      points.set(position.subarray(9 * t, 9 * t + 9), 9 * i);
+      uv.set(paint.uv.subarray(6 * t, 6 * t + 6), 6 * i);
+    });
+    const geometry = segmentGeometry(points);
+    geometry.setAttribute("uv", new BufferAttribute(uv, 2));
+    geometry.boundingBox = surface.boundingBox;
+    geometry.boundingSphere = surface.boundingSphere;
+    return [{ picture: paint.pictures[k], geometry }];
+  });
+  if (skins.length === 0) return { skins, rest: null };
+  const rest = new BufferGeometry();
+  rest.setAttribute("position", surface.getAttribute("position"));
+  rest.setAttribute("color", surface.getAttribute("color"));
+  rest.setIndex(new BufferAttribute(Uint32Array.from(others.flatMap((t) => [3 * t, 3 * t + 1, 3 * t + 2])), 1));
+  rest.boundingBox = surface.boundingBox;
+  rest.boundingSphere = surface.boundingSphere;
+  return { skins, rest };
+}
+
+/** A colour byte as the light it stands for (sRGB): vertex colours are given to three.js that way. */
+const LIGHT = Float32Array.from({ length: 256 }, (_, i) => {
+  const c = i / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+});
+
 /** The mesh's triangles one by one, each corner coloured with its triangle's r, g, b bytes. */
 function paintedSurface(mesh: MeshData, colors: Uint8Array): BufferGeometry {
   const { positions, indices } = mesh;
@@ -414,9 +590,9 @@ function paintedSurface(mesh: MeshData, colors: Uint8Array): BufferGeometry {
     corners[i * 3 + 1] = positions[v + 1];
     corners[i * 3 + 2] = positions[v + 2];
     const t = Math.floor(i / 3) * 3;
-    rgb[i * 3] = colors[t] / 255;
-    rgb[i * 3 + 1] = colors[t + 1] / 255;
-    rgb[i * 3 + 2] = colors[t + 2] / 255;
+    rgb[i * 3] = LIGHT[colors[t]];
+    rgb[i * 3 + 1] = LIGHT[colors[t + 1]];
+    rgb[i * 3 + 2] = LIGHT[colors[t + 2]];
   }
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new BufferAttribute(corners, 3));
