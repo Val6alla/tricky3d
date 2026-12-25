@@ -9,10 +9,14 @@ vi.mock("../viewport/api", () => ({ viewport: view, registerViewport: vi.fn() })
 import { cutPlaneClick, pickCutPlane, planeThrough, useCutPreview } from "../cutPreview";
 import { checkCut, checkPins, DEFAULT_PINS, defaultCutFields } from "../dialogs/CutForm";
 import { checkFreeCut } from "../dialogs/FreeCutForm";
+import { standingRefusal } from "../dialogs/refusal";
+import { Raycaster, Sphere, Vector2, Vector3 } from "three";
 import { makeBox, translation } from "../mesh";
 import { CANCELLED } from "../repair/ipc";
 import { useStore } from "../store";
 import { useUi } from "../ui";
+import { applyView, createCameras, PRESETS, rayFromCamera, setAspect } from "../viewport/cameras";
+import { fitClipPlanes } from "../viewport/scene";
 import { clearOutline, closeOutline, drawnOutline, drawOutline, finishPolygon, openOutline, outlineClick, outlineMove, useOutline } from "./outline";
 import { notesText, runFreeCut, runPinCut } from "./session";
 
@@ -42,12 +46,12 @@ describe("cut with pins", () => {
     s().select(ids);
     const note = "1 of 2 pins was left out.";
     ipc.runShape.mockResolvedValue([pair([note]), pair([note]), { pieces: [], notes: ["It is not closed. Repair it first."] }]);
-    expect(await runPinCut({ normal: [0, 0, 2], offset: 10 }, "selected", 5, PINS)).toBe(true);
+    expect(await runPinCut({ normal: [0, 0, 2], offset: 10 }, "selected", 5, PINS)).toEqual({ cut: true, refused: null });
     const [parts, tool] = ipc.runShape.mock.calls[0];
     expect(parts.map((p: { matrix: number[] }) => p.matrix[12])).toEqual([0, 30, 60]);
     expect(tool).toEqual({ type: "pins", normal: [0, 0, 1], offset: 5, gap: 5, pins: PINS });
     expect(s().parts.map((p) => p.name)).toEqual(["Hull (cut 1)", "Hull (cut 2)", "Mast (cut 1)", "Mast (cut 2)", "Flag"]);
-    expect(toasts()).toEqual([`Hull, Mast: ${note}\nFlag: It is not closed. Repair it first.`]);
+    expect(toasts()).toEqual(["Cut into 4 parts", `Hull, Mast: ${note}\nFlag: It is not closed. Repair it first.`]);
     s().undo();
     expect(s().parts.map((p) => p.id)).toEqual(ids);
   });
@@ -56,9 +60,9 @@ describe("cut with pins", () => {
     const ids = add("Hull");
     s().select(ids);
     ipc.runShape.mockRejectedValueOnce(CANCELLED);
-    expect(await runPinCut({ normal: [0, 0, 1], offset: 0 }, "selected", 0, PINS)).toBe(false);
+    expect(await runPinCut({ normal: [0, 0, 1], offset: 0 }, "selected", 0, PINS)).toEqual({ cut: false, refused: null });
     ipc.runShape.mockResolvedValueOnce([{ pieces: [], notes: [] }]);
-    expect(await runPinCut({ normal: [0, 0, 1], offset: 0 }, "selected", 0, PINS)).toBe(false);
+    expect(await runPinCut({ normal: [0, 0, 1], offset: 0 }, "selected", 0, PINS)).toMatchObject({ cut: false, refused: expect.stringContaining("does not cut") });
     expect(s().parts.map((p) => p.id)).toEqual(ids);
     expect(s().history.past).toHaveLength(1);
     expect(toasts()[1]).toContain("does not cut");
@@ -146,8 +150,67 @@ describe("free cut's outline", () => {
     expect(checkFreeCut({ through: true, depth: "5", gap: "0" }, null, 1)).toHaveProperty("problem");
     s().select(add("Hull"));
     ipc.runShape.mockResolvedValue([pair()]);
-    expect(await runFreeCut({ ...outline, depth: 5, gap: 0.2 }, "selected")).toBe(true);
+    expect(await runFreeCut({ ...outline, depth: 5, gap: 0.2 }, "selected")).toEqual({ cut: true, refused: null });
     expect(ipc.runShape.mock.calls[0][1]).toEqual({ type: "free-cut", ...outline, depth: 5, gap: 0.2 });
     expect(s().history.past.map((e) => e.label)).toEqual(["Add", "Free cut"]);
+    // The piece from inside the outline is the one selected; one undo brings the part back.
+    expect(toasts()).toEqual(["Cut into 2 parts"]);
+    expect(s().parts.filter((p) => s().selection.includes(p.id)).map((p) => p.name)).toEqual(["Hull (cut 2)"]);
+    s().undo();
+    expect(s().parts.map((p) => p.name)).toEqual(["Hull"]);
+  });
+
+  it("keeps the reason of a refusal until something it depends on changes", async () => {
+    s().select(add("Hull"));
+    const why = "The part could not be cut cleanly.";
+    ipc.runShape.mockResolvedValue([{ pieces: [], notes: [why] }]);
+    const outcome = await runFreeCut({ outline: [[0, 0], [1, 0], [1, 1]], at: [0, 0, 0], u: [1, 0, 0], v: [0, -1, 0], depth: null, gap: 0 }, "selected");
+    expect(outcome.cut).toBe(false);
+    expect(outcome.refused).toContain(why);
+    ipc.runShape.mockRejectedValueOnce("The outline crosses itself.");
+    expect(await runPinCut({ normal: [0, 0, 1], offset: 0 }, "selected", 0, PINS)).toEqual({ cut: false, refused: "The outline crosses itself." });
+    const [points, fields, parts, selection] = [[], {}, s().parts, s().selection];
+    const refusal = { why, of: [points, fields, "selected", parts, selection] };
+    expect(standingRefusal(refusal, [points, fields, "selected", parts, selection])).toBe(why);
+    for (const now of [[[], fields, "selected", parts, selection], [points, {}, "selected", parts, selection], [points, fields, "all", parts, selection], [points, fields, "selected", parts, []]]) {
+      expect(standingRefusal(refusal, now)).toBeNull();
+    }
+    expect(standingRefusal(null, [])).toBeNull();
+  });
+
+  it("lies as deep as the parts, between the near and the far plane, the whole ship in view or close by", () => {
+    s().select(add("Hull"));
+    const lens = createCameras();
+    setAspect(lens, 1.5);
+    const camera = lens.orthographic;
+    const middle = new Vector3(10, 10, 10);
+    const sphere = new Sphere(middle, 90);
+    for (const preset of [PRESETS.iso, PRESETS.front, PRESETS.top]) {
+      for (const halfHeight of [80, 0.5]) {
+        const target = new Vector3();
+        applyView(camera, { target: middle.clone(), ...preset, halfHeight }, target);
+        camera.lookAt(target);
+        camera.updateMatrixWorld();
+        fitClipPlanes(camera, sphere, camera.position.distanceTo(target));
+        // Rays as the engine casts them, over a view of 900 × 600.
+        view.rayAt.mockImplementation((x: number, y: number) => {
+          const raycaster = new Raycaster();
+          rayFromCamera(raycaster, new Vector2(x / 450 - 1, 1 - y / 300), camera);
+          const { origin, direction } = raycaster.ray;
+          return { origin: origin.toArray(), direction: direction.toArray() };
+        });
+        drawOutline("cut-circle");
+        outlineClick("cut-circle", 450, 300);
+        outlineClick("cut-circle", 500, 300);
+        const drawn = drawnOutline(null, useOutline.getState())!.points;
+        expect(drawn).toHaveLength(64);
+        for (const p of drawn) {
+          const at = new Vector3(...p).project(camera);
+          expect(Math.abs(at.z)).toBeLessThan(1);
+          // Seen where it was drawn.
+          expect(Math.hypot(at.x * 450, at.y * 300)).toBeCloseTo(50, 3);
+        }
+      }
+    }
   });
 });

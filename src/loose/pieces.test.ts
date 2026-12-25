@@ -8,6 +8,7 @@ vi.mock("../repair/ipc", async (importOriginal) => ({ ...(await importOriginal<t
 
 import { projectMesh, projectPart } from "../io/files";
 import { makeBox, translation } from "../mesh";
+import { featureById } from "../features";
 import { applyRepair, enterRepair, isRepairing } from "../repair/session";
 import { useRepair } from "../repair/store";
 import type { LoosePiece, ShapeCheck } from "../repair/types";
@@ -164,6 +165,53 @@ describe("a loose piece's row", () => {
     enterRepair(id);
     expect(useLoose.getState().shown).toBeNull();
     expect(back).toHaveBeenCalledTimes(3);
+  });
+
+  it("selects the part, and the selection stays when one goes back", async () => {
+    const id = add("Part");
+    s().addParts([{ name: "Other", mesh: makeBox([1, 1, 1]) }], "Add");
+    await settleAll();
+    expect(s().selection).not.toEqual([id]);
+    toggleLoose(id, 0);
+    expect(s().selection).toEqual([id]);
+    hideLoose();
+    expect(s().selection).toEqual([id]);
+  });
+
+  it("keeps the part from Delete while it is on show, and says what to do", async () => {
+    const id = add("Part");
+    await settleAll();
+    toggleLoose(id, 0);
+    featureById("context.delete")!.run!();
+    expect(s().parts.map((p) => p.id)).toEqual([id]);
+    const said = useUi.getState().toasts;
+    expect(said[said.length - 1].message).toMatch(/Press Esc first.*right-click/);
+    expect(shownLoose()).not.toBeNull();
+    hideLoose();
+    featureById("context.delete")!.run!();
+    expect(s().parts).toEqual([]);
+    s().undo();
+  });
+
+  it("goes back when a cut, a perforation or a base plate opens", async () => {
+    const id = add("Part");
+    await settleAll();
+    const back = vi.fn();
+    view.holdView.mockReturnValue(back);
+    const open = [() => useUi.getState().setPanelTool("cut"), () => useUi.getState().setPanelTool("free-cut"), () => useUi.getState().openDialog({ kind: "perforation" }), () => useUi.getState().openDialog({ kind: "base-plate" })];
+    for (const [i, run] of open.entries()) {
+      toggleLoose(id, 0);
+      expect(shownLoose()).not.toBeNull();
+      run();
+      expect(shownLoose()).toBeNull();
+      expect(back).toHaveBeenCalledTimes(i + 1);
+      useUi.setState({ panelTool: null, dialog: null });
+    }
+    // Moving does not.
+    toggleLoose(id, 0);
+    useUi.getState().setPanelTool("translate");
+    expect(shownLoose()).not.toBeNull();
+    useUi.setState({ panelTool: null });
   });
 
   it("opens repair mode on the part with that piece on show", async () => {

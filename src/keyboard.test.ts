@@ -19,9 +19,12 @@ vi.mock("./viewport/api", () => ({ viewport: view, registerViewport: vi.fn() }))
 import { useBoolean } from "./boolean/store";
 import { featureById, registryProblems } from "./features";
 import { isBrowserShortcut, shortcutFor, useKeyboardShortcuts } from "./keyboard";
+import { settlePieces } from "./loose/carry";
+import { useLoose } from "./loose/pieces";
 import { makeBox } from "./mesh";
 import { enterRepair, isRepairing, runAction, selectTriangles } from "./repair/session";
 import { useRepair } from "./repair/store";
+import type { LoosePiece } from "./repair/types";
 import { shownGizmo, useStore } from "./store";
 import { useUi } from "./ui";
 
@@ -166,6 +169,30 @@ describe("shortcuts on the window", () => {
     expect(s().view.alwaysShowGizmo).toBe(false);
     send("G", "KeyG", cmdShift);
     expect(s().view.alwaysShowGizmo).toBe(true);
+  });
+
+  it("Esc goes back from a loose piece before anything else, and Delete leaves the part while one is on show", () => {
+    const send = keyboard();
+    const piece: LoosePiece = { volume: 1, bounds: [[0, 0, 0], [1, 1, 1]], triangle: 0 };
+    const loose = [piece];
+    s().addParts([{ name: "Part", mesh: makeBox([9, 9, 9]), loose }], "Add");
+    const [part] = s().parts;
+    settlePieces(part.loose!, part.mesh, loose);
+    useLoose.setState({ shown: { partId: part.id, piece } });
+    s().setGizmoMode("combined");
+    for (const selection of [[part.id], []]) {
+      s().select(selection);
+      send("Delete", "Delete");
+      expect(s().parts).toHaveLength(1);
+      expect(useUi.getState().toasts.pop()?.message).toContain("Press Esc first");
+    }
+    s().select([part.id]);
+    send("Escape", "Escape");
+    expect(useLoose.getState().shown).toBeNull();
+    expect(s().gizmoMode).toBe("combined");
+    expect(s().selection).toEqual([part.id]);
+    send("Escape", "Escape");
+    expect(s().gizmoMode).toBeNull();
   });
 
   it("leave a key the focused control claimed, such as Delete", () => {

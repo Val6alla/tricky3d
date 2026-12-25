@@ -231,3 +231,72 @@ fn perforation_opens_the_cavity_and_a_base_plate_keeps_it() {
     assert!((volume(of(&alone, 0)[0]) - 244.0 * 44.0 * 1.5).abs() < 0.05);
     survives_stl(&of(&one, 0), "base-plate-stl");
 }
+
+/// Pieces that touch stay pieces when the part has been moved, and all of it stays where it was.
+#[test]
+fn a_moved_part_whose_pieces_touch_is_cut_and_exported_in_its_place() {
+    let halves = tricky3d_lib::ops::cut::cut(
+        &hull(40, 48, 2.0),
+        &tricky3d_lib::ops::cut::Plane {
+            normal: [1.0, 0.0, 0.0],
+            offset: 7.013,
+        },
+        true,
+    );
+    let merged = concat(&[&halves.below.unwrap(), &halves.above.unwrap()]).unwrap();
+    let [a, b] = posts();
+    let ship = concat(&[&hull(40, 48, 2.0), &a, &b]).unwrap();
+    let repaired = repaired(&ship, tricky3d_lib::repair::defaults::EXTENDED_ID);
+    let meshes = [merged, repaired];
+    let square = json!([[-4.0, -4.0], [4.0, -4.0], [4.0, 4.0], [-4.0, 4.0]]);
+    for (i, mesh) in meshes.iter().enumerate() {
+        let place = [100.0 * i as f64 + 0.123 + 9.0, 7.0, 80.0];
+        let tool = json!({"type": "free-cut", "outline": square, "at": place, "u": [1.0, 0.0, 0.0], "v": [0.0, -1.0, 0.0], "depth": null, "gap": 0.0});
+        let answer = run(tool, &meshes).unwrap();
+        let pieces = of(&answer, i);
+        assert_eq!(pieces.len(), 2, "{}", note(&answer, i));
+        let sum: f64 = pieces.iter().map(|m| volume(m)).sum();
+        assert_close(sum, volume(mesh), 1e-4 * sum, "volume");
+        let moved = tricky3d_lib::mesh::bake(mesh, &at(i));
+        let outside = pieces
+            .iter()
+            .max_by(|x, y| volume(x).total_cmp(&volume(y)))
+            .unwrap();
+        // Its ends and its keel are not in the outline.
+        let (is, was) = (bounds(outside).unwrap(), bounds(&moved).unwrap());
+        assert_eq!((is[0], is[1][0], is[1][1]), (was[0], was[1][0], was[1][1]));
+        survives_stl(&pieces, &format!("touching-{i}"));
+    }
+}
+
+/// Halves of a hollow part, merged, written as STL and opened again: Extended repair keeps the hollow, or says so.
+#[test]
+fn merged_halves_of_a_hollow_part_reopened_from_stl_are_not_filled_unsaid() {
+    let plane = tricky3d_lib::ops::cut::Plane {
+        normal: [1.0, 0.0, 0.0],
+        offset: 7.013,
+    };
+    let halves = tricky3d_lib::ops::cut::cut(&hull(40, 48, 2.0), &plane, true);
+    let merged = concat(&[&halves.below.unwrap(), &halves.above.unwrap()]).unwrap();
+    let dir = temp_dir("merged-halves");
+    let path = dir.path().join("a.stl");
+    let part = [NamedMesh {
+        name: "a",
+        mesh: &merged,
+    }];
+    let bytes = write_export(Cursor::new(Vec::new()), ExportFormat::StlBinary, "t", &part);
+    std::fs::write(&path, bytes.unwrap().into_inner()).unwrap();
+    let back = import_file(&path, false, &mut Progress::silent()).unwrap();
+    let back = &back.parts[0].mesh;
+    let made = repaired(back, tricky3d_lib::repair::defaults::EXTENDED_ID);
+    let told = tricky3d_lib::repair::silent(|c| tricky3d_lib::repair::shape::check(back, &made, c))
+        .unwrap();
+    println!(
+        "merged halves from STL: {:.1} mm³, after Extended repair {:.1}; {}",
+        stats(&merged).volume,
+        stats(&made).volume,
+        told.summary[0]
+    );
+    let kept = (stats(&made).volume - stats(&merged).volume).abs() < 0.01 * stats(&merged).volume;
+    assert!(kept || told.alarming, "{:?}", told.summary);
+}

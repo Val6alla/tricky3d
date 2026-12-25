@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-use super::solid::{Keep, Solid, basis, prism, round, sound_cut};
+use super::solid::{Keep, Solid, basis, box_round, prism, refusal, round, sound_cut};
 use crate::mesh::Mesh;
 use crate::repair::exact::{P3, add, cross, dot, scale, sub};
 use crate::repair::{Control, RepairError, RepairResult, levelset::segment_hit};
@@ -101,32 +101,74 @@ pub struct Perforated {
     pub holes: usize,
 }
 
-/// Where a ray from `from` along `dir` goes into the part and out of it, as distances over `dir`'s length. None when
-/// the walls it meets do not add up (it runs along one).
+/// Two walls or two hits this near (as part of the ray's length) are one.
+const SAME: f64 = 1e-9;
+
+/// Where a ray from `from` along `dir` goes into the part and out of it, as distances over `dir`'s length: how many
+/// shells deep it is counts, so shells that touch or overlap are one wall. None when the walls it meets do not add up
+/// (it runs along one).
 pub(super) fn walls_on(solid: &Solid, from: P3, dir: P3) -> Option<Vec<(f64, f64)>> {
-    let mut hits: Vec<(f64, bool)> = Vec::new();
+    let mut hits: Vec<(f64, bool, [u32; 3])> = Vec::new();
     solid.tree.segment(from, add(from, dir), |t| {
-        let [a, b, c] = solid.tris[t as usize].map(|v| solid.points[v as usize]);
+        let tri = solid.tris[t as usize];
+        let [a, b, c] = tri.map(|v| solid.points[v as usize]);
         if let Some(s) = segment_hit(from, dir, a, b, c) {
-            hits.push((s, dot(cross(sub(b, a), sub(c, a)), dir) < 0.0));
+            hits.push((s, dot(cross(sub(b, a), sub(c, a)), dir) < 0.0, tri));
         }
     });
     hits.sort_by(|a, b| a.0.total_cmp(&b.0));
-    // A ray through an edge meets both its triangles.
-    hits.dedup_by(|b, a| b.1 == a.1 && b.0 - a.0 < 1e-9);
-    let pairs = hits.as_chunks::<2>();
-    (pairs.1.is_empty() && pairs.0.iter().all(|[a, b]| a.1 && !b.1))
-        .then(|| pairs.0.iter().map(|[a, b]| (a.0, b.0)).collect())
+    let mut walls: Vec<(f64, f64)> = Vec::new();
+    let mut deep = 0;
+    for (i, &(s, enters, tri)) in hits.iter().enumerate() {
+        // A ray through an edge meets both its triangles, and one through a corner all round it.
+        let again = (hits[..i].iter().rev())
+            .take_while(|h| s - h.0 < SAME)
+            .any(|h| h.1 == enters && h.2.iter().any(|v| tri.contains(v)));
+        if again {
+            continue;
+        }
+        if enters {
+            if deep == 0 {
+                walls.push((s, s));
+            }
+            deep += 1;
+        } else {
+            deep -= 1;
+            if deep < 0 {
+                return None;
+            }
+            if deep == 0 {
+                walls.last_mut()?.1 = s;
+            }
+        }
+    }
+    // Shells face to face are one wall.
+    walls.dedup_by(|b, a| {
+        let one = b.0 - a.1 < SAME;
+        if one {
+            a.1 = b.1;
+        }
+        one
+    });
+    (deep == 0).then_some(walls)
 }
 
 /// How far a hole at `from` goes along `dir` (as part of its length); None when it has no room.
 fn depth(solid: &Solid, s: &PerforationSettings, from: P3, dir: P3, u: P3, v: P3) -> Option<f64> {
     let r = s.reach() + s.wall;
-    let mut rays = vec![walls_on(solid, from, dir).filter(|w| !w.is_empty())?];
+    // A ray that runs along a wall, such as a post's edge right over the hole, is tried again beside it.
+    let walls = |p: P3| -> Option<Vec<(f64, f64)>> {
+        let at = |mm: f64| add(p, add(scale(u, mm), scale(v, 0.61 * mm)));
+        [0.0, 7.3e-4, -7.3e-4]
+            .iter()
+            .find_map(|&mm| walls_on(solid, at(mm), dir))
+            .filter(|w| !w.is_empty())
+    };
+    let mut rays = vec![walls(from)?];
     for k in 0..RIM {
         let a = std::f64::consts::TAU * (k as f64 + 0.31) / RIM as f64;
         let p = add(from, add(scale(u, r * a.cos()), scale(v, r * a.sin())));
-        rays.push(walls_on(solid, p, dir).filter(|w| !w.is_empty())?);
+        rays.push(walls(p)?);
     }
     // Where the last ray leaves wall `i`, and where the first one meets the wall after it.
     let left = |i: usize| {
@@ -231,19 +273,25 @@ pub fn perforate(
                 .filter_map(|&(from, end)| prism(&outline, from, u, v, -end, 0.0))
                 .collect()
         };
-        match sound_cut(
+        let made = sound_cut(
             &out.mesh,
             &solid,
             tools,
             Keep::Difference,
             true,
             &mut control.sub(0.2, 1.0),
-        )? {
+        )?;
+        match made {
             Ok(made) => out.mesh = made,
             Err(why) => {
-                return Err(RepairError::Failed(format!(
-                    "The holes could not be cut cleanly (the result was {why}). Change their size or spacing a little."
-                )));
+                return Err(refusal(
+                    &out.mesh,
+                    &box_round(&tools(0.0)),
+                    "The holes could not be cut cleanly",
+                    &why,
+                    "Change their size or spacing a little.",
+                    &mut control,
+                )?);
             }
         }
         out.holes += holes.len();

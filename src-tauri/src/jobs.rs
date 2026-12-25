@@ -650,6 +650,17 @@ fn checked_part(m: &InMesh, n: usize) -> Result<(String, Matrix), String> {
 /// Every mesh of an operation's bundle in world space: checked, then its matrix baked in.
 /// `action` starts the error sentence, such as "Could not split the part".
 fn world_meshes(bundle: Bundle, action: &str, join: bool) -> Result<Vec<Mesh>, String> {
+    world_meshes_with(bundle, action, |_, baked| {
+        join.then(|| join_coincident(baked)).flatten()
+    })
+}
+
+/// The parts in world space; `join` gets a part and what its matrix made of it, and may join vertices of that.
+fn world_meshes_with(
+    bundle: Bundle,
+    action: &str,
+    join: impl Fn(&Mesh, &Mesh) -> Option<Mesh>,
+) -> Result<Vec<Mesh>, String> {
     bundle
         .meshes
         .into_iter()
@@ -662,10 +673,7 @@ fn world_meshes(bundle: Bundle, action: &str, join: bool) -> Result<Vec<Mesh>, S
                 return Ok(m.mesh);
             }
             let baked = bake(&m.mesh, &matrix);
-            Ok(match join.then(|| join_coincident(&baked)).flatten() {
-                Some(joined) => joined,
-                None => baked,
-            })
+            Ok(join(&m.mesh, &baked).unwrap_or(baked))
         })
         .collect()
 }

@@ -424,9 +424,10 @@ export interface AppState {
    * replacement's new parts take the place in the list of the first part it removes, or when it removes none
    * go right after its `after` part, else at the end; all the new parts become the selection. Locked parts
    * are removed too: callers decide what may be replaced. `patch` changes display fields of parts that stay,
-   * in the same undo step. Returns the new ids in order.
+   * in the same undo step. `selected` says which of the new parts, by their place among them, are selected instead of
+   * all. Returns the new ids in order.
    */
-  replaceParts(replacements: Replacement[], label: string, patch?: PartsPatch): string[];
+  replaceParts(replacements: Replacement[], label: string, patch?: PartsPatch, selected?: (index: number) => boolean): string[];
   renamePart(id: string, name: string): void;
   setPartsVisible(ids: string[], visible: boolean): void;
   setPartsTransparent(ids: string[], transparent: boolean): void;
@@ -670,7 +671,7 @@ export const useStore = create<AppState>()((set, get) => {
       return ids;
     },
 
-    replaceParts(replacements, label, patch) {
+    replaceParts(replacements, label, patch, selected = () => true) {
       const before = begin();
       const index = new Map(before.parts.map((p, i) => [p.id, i]));
       const doomed = new Set(replacements.flatMap((r) => r.remove).filter((id) => index.has(id)));
@@ -711,7 +712,7 @@ export const useStore = create<AppState>()((set, get) => {
         else put(doomed.has(before.parts[anchor].id) ? slots : behind, anchor, mine);
       }
       const parts = kept.flatMap((p, i) => [...(slots.get(i) ?? []), ...(doomed.has(p.id) ? [] : [p]), ...(behind.get(i) ?? [])]);
-      set({ parts: [...parts, ...tail], selection: added.map((p) => p.id) });
+      set({ parts: [...parts, ...tail], selection: added.filter((_, i) => selected(i)).map((p) => p.id) });
       commit(label, before);
       return added.map((p) => p.id);
     },

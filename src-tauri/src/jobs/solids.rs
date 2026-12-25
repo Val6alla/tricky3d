@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::{
-    CANCELLED, PROGRESS_INTERVAL, RepairJobs, encode_results, field, source_info, world_meshes,
+    CANCELLED, PROGRESS_INTERVAL, RepairJobs, encode_results, field, source_info, world_meshes_with,
 };
 use crate::bundle::{BlobRef, Bundle, OutMesh, encode_with_extra};
 use crate::mesh::Mesh;
@@ -169,7 +169,7 @@ pub fn shape_run(
     let running = jobs.start(job);
     let full_speed = crate::power::FullSpeed::start();
     let cancel = running.cancel_flag();
-    let mut parts = world_meshes(bundle, "Could not run the tool", true)?;
+    let mut parts = world_meshes_with(bundle, "Could not run the tool", crate::mesh::join_moved)?;
     if matches!(&tool, Tool::BasePlate(s) if s.common) {
         parts = vec![crate::ops::concat(&parts.iter().collect::<Vec<_>>())?];
     }

@@ -149,6 +149,8 @@ export function unitCutPlane(plane: CutPlane): CutPlane | null {
 export interface Made {
   name: string;
   result: AnalyzedMesh;
+  /** Not selected after the operation, as the others are. */
+  unselected?: boolean;
 }
 
 /**
@@ -314,7 +316,7 @@ function stillCurrent(op: string, inputs: readonly Part[], generation: number): 
 
 /**
  * Adds the results as one undo step `label`, each group in place of the parts it replaces, in fresh colours, world
- * space (identity matrix); replaceParts selects them. Their stats and problem edges go into meshCache first.
+ * space (identity matrix); they get selected, but for the `unselected` ones. Their stats and problem edges go into meshCache first.
  */
 export function commit(plan: Plan, inputs: readonly Part[], label: string): void {
   const colors = freshColors(inputs.map((p) => p.color), madeOf(plan).length);
@@ -333,8 +335,12 @@ export function commit(plan: Plan, inputs: readonly Part[], label: string): void
       }),
     };
   });
-  useStore.getState().replaceParts(replacements, label);
+  const made = madeOf(plan);
+  useStore.getState().replaceParts(replacements, label, undefined, (i) => !made[i].unselected);
 }
+
+/** What a cut says when it is done: with both pieces in place the picture hardly changes. */
+export const cutDoneMessage = (plan: Plan): string => `Cut into ${madeOf(plan).length} parts`;
 
 const partMesh = (p: Part): PartMesh => ({ name: p.name, mesh: p.mesh, matrix: p.matrix });
 
@@ -487,19 +493,23 @@ async function cutSides(
   return { sides, fellBack };
 }
 
-/** The Cut dialog's Execute. One undo step "Cut" for all parts the plane crosses; the others stay untouched. */
-export async function runCut(options: CutOptions): Promise<void> {
-  if (browserOnly("Cutting") || refuseWhileRepairing() || refuseWhileBusy()) return;
+/**
+ * The Cut dialog's Execute. One undo step "Cut" for all parts the plane crosses; the others stay untouched. Answers why
+ * nothing was cut, for the panel to keep, or null.
+ */
+export async function runCut(options: CutOptions): Promise<string | null> {
+  if (browserOnly("Cutting") || refuseWhileRepairing() || refuseWhileBusy()) return null;
   const { scope, cap } = options;
   const plane = unitCutPlane(options.plane);
   if (!plane) {
     toast("The cut plane is not valid. Pick a clip plane or enter a position.", "error");
-    return;
+    return null;
   }
   const gap = Number.isFinite(options.gap) && options.gap > 0 ? options.gap : 0;
   const s = useStore.getState();
   const t = targetsOrExplain(scopeTargets(s, scope), CUT_WORDS, scope);
-  if (!t) return;
+  if (!t) return null;
+  let refused: string | null = null;
   reportLeftOut(t, CUT_WORDS.past);
   const inputs = t.parts;
   const generation = s.generation;
@@ -508,10 +518,13 @@ export async function runCut(options: CutOptions): Promise<void> {
     if (!stillCurrent("Cut", inputs, generation)) return;
     const plan = planCut(inputs, sides);
     if (plan.groups.length === 0) {
-      toast(noCutMessage(scope));
+      refused = noCutMessage(scope);
+      toast(refused);
       return;
     }
     commit(plan, inputs, "Cut");
+    toast(cutDoneMessage(plan));
     if (cutNeedsWarning(cap, fellBack, sides)) toast(OPEN_CUT_WARNING, "warn");
   });
+  return refused;
 }

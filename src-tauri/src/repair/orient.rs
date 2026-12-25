@@ -4,7 +4,7 @@
 use super::bvh::{self, Aabb, Bvh};
 use super::exact::vertex;
 use super::topology::{Edges, NONE, Patches, side_ends};
-use super::winding::nesting_depths;
+use super::winding::{Views, nesting_depths};
 use super::{Control, RepairResult};
 use crate::mesh::{Mesh, cross, dot, sub};
 
@@ -15,7 +15,7 @@ const CHECK_EVERY: usize = 1 << 16;
 /// one of the two consistent windings: for a closed patch, the one whose volume is positive; for an
 /// open patch, the winding most of its triangles have (a tie keeps the patch's first triangle's).
 ///
-/// A closed shell inside another closed shell faces the way most of its triangles do: facing in, it
+/// A closed shell inside another closed shell, or with the rest of the mesh all round it, faces the way most of its triangles do: facing in, it
 /// is a cavity (a hollow print), facing out, a part embedded in another by a CAD merge. Both are as
 /// meant.
 ///
@@ -83,7 +83,17 @@ pub fn inverted(
     let differ: Vec<usize> = (0..count)
         .filter(|&p| solid(p) && keep[p] != majority(p))
         .collect();
-    for p in nested_patches(mesh, patches, &solid, &differ, control)? {
+    let nested = nested_patches(mesh, patches, &solid, &differ, control)?;
+    for p in nested {
+        keep[p] = majority(p);
+    }
+    // A shell round it that is open, or meets other pieces along an edge, is no closed patch, but it
+    // encloses all the same: how much of the view from the inner shell the rest fills says so.
+    let left: Vec<usize> = differ
+        .into_iter()
+        .filter(|&p| keep[p] != majority(p) && size[p] < mesh.triangle_count())
+        .collect();
+    for p in enclosed_patches(mesh, patches, &keep, &left, control)? {
         keep[p] = majority(p);
     }
     Ok(patches
@@ -161,6 +171,50 @@ fn nested_patches(
         .filter(|&k| depths[k] > 0)
         .map(|k| order[k])
         .collect())
+}
+
+/// The patches of `candidates` that the rest of the mesh, each patch turned as `keep` says, encloses,
+/// though it may have holes or edges with more than two triangles.
+fn enclosed_patches(
+    mesh: &Mesh,
+    patches: &Patches,
+    keep: &[bool],
+    candidates: &[usize],
+    control: &mut Control,
+) -> RepairResult<Vec<usize>> {
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    control.check()?;
+    let triangles = (mesh.indices.as_chunks::<3>().0.iter().enumerate())
+        .map(|(t, c)| {
+            let [a, b, d] = c.map(|v| vertex(mesh, v));
+            if patches.flip[t] == keep[patches.patch_of[t] as usize] {
+                [a, d, b]
+            } else {
+                [a, b, d]
+            }
+        })
+        .collect();
+    let views = Views::new(triangles);
+    let mut slot = vec![NONE; patches.count];
+    for (k, &p) in candidates.iter().enumerate() {
+        slot[p] = k as u32;
+    }
+    let mut shells = vec![Vec::new(); candidates.len()];
+    for (t, &p) in patches.patch_of.iter().enumerate() {
+        if slot[p as usize] != NONE {
+            shells[slot[p as usize] as usize].push(t as u32);
+        }
+    }
+    let mut out = Vec::new();
+    for (&p, shell) in candidates.iter().zip(&shells) {
+        control.check()?;
+        if views.enclose(mesh, shell) {
+            out.push(p);
+        }
+    }
+    Ok(out)
 }
 
 /// Patches with an edge whose two triangles still disagree after the orientation walk.
@@ -293,6 +347,38 @@ mod tests {
         let both = concat(&[&inside_out(outer), &inner]).unwrap();
         assert_eq!(wrong(&both), (0..12).collect::<Vec<_>>());
         assert_eq!(wrong(&inside_out(cube())), (0..12).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_cavity_faces_in_when_what_is_round_it_is_open_or_meets_itself() {
+        let outer = make_box([0.0; 3], [20.0; 3]);
+        let cavity = inside_out(make_box([2.0; 3], [18.0; 3]));
+        // Without one of its sides' triangles.
+        let mut open = concat(&[&outer, &cavity]).unwrap();
+        open.indices.drain(9..12);
+        assert!(wrong(&open).is_empty());
+        // With a fin along one edge, which then has three triangles.
+        let mut fin = concat(&[&outer, &cavity]).unwrap();
+        fin.positions.extend([10.0, 10.0, 30.0]);
+        let tip = fin.vertex_count() as u32 - 1;
+        fin.indices.extend([fin.indices[0], fin.indices[1], tip]);
+        assert!(wrong(&fin).iter().all(|&t| t >= 24));
+        // A shell facing in that only crosses into the open one is turned, and so is one beside it.
+        for at in [[15.0f32, 5.0, 5.0], [40.0, 5.0, 5.0]] {
+            let other = inside_out(make_box(at, at.map(|x| x + 10.0)));
+            let mut mesh = concat(&[&outer, &other]).unwrap();
+            mesh.indices.drain(9..12);
+            assert_eq!(wrong(&mesh), (11..23).collect::<Vec<_>>());
+        }
+        // Thousands of small ones inside an open box.
+        let mut many = vec![outer.clone()];
+        for i in 0..4096usize {
+            let lo = [i % 16, i / 16 % 16, i / 256].map(|k| 1.0 + 1.1 * k as f32);
+            many.push(inside_out(make_box(lo, lo.map(|x| x + 0.5))));
+        }
+        let mut many = concat(&many.iter().collect::<Vec<_>>()).unwrap();
+        many.indices.drain(9..12);
+        assert!(wrong(&many).is_empty());
     }
 
     #[test]

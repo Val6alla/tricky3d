@@ -11,6 +11,7 @@ import { useStore } from "../store";
 import { formatField, groupBox, MAX_MM, parseField, stepField } from "../transformTools";
 import { useUi } from "../ui";
 import { CheckRow, NumberRow, Section, SelectRow, within } from "./fields";
+import { useRefusal } from "./refusal";
 import { ToolForm } from "./ToolForm";
 
 const AXES: { value: AxisName; label: string }[] = [
@@ -133,6 +134,8 @@ export function checkCut(f: CutFields, planes: readonly PlaneChoice[], box: Boun
   return { options: { plane, scope, cap: f.cap || pins !== null, gap, ...(pins ? { pins: pins.pins } : {}) }, plane, problem: null, bad: null };
 }
 
+const planeKeyOf = (plane: CutPlane | null) => (plane ? `${plane.normal.join()} ${plane.offset}` : "");
+
 /** The Plane cut tab: the plane, which parts, capping and separation. Cut runs it and leaves the tab open. */
 export function CutPanel() {
   const parts = useStore((s) => s.parts);
@@ -165,6 +168,9 @@ export function CutForm({ planes, box, scope, targets }: CutFormProps) {
   const picked = useCutPreview((c) => c.picked);
   const viewTool = useUi((u) => u.viewTool);
   const check = checkCut(fields, planes, box, scope, targets, picked);
+  const partsNow = useStore((s) => s.parts);
+  const selection = useStore((s) => s.selection);
+  const [refused, setRefused] = useRefusal(fields, planeKeyOf(check.plane), scope, partsNow, selection);
   const titleId = useId();
   const radioName = useId();
   const pickNoteId = useId();
@@ -184,7 +190,7 @@ export function CutForm({ planes, box, scope, targets }: CutFormProps) {
   // The viewport previews the plane while the tab is open, and drops it however the tab closes.
   // Keyed on the plane's numbers (planeKey stands for plane): checkCut builds a new object on every render.
   const plane = check.plane;
-  const planeKey = plane ? `${plane.normal.join()} ${plane.offset}` : "";
+  const planeKey = planeKeyOf(plane);
   useEffect(() => {
     useCutPreview.getState().setPlane(plane, box);
     return () => useCutPreview.getState().setPlane(null);
@@ -195,8 +201,8 @@ export function CutForm({ planes, box, scope, targets }: CutFormProps) {
     // The next cut starts at the centre of what this one leaves selected.
     edit({ position: null });
     const { pins, plane, scope, gap } = check.options;
-    if (pins) void runPinCut(plane, scope, gap, pins);
-    else void runCut(check.options);
+    if (pins) void runPinCut(plane, scope, gap, pins).then((made) => setRefused(made.refused));
+    else void runCut(check.options).then(setRefused);
   }
 
   /** Up / Down step the position by 1 mm, with Shift by 10, moving the preview. */
@@ -363,6 +369,11 @@ export function CutForm({ planes, box, scope, targets }: CutFormProps) {
             {check.problem}
           </p>
         ))}
+      {refused && (
+        <p className="dlg-error" role="alert">
+          {refused}
+        </p>
+      )}
     </ToolForm>
   );
 }

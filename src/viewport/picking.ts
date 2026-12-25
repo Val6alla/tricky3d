@@ -1,6 +1,6 @@
 import { probeClick } from "../analysis/session";
 import { cutPlaneClick } from "../cutPreview";
-import { isOutlineTool, outlineClick, outlineMove } from "../shape/outline";
+import { isOutlineTool, outlineClick, outlineMove, useOutline } from "../shape/outline";
 import type { Vector3 } from "three";
 import { isBooleanOpen, selectInList } from "../boolean/session";
 import { addCutPoint } from "../repair/cut/session";
@@ -67,7 +67,8 @@ export interface BoxSelector {
  *
  * Zoom to › Area and Point (the UI store's viewTool) come first in any mode: the next left drag draws the rectangle to
  * zoom into (`box.select` zooms), and the next left click on a part centres the view on the point hit. So does Arrange ›
- * Lay a face on the platform: the next left click on a part lays the face hit on the platform.
+ * Lay a face on the platform: the next left click on a part lays the face hit on the platform. A free cut's rectangle and
+ * circle take a left drag from anywhere, or two clicks.
  *
  * In Measure mode a left click on a part goes to the measurement in progress (`measure` says what was hit), and no
  * drag draws a rectangle. In label generation a left click places a label or selects one (src/label/session.ts
@@ -84,6 +85,8 @@ export function attachPicking(
   const presses = new Map<number, { x: number; y: number }>();
   /** A left press on empty space: a box once it moves past the click slop. */
   let drag: { pointer: number; x: number; y: number; drawing: boolean } | null = null;
+  /** A left press while a rectangle or a circle is drawn for a free cut; `first` when it set the first point. */
+  let shape: { pointer: number; first: boolean } | null = null;
   let brush: { pointer: number; x: number; y: number; moved: boolean; painted: boolean; last: number; mode: SelectMode } | null = null;
 
   // The gizmo's own pointerdown listener runs first, so it has already claimed the press.
@@ -96,6 +99,14 @@ export function attachPicking(
     if (e.button !== 0 || (IS_MAC && (e.altKey || e.ctrlKey))) return;
     if (useUi.getState().viewTool === "zoom-area") {
       drag = { pointer: e.pointerId, x: e.clientX, y: e.clientY, drawing: false };
+      return;
+    }
+    const { viewTool } = useUi.getState();
+    if (viewTool === "cut-rectangle" || viewTool === "cut-circle") {
+      shape = { pointer: e.pointerId, first: useOutline.getState().points.length === 0 };
+      if (shape.first) outlineClick(viewTool, e.clientX, e.clientY);
+      // Releasing outside the canvas still ends the shape.
+      canvas.setPointerCapture?.(e.pointerId);
       return;
     }
     if (useRepair.getState().busy) return;
@@ -137,6 +148,7 @@ export function attachPicking(
   };
   const onCancel = () => {
     presses.clear();
+    shape = null;
     brush = null;
     dropBox();
   };
@@ -168,6 +180,15 @@ export function attachPicking(
     }
     const press = presses.get(e.button);
     presses.delete(e.button);
+    if (e.button === 0 && shape) {
+      const { pointer, first } = shape;
+      const { viewTool } = useUi.getState();
+      shape = null;
+      const still = press && Math.hypot(e.clientX - press.x, e.clientY - press.y) < CLICK_SLOP;
+      // Let go where it was pressed, the first point waits for a second click.
+      if (e.pointerId === pointer && isOutlineTool(viewTool) && !(first && still)) outlineClick(viewTool, e.clientX, e.clientY);
+      return;
+    }
     if (!press || Math.hypot(e.clientX - press.x, e.clientY - press.y) >= CLICK_SLOP) return;
     const menu = e.button === 2 || (e.button === 0 && IS_MAC && e.ctrlKey);
     const viewTool = useUi.getState().viewTool;
@@ -231,7 +252,7 @@ export function attachPicking(
    */
   function boxStartsAt(e: PointerEvent): boolean {
     if (isBooleanOpen()) return useBoolean.getState().tool === "zoom-area";
-    // Drawing an outline or picking a plane: clicks only.
+    // Drawing an outline: its own clicks and drags.
     if (isOutlineTool(useUi.getState().viewTool)) return false;
     if (isMeasureOpen() || isLabelOpen() || isHollowOpen()) return false;
     if (isRepairing() && useRepair.getState().editTool !== null) return false;

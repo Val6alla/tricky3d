@@ -4,7 +4,7 @@
 
 use serde::Deserialize;
 
-use super::solid::{Keep, Solid, prism, round, sound_cut};
+use super::solid::{Keep, Solid, box_round, prism, refusal, round, sound_cut};
 use super::translate;
 use crate::mesh::{Mesh, bounds};
 use crate::repair::{Control, RepairError, RepairResult};
@@ -141,11 +141,19 @@ pub fn plate(part: &Mesh, s: &BasePlateSettings, control: &mut Control) -> Repai
     let mut made = if s.join {
         // Each try reaches in a little further, in case the part has a level face at that height.
         let tools = |turn: f64| make(floor + SINK + 0.31 * turn).into_iter().collect();
-        sound_cut(part, &Solid::new(part), tools, Keep::Union, true, control)?.map_err(|why| {
-            RepairError::Failed(format!(
-                "The plate could not be joined cleanly (the result was {why})."
-            ))
-        })?
+        match sound_cut(part, &Solid::new(part), tools, Keep::Union, true, control)? {
+            Ok(joined) => joined,
+            Err(why) => {
+                return Err(refusal(
+                    part,
+                    &box_round(&make(floor + 2.0 * SINK)),
+                    "The plate could not be joined cleanly",
+                    &why,
+                    "Change its thickness or margin a little.",
+                    control,
+                )?);
+            }
+        }
     } else {
         make(floor).ok_or_else(|| failed("It is too thin to stand on a plate."))?
     };

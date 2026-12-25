@@ -68,6 +68,7 @@ import { isOutOfDate, shownAnalysis, useAnalysis } from "../analysis/session";
 import { ANALYSIS_COLORS, PART_CLASS } from "../analysis/colors";
 import { placedPiece } from "../loose/carry";
 import { shownLoose, useLoose } from "../loose/pieces";
+import { isOutlineTool } from "../shape/outline";
 import { useLibrary } from "../library/store";
 import { useCollisions } from "../analysis/collisions";
 import { previewPart, slimAngle, useModify } from "../modify/session";
@@ -223,10 +224,13 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
     labels.beforeRender(camera, width, height);
     hollow.beforeRender(camera, width, height);
     const previewReach = planePreview.reach();
-    if (gizmoReach || previewReach) {
+    // An outline drawn past the parts can turn out of the scene with the view.
+    const outlineReach = outlineLayer.reach();
+    if (gizmoReach || previewReach || outlineReach) {
       clipSphere.copy(sceneSphere);
       if (gizmoReach) clipSphere.union(gizmoReach);
       if (previewReach) clipSphere.union(previewReach);
+      if (outlineReach) clipSphere.union(outlineReach);
       fitClipPlanes(camera, clipSphere, orbitDistance);
     }
     renderer.setViewport(0, 0, width, height);
@@ -406,11 +410,12 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
   /**
    * In repair mode the gizmo stays hidden: the store's selection is the repaired part, which only the repair changes.
    * In Boolean operations too: the parts stay where they are while the mode works on them. While an analysis is on
-   * show as well: its results are for the part where it stood.
+   * show as well: its results are for the part where it stood. And while a free cut's outline is drawn, or a drag that
+   * starts on the gizmo would move the part.
    */
   function syncGizmo(s: AppState) {
     const hidden =
-      repairingId() || booleanOpen() || measureOpen() || useLabel.getState().session !== null || analysisView() !== null || shownLoose() !== null || modifyOpen() || useHollow.getState().session !== null;
+      isOutlineTool(useUi.getState().viewTool) || repairingId() || booleanOpen() || measureOpen() || useLabel.getState().session !== null || analysisView() !== null || shownLoose() !== null || modifyOpen() || useHollow.getState().session !== null;
     gizmo.sync(hidden ? { ...s, selection: [] } : s);
   }
 
@@ -830,6 +835,12 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
   updateSceneBounds(initial);
   updateSelection(initial);
   syncGizmo(initial);
+  const unsubscribeOutline = useUi.subscribe((u, prev) => {
+    if (isOutlineTool(u.viewTool) !== isOutlineTool(prev.viewTool)) {
+      syncGizmo(useStore.getState());
+      requestRender();
+    }
+  });
   syncMeasure();
   syncLabels();
   controls.target.set(initial.platform[0] / 2, initial.platform[1] / 2, initial.platform[2] / 2);
@@ -958,6 +969,7 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
       boxOutline.remove();
       unwatchTheme();
       unsubscribeStore();
+      unsubscribeOutline();
       unsubscribeRepair();
       unsubscribeBoolean();
       unsubscribeMeasure();

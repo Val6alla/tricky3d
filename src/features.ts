@@ -113,7 +113,8 @@ import { openHollow } from "./hollow/session";
 import { applyManipulate, closeManipulate, invertParts, isManipulateOpen, openManipulate } from "./modify/session";
 import { openMirror, openShear } from "./modify/transforms";
 import { LODS, setLevelOfDetail } from "./lod/copies";
-import { dismissLoose, onLooseRow, removeLoose, repairLoose, toggleLoose } from "./loose/pieces";
+import { dismissLoose, keptWhileShown, onLooseRow, removeLoose, repairLoose, toggleLoose } from "./loose/pieces";
+import { OUTLINE_HINTS } from "./shape/outline";
 import { convertUnits, moveFrontLeft, startMatch } from "./arrange/fit";
 import { alignParts, layFlatAuto, openDuplicate, openMinBox, openOrient, startLayFlat } from "./arrange/session";
 import { openPack, PACK_METHODS, type PackMethod } from "./arrange/pack";
@@ -436,9 +437,9 @@ export const VIEW_TOOLS: Record<ViewTool, Tool> = {
   "zoom-point": { name: "Zoom to point", hint: "Click a point on a part: the view centres on it and turns around it from now on. Esc cancels." },
   "cut-points": { name: "Cut plane", hint: "Click three points on a part: the cut plane goes through them. Esc cancels." },
   "cut-face": { name: "Cut plane", hint: "Click a face of a part: the cut plane lies along it, at the distance you type. Esc cancels." },
-  "cut-polygon": { name: "Free cut", hint: "Click the corners of the outline. Click the first corner again or press Enter to close it. Esc cancels." },
-  "cut-rectangle": { name: "Free cut", hint: "Click one corner of the rectangle, then the opposite one. Esc cancels." },
-  "cut-circle": { name: "Free cut", hint: "Click the middle of the circle, then a point on its rim. Esc cancels." },
+  "cut-polygon": { name: "Free cut", hint: OUTLINE_HINTS["cut-polygon"] },
+  "cut-rectangle": { name: "Free cut", hint: OUTLINE_HINTS["cut-rectangle"] },
+  "cut-circle": { name: "Free cut", hint: OUTLINE_HINTS["cut-circle"] },
   "match-parallel": { name: "Match a part", hint: "Click a face of the part to move, then a face of the reference part: the faces turn the same way. Esc cancels." },
   "match-opposite": { name: "Match a part", hint: "Click a face of the part to move, then a face of the reference part: the faces turn to each other. Esc cancels." },
   "match-stack": { name: "Match a part", hint: "Click a face of the part to move, then a face of the reference part: the first lies on the second, point on point. Esc cancels." },
@@ -498,6 +499,7 @@ function renameSelection() {
 }
 
 function deleteSelection() {
+  if (keptWhileShown()) return;
   const locked = store().deleteParts(store().selection);
   if (locked > 0) toast(`${locked} locked part(s) were not deleted.`, "warn");
 }

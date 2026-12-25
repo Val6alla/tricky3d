@@ -40,7 +40,7 @@ import { useLabel } from "../label/store";
 import { KIND_LABELS, shapeText, type PlacedLabel } from "../label/types";
 import { lodText } from "../lod/copies";
 import { pieceText } from "../loose/carry";
-import { dismissLoose, loosePieces, toggleLoose, useLoose } from "../loose/pieces";
+import { dismissLoose, keptWhileShown, loosePieces, toggleLoose, useLoose } from "../loose/pieces";
 import { deleteMeasurement, isMeasureOpen, openMeasure, selectMeasurement } from "../measure/session";
 import { useMeasure } from "../measure/store";
 import { toolById } from "../measure/tools";
@@ -946,7 +946,7 @@ export function LooseRow({ part, piece, index, selected, tabbable, onFocus }: Lo
           // Not Delete part: the row is what has the focus.
           e.preventDefault();
           e.stopPropagation();
-          dismissLoose(part.id, index);
+          if (!keptWhileShown()) dismissLoose(part.id, index);
         }
       }}
     >

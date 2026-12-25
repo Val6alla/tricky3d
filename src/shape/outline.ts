@@ -1,9 +1,11 @@
 // The outline of a free cut, drawn in the view (viewport/outlineLayer.ts): a polygon click by click, a rectangle from
 // corner to corner, a circle from its middle to its rim. Kept as points in a plane square to the view as it was at the
-// first click, in mm, so it stays where it was drawn when the view turns. View state only: not undoable, not saved.
+// first click, in mm, through the middle of the parts to cut, so it stays where it was drawn when the view turns. View state only: not undoable, not saved.
 import { create } from "zustand";
-import { normalized } from "../clip";
+import { normalized, useClip } from "../clip";
+import { cutTargets } from "../ops/meshOps";
 import { useStore, type Vec3 } from "../store";
+import { groupBox } from "../transformTools";
 import { toast, useUi, type OutlineTool } from "../ui";
 import { viewport } from "../viewport/api";
 import type { Outline } from "./types";
@@ -61,6 +63,24 @@ export function drawOutline(tool: OutlineTool): void {
   useUi.getState().setViewTool(tool);
 }
 
+/** What to do in the view for each shape: the panel and the status bar say it. */
+export const OUTLINE_HINTS: Record<OutlineTool, string> = {
+  "cut-polygon": "Click the corners of the outline. Click the first corner again or press Enter to close it. Esc cancels.",
+  "cut-rectangle": "Drag from one corner of the rectangle to the opposite one, or click both. Esc cancels.",
+  "cut-circle": "Drag from the middle of the circle to its rim, or click both. Esc cancels.",
+};
+
+/**
+ * The point of a ray as deep in the view as the middle of the parts to cut (of all shown ones when there are none), so
+ * that the outline is drawn wherever they are: a ray starts at the camera, in front of all that is drawn.
+ */
+function atParts(origin: Vec3, n: Vec3): Vec3 {
+  const box = groupBox(cutTargets(useClip.getState().cutScope)) ?? groupBox(useStore.getState().parts.filter((p) => p.visible));
+  if (!box) return origin;
+  const deep = dot(minus(box.min.map((lo, k) => (lo + box.max[k]) / 2) as Vec3, origin), n);
+  return origin.map((c, k) => c + deep * n[k]) as Vec3;
+}
+
 /** The plane square to the view through the ray under a page point, `u` to the right and `v` down the screen. */
 function frameAt(x: number, y: number): Frame | null {
   const [here, right] = [viewport.rayAt(x, y), viewport.rayAt(x + 100, y)];
@@ -69,7 +89,7 @@ function frameAt(x: number, y: number): Frame | null {
   const across = minus(right.origin, here.origin);
   const u = normalized(minus(across, n.map((c) => c * dot(across, n)) as Vec3));
   if (!u) return null;
-  return { at: here.origin, u, v: [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]] };
+  return { at: atParts(here.origin, n), u, v: [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]] };
 }
 
 /** Where the ray under a page point meets the outline's plane. */
@@ -84,7 +104,7 @@ function pointAt({ at, u, v }: Frame, x: number, y: number): P2 | null {
   return [dot(d, u), dot(d, v)];
 }
 
-/** What two clicks make: a rectangle's corners, or a circle's round its middle `a` through `b`; null when flat. */
+/** What a drag or two clicks make: a rectangle's corners, or a circle's round its middle `a` through `b`; null when flat. */
 export function shapeOf(tool: OutlineTool, a: P2, b: P2): P2[] | null {
   if (tool === "cut-rectangle") return a[0] === b[0] || a[1] === b[1] ? null : [a, [b[0], a[1]], b, [a[0], b[1]]];
   const r = Math.hypot(b[0] - a[0], b[1] - a[1]);

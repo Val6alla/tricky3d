@@ -4,7 +4,7 @@
 
 use serde::Deserialize;
 
-use super::solid::{Keep, Solid, prism, try_cut};
+use super::solid::{Keep, Solid, box_round, prism, refusal, try_cut};
 use crate::mesh::Mesh;
 use crate::repair::exact::{self, P3, cross, dot, length, sub};
 use crate::repair::{Control, RepairError, RepairResult};
@@ -260,6 +260,7 @@ pub fn cut(
     // A little past the depth or short of it, and to the side, when the drawn place happens to lie
     // in the part's own faces.
     let mut last = String::new();
+    let mut around = crate::repair::bvh::EMPTY;
     for attempt in 0..4 {
         let nudge = attempt as f64 * 7.3e-4;
         let from = 0.25 * attempt as f64;
@@ -276,6 +277,7 @@ pub fn cut(
             last = "not filled".into();
             break;
         };
+        around = box_round([&hole]);
         let outside = try_cut(
             part,
             &solid,
@@ -310,10 +312,14 @@ pub fn cut(
             (Err(why), _) | (_, Err(why)) => last = why,
         }
     }
-    Err(RepairError::Failed(format!(
-        "The part could not be cut cleanly along this outline (the result was {last}). Move the \
-         outline a little and try again."
-    )))
+    Err(refusal(
+        part,
+        &around,
+        "The part could not be cut cleanly along this outline",
+        &last,
+        "Move the outline a little and try again.",
+        control,
+    )?)
 }
 
 #[cfg(test)]

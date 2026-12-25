@@ -44,6 +44,17 @@ export function shownLoose(): { part: Part; piece: LoosePiece } | null {
 /** Goes back to the view from before the first piece was shown; null while none is. */
 let restore: (() => void) | null = null;
 
+const WAY_BACK = "Press Esc first to go back to the part, or right-click the piece's row to remove the piece.";
+/** The status bar's words while a piece is on show. */
+export const SHOWING_LOOSE = "Showing a loose piece. Press Esc or click its row again to go back.";
+
+/** Delete with a piece on show would take the whole part, not the piece one looks at: true, and says so, when one is. */
+export function keptWhileShown(): boolean {
+  if (!shownLoose()) return false;
+  toast(WAY_BACK);
+  return true;
+}
+
 export function hideLoose(): void {
   if (useLoose.getState().shown) useLoose.setState({ shown: null });
   const back = restore;
@@ -51,7 +62,7 @@ export function hideLoose(): void {
   back?.();
 }
 
-/** Zooms to piece `index` of a part, colours it and fades the rest; again for the one on show goes back. */
+/** Selects the part, zooms to its piece `index`, colours it and fades the rest; again for the one on show goes back. */
 export function toggleLoose(partId: string, index: number): void {
   const part = parts().find((p) => p.id === partId);
   const piece = part && loosePieces(part)[index];
@@ -65,6 +76,7 @@ export function toggleLoose(partId: string, index: number): void {
   }
   restore ??= viewport.holdView();
   if (!part.visible) useStore.getState().setPartsVisible([partId], true);
+  useStore.getState().select([partId]);
   useLoose.setState({ shown: { partId, piece } });
   zoomToBox(placedPiece(piece, part.matrix).bounds);
 }
@@ -143,7 +155,7 @@ export async function settleAll(): Promise<void> {
   }
 }
 
-/** Keeps the pieces up to date with the parts, and stops showing one when it goes or a mode opens. Returns the stop. */
+/** Keeps the pieces up to date with the parts, and stops showing one when it goes, or a mode or a tool that cuts opens. Returns the stop. */
 export function startLoosePieces(): () => void {
   let running = false;
   const pump = async () => {
@@ -167,6 +179,13 @@ export function startLoosePieces(): () => void {
     useLoose.subscribe(check),
     ...[useRepair, useBoolean, useMeasure, useLabel, useLibrary, useHollow, useModify].map((mode) => (mode.subscribe as (f: typeof onMode) => () => void)(onMode)),
   ];
+  stops.push(
+    useUi.subscribe((s, prev) => {
+      const cuts = s.panelTool !== prev.panelTool && (s.panelTool === "cut" || s.panelTool === "free-cut");
+      const solids = s.dialog !== prev.dialog && (s.dialog?.kind === "perforation" || s.dialog?.kind === "base-plate");
+      if (cuts || solids) hideLoose();
+    }),
+  );
   void pump();
   return () => stops.forEach((stop) => stop());
 }

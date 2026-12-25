@@ -178,6 +178,7 @@ pub fn check(before: &Mesh, after: &Mesh, control: &mut Control) -> RepairResult
         0 | 1 => Vec::new(),
         _ => came_loose(&part, &result, &mut control.sub(0.95, 1.0))?,
     };
+    let hollow = filled_hollow(&single, &result, is.volume, control)?;
     let much = lost > MOST_SHARE * was.area
         || new > MOST_SHARE * is.area
         || places
@@ -188,10 +189,11 @@ pub fn check(before: &Mesh, after: &Mesh, control: &mut Control) -> RepairResult
         new,
         filled: total(Kind::Filled),
         torn: total(Kind::Torn),
-        volume: [was.volume, is.volume],
+        // The oriented copy may have lost the cavity in the same way.
+        volume: [hollow.as_ref().map_or(was.volume, |h| h.before), is.volume],
         area: [was.area, is.area],
         shells: [was.shells, is.shells],
-        alarming: much || !loose.is_empty(),
+        alarming: much || !loose.is_empty() || hollow.is_some(),
         loose,
         place_count: places.len(),
         summary: Vec::new(),
@@ -199,13 +201,87 @@ pub fn check(before: &Mesh, after: &Mesh, control: &mut Control) -> RepairResult
         codes,
     };
     shape.places.truncate(MOST_PLACES);
-    shape.summary = summary(&shape, much);
+    shape.summary = summary(&shape, much, hollow.as_ref());
     control.check()?;
     control.progress(1.0);
     Ok(shape)
 }
 
-fn summary(s: &Shape, much: bool) -> Vec<String> {
+/// What the repair put where the part was hollow.
+struct Hollow {
+    /// The part's volume as it came, mm³.
+    before: f64,
+    note: String,
+}
+
+/// Most triangles of a cavity that are looked at.
+const CAVITY_SAMPLES: usize = 60;
+
+/// Whether the result is solid where `part`, as it came and not turned in any way, has a cavity: a
+/// shell facing in, with air in front of its faces and material behind them. Or, for a part without
+/// holes, whether the result is bigger than the part, however that came.
+fn filled_hollow(
+    part: &Mesh,
+    result: &Surface,
+    after: f64,
+    control: &mut Control,
+) -> RepairResult<Option<Hollow>> {
+    let raw = Surface::new(part.clone());
+    let pieces = Pieces::new(&raw);
+    let before = mesh::stats(part).volume;
+    let enough = |x: f64, whole: f64| x > MOST_PLACE.min(MOST_SHARE * whole.abs());
+    let (mut filled, mut turned) = (0.0, 0.0);
+    for (list, &volume) in pieces.faces.iter().zip(&pieces.volume) {
+        control.check()?;
+        if volume >= 0.0 {
+            continue;
+        }
+        let (mut looked, mut hollow, mut solid) = (0, 0, 0);
+        for &t in list.iter().step_by(list.len().div_ceil(CAVITY_SAMPLES)) {
+            let [a, b, c] = exact::corners(part, t);
+            let n = exact::cross(sub(b, a), sub(c, a));
+            let long = exact::length(n);
+            if long == 0.0 {
+                continue;
+            }
+            looked += 1;
+            let mid = scale(add(a, add(b, c)), 1.0 / 3.0);
+            let [front, back] = [BESIDE, -BESIDE].map(|d| add(mid, scale(n, d / long)));
+            if raw.winding(front) == Some(0) && raw.winding(back) == Some(1) {
+                hollow += 1;
+                solid += usize::from(result.winding(front).is_some_and(|w| w > 0));
+            }
+        }
+        if 2 * hollow <= looked {
+            turned -= volume;
+        } else if 2 * solid > hollow {
+            filled -= volume;
+        }
+    }
+    if enough(filled, before) {
+        let note = format!("A hollow of {filled:.2} mm³ inside the part was filled.");
+        return Ok(Some(Hollow { before, note }));
+    }
+    // Every edge runs as often one way as the other: no holes, and the volume is a true one. Shells
+    // that were inside out count as they are meant.
+    let edges = Edges::new(part);
+    let whole = (0..edges.len() as u32).all(|e| {
+        let [low, _] = edges.ends(e);
+        let up = |&&s: &&u32| super::topology::side_ends(part, s).0 == low;
+        2 * edges.sides(e).iter().filter(up).count() == edges.sides(e).len()
+    });
+    let grown = after - (before + 2.0 * turned);
+    if whole && grown > MOST_PLACE && enough(grown, before) && grown > MOST_SHARE * before.abs() {
+        let note = format!(
+            "The part has {grown:.2} mm³ more material than before, though it had no holes: a hollow \
+             may have been filled."
+        );
+        return Ok(Some(Hollow { before, note }));
+    }
+    Ok(None)
+}
+
+fn summary(s: &Shape, much: bool, hollow: Option<&Hollow>) -> Vec<String> {
     let part = |x: f64, whole: f64, what: &str| {
         let share = 100.0 * x / whole.max(f64::MIN_POSITIVE);
         (x >= 0.005).then(|| format!("{x:.2} mm² {what} ({share:.2}%)"))
@@ -219,15 +295,17 @@ fn summary(s: &Shape, much: bool) -> Vec<String> {
     .into_iter()
     .flatten()
     .collect();
-    let first = if parts.is_empty() {
-        format!("The shape was kept: nothing moved more than {TOLERANCE} mm.")
-    } else if much {
-        format!(
-            "More changed than the damage explains: {}.",
-            parts.join(", ")
-        )
-    } else {
-        format!("The shape was kept, apart from {}.", parts.join(", "))
+    let first = match (hollow, much) {
+        (_, true) => {
+            let note = hollow.map_or(String::new(), |h| format!(" {}", h.note));
+            let changes = parts.join(", ");
+            format!("More changed than the damage explains: {changes}.{note}")
+        }
+        (Some(h), false) => h.note.clone(),
+        (None, false) if parts.is_empty() => {
+            format!("The shape was kept: nothing moved more than {TOLERANCE} mm.")
+        }
+        (None, false) => format!("The shape was kept, apart from {}.", parts.join(", ")),
     };
     let counted = if s.shells[0] > 1 {
         " counting each piece"
@@ -236,7 +314,7 @@ fn summary(s: &Shape, much: bool) -> Vec<String> {
     };
     // The panel shows the first line as the warning.
     let loose = loose_note(&s.loose);
-    let mut out = match (loose, much) {
+    let mut out = match (loose, much || hollow.is_some()) {
         (Some(note), true) => vec![format!("{note} {first}")],
         (Some(note), false) => vec![note, first],
         (None, _) => vec![first],
@@ -695,11 +773,14 @@ impl Surface {
     /// in front of it or just behind.
     fn touches_air(&self, p: P3, n: P3) -> bool {
         let [front, back] = [BESIDE, -BESIDE].map(|d| add(p, scale(n, d)));
-        let Some([lo, hi]) = self.tree.bounds() else {
-            return true;
-        };
         // What the short way from front to back crosses is what the two winding numbers differ by.
         let step = self.crossings(front, sub(back, front));
+        self.winding(front).is_none_or(|w| w == 0 || w == step)
+    }
+
+    /// How many times the surface goes round `p`; None when it is too torn there to tell.
+    fn winding(&self, front: P3) -> Option<i32> {
+        let [lo, hi] = self.tree.bounds()?;
         // Out through the nearest sides of the part's box, which crosses the fewest faces. A ray can
         // leave through a hole or graze an edge, so two have to agree.
         let mut ways: [(f64, usize, f64); 6] = std::array::from_fn(|i| {
@@ -721,10 +802,10 @@ impl Surface {
             let agreed = counts.contains(&count);
             counts.push(count);
             if agreed {
-                return count == 0 || count == step;
+                return Some(count);
             }
         }
-        true
+        None
     }
 
     /// The faces the way from `p` along `d` leaves through, less those it enters through.

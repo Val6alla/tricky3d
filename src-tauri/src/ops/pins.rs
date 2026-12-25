@@ -13,7 +13,7 @@ use serde::Deserialize;
 
 use super::cut::{Plane, cut as plane_cut};
 use super::perforation::walls_on;
-use super::solid::{Keep, Solid, basis, prism, round, try_cut};
+use super::solid::{Keep, Solid, basis, box_round, prism, refusal, round, try_cut};
 use crate::mesh::Mesh;
 use crate::repair::exact::{P3, add, cross, dot, length, scale, sub};
 use crate::repair::{Control, RepairError, RepairResult};
@@ -433,6 +433,7 @@ pub fn cut(
     };
     let solids = [Solid::new(pinned), Solid::new(holed)];
     let mut last = String::new();
+    let mut around = crate::repair::bvh::EMPTY;
     for attempt in 0..3 {
         let from = 0.3 + 0.23 * attempt as f64;
         // Pins and holes turn together, or their flat sides would not face each other.
@@ -452,6 +453,7 @@ pub fn cut(
         let (Some(pins), Some(holes)) = (tools(false), tools(true)) else {
             break;
         };
+        around = box_round(pins.iter().chain(&holes));
         let one = try_cut(
             pinned,
             &solids[0],
@@ -482,10 +484,14 @@ pub fn cut(
             (Err(why), _) | (_, Err(why)) => last = why,
         }
     }
-    Err(RepairError::Failed(format!(
-        "The pins could not be joined cleanly (the result was {last}). Move the plane a little or \
-         change the pins' size."
-    )))
+    Err(refusal(
+        part,
+        &around,
+        "The pins could not be joined cleanly",
+        &last,
+        "Move the plane a little or change the pins' size.",
+        control,
+    )?)
 }
 
 #[cfg(test)]

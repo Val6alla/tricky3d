@@ -182,3 +182,38 @@ pub fn hull(rings: usize, segments: usize, wall: f64) -> Mesh {
     }
     tricky3d_lib::ops::concat(&[&ellipsoid(half, rings, segments), &cavity]).unwrap()
 }
+
+/// The mesh turned inside out.
+pub fn inside_out(mut mesh: Mesh) -> Mesh {
+    for t in mesh.indices.as_chunks_mut::<3>().0 {
+        t.swap(1, 2);
+    }
+    mesh
+}
+
+/// What one of the built-in repairs (`defaults::SIMPLE_ID` and so on) makes of `mesh`.
+pub fn repaired(mesh: &Mesh, script: &str) -> Mesh {
+    use tricky3d_lib::repair::{defaults, run_script, scripts};
+    let script = defaults::builtin_scripts()
+        .into_iter()
+        .find(|s| s.id == script)
+        .unwrap();
+    let actions: Vec<_> = (script.actions.iter())
+        .map(|s| {
+            let label = defaults::label_of(s.action).to_string();
+            (scripts::parse_action(s).unwrap(), label)
+        })
+        .collect();
+    let never = std::sync::atomic::AtomicBool::new(false);
+    run_script(&actions, mesh, &[], &never, |_, _| {}, |_, _| {}, |_, _| {})
+        .unwrap()
+        .mesh
+}
+
+/// Two posts on the deck of `hull` with one upright edge in common, reaching into its wall.
+pub fn posts() -> [Mesh; 2] {
+    [
+        make_box([10.0, 0.0, 10.9], [12.0, 2.0, 17.0]),
+        make_box([12.0, 2.0, 10.9], [14.0, 4.0, 17.0]),
+    ]
+}

@@ -1,7 +1,8 @@
 import { closeAnalysisView, isAnalysisOpen } from "./analysis/session";
 import { deleteSelectedHole, isHollowOpen, selectHole, useHollow } from "./hollow/session";
 import { useEffect } from "react";
-import { finishPolygon } from "./shape/outline";
+import { clearOutline, finishPolygon, useOutline } from "./shape/outline";
+import { hideLoose, keptWhileShown, shownLoose } from "./loose/pieces";
 import { IS_MAC, blockedReason, featureById, runFeature } from "./features";
 import { isMenuOpen } from "./menus/Menu";
 import { dropPending } from "./measure/session";
@@ -228,10 +229,17 @@ function onKeyDown(e: KeyboardEvent) {
   // Dialogs and open menus (the context menu included) handle their own keys (Esc closes them).
   if (useUi.getState().dialog !== null || isMenuOpen()) return;
 
-  // Esc first drops a Zoom to tool still waiting for its drag or click, then a measurement half made.
+  // Esc first goes back from a loose piece on show, and leaves everything else as it is.
+  if (e.key === "Escape" && !isTextEntry(e.target) && shownLoose()) {
+    e.preventDefault();
+    hideLoose();
+    return;
+  }
+  // Then it drops a Zoom to tool still waiting for its drag or click, then a measurement half made.
   if (e.key === "Escape" && useUi.getState().viewTool !== null) {
     e.preventDefault();
     useUi.getState().setViewTool(null);
+    if (!useOutline.getState().done) clearOutline();
     return;
   }
   if (e.key === "Enter" && !isTextEntry(e.target) && finishPolygon()) {
@@ -263,6 +271,10 @@ function onKeyDown(e: KeyboardEvent) {
   if (!action || controlKeepsKey(e, action)) return;
   if (e.repeat && !REPEATS.test(action)) return;
   const store = useStore.getState();
+  if (action === "context.delete" && keptWhileShown()) {
+    e.preventDefault();
+    return;
+  }
   if (action === "context.delete" && store.selection.length === 0) return;
   // Likewise Del, = and - in repair mode do nothing while no triangle is selected.
   const feature = featureById(action);

@@ -6,8 +6,9 @@ import type { CutScope } from "../clip";
 import { multiply, translationMatrix } from "../matrix";
 import { partBounds } from "../mesh";
 import { primeMeshCaches } from "../meshCache";
-import { commit, CUT_WORDS, cutName, leftOutMessage, noCutMessage, scopeTargets, targetProblem, unitCutPlane, type Plan } from "../ops/meshOps";
+import { commit, CUT_WORDS, cutDoneMessage, cutName, leftOutMessage, noCutMessage, scopeTargets, targetProblem, unitCutPlane, type Plan } from "../ops/meshOps";
 import type { CutPlane } from "../ops/types";
+import { CANCELLED } from "../repair/ipc";
 import { useStore, type Part } from "../store";
 import { toast, useUi } from "../ui";
 import { runShape, type ShapeResult } from "./ipc";
@@ -27,46 +28,70 @@ export function notesText(parts: readonly Pick<Part, "name">[], results: readonl
   return [...said].map(([text, names]) => `${names.slice(0, NAMED).join(", ")}${names.length > NAMED ? ` and ${names.length - NAMED} more` : ""}: ${text}`).join("\n");
 }
 
+const partMeshes = (inputs: readonly Part[]) => inputs.map(({ name, mesh, matrix }) => ({ name, mesh, matrix }));
+
 /** Runs `tool` on `inputs`; null when it was cancelled, failed (said in a toast) or the parts changed meanwhile. */
 export function shapeJob(label: string, tool: ShapeTool, inputs: readonly Part[]): Promise<ShapeResult[] | null> {
-  return busyJob(label, inputs, (job, onProgress) => runShape(inputs.map(({ name, mesh, matrix }) => ({ name, mesh, matrix })), tool, job, onProgress));
+  return busyJob(label, inputs, (job, onProgress) => runShape(partMeshes(inputs), tool, job, onProgress));
 }
 
-/** Cuts each part of the scope with `tool`: its two pieces take its place, all as one undo step `label`. */
-async function runCutTool(label: string, tool: ShapeTool, scope: CutScope, missed: string): Promise<boolean> {
-  if (refusedNow(label)) return false;
+/** What became of a cut: whether it cut a part, and when it did not, why (null when it was cancelled or could not start). */
+export interface CutOutcome {
+  cut: boolean;
+  refused: string | null;
+}
+
+const NOT_CUT: CutOutcome = { cut: false, refused: null };
+
+/**
+ * Cuts each part of the scope with `tool`: its two pieces take its place, all as one undo step `label`, and are
+ * selected, or with `insideOnly` just the piece from inside the outline, so that it stands out.
+ */
+async function runCutTool(label: string, tool: ShapeTool, scope: CutScope, missed: string, insideOnly = false): Promise<CutOutcome> {
+  if (refusedNow(label)) return NOT_CUT;
   const t = scopeTargets(useStore.getState(), scope);
   const problem = targetProblem(t, CUT_WORDS, scope);
   if (problem) {
     toast(problem.message, problem.kind);
-    return false;
+    return NOT_CUT;
   }
-  const results = await shapeJob(label, tool, t.parts);
-  if (!results) return false;
+  // A setting Rust refuses, such as an outline that crosses itself, fails the whole run.
+  let failed: string | null = null;
+  const results = await busyJob(label, t.parts, (job, onProgress) =>
+    runShape(partMeshes(t.parts), tool, job, onProgress).catch((err: unknown) => {
+      if (typeof err === "string" && err !== CANCELLED) failed = err;
+      throw err;
+    }),
+  );
+  if (!results) return { cut: false, refused: failed };
   const plan: Plan = { groups: [] };
   t.parts.forEach((p, i) => {
     const { pieces } = results[i];
-    if (pieces.length > 0) plan.groups.push({ removeIds: [p.id], made: pieces.map(({ side, result }) => ({ name: cutName(p.name, side === "above" ? "above" : "below"), result })) });
+    if (pieces.length > 0) plan.groups.push({ removeIds: [p.id], made: pieces.map(({ side, result }) => ({ name: cutName(p.name, side === "above" ? "above" : "below"), result, unselected: insideOnly && side !== "above" })) });
   });
-  if (plan.groups.length > 0) commit(plan, t.parts, label);
+  const cut = plan.groups.length > 0;
+  if (cut) {
+    commit(plan, t.parts, label);
+    toast(cutDoneMessage(plan));
+  }
   const notes = [notesText(t.parts, results), leftOutMessage(t, CUT_WORDS.past)].filter(Boolean).join("\n");
   if (notes) toast(notes, "warn");
-  else if (plan.groups.length === 0) toast(missed);
-  return plan.groups.length > 0;
+  else if (!cut) toast(missed);
+  return { cut, refused: cut ? null : notes || missed };
 }
 
 /** Plane cut with Pins and holes on. */
-export function runPinCut(plane: CutPlane, scope: CutScope, gap: number, pins: PinSettings): Promise<boolean> {
+export function runPinCut(plane: CutPlane, scope: CutScope, gap: number, pins: PinSettings): Promise<CutOutcome> {
   const unit = unitCutPlane(plane);
   if (!unit) {
     toast("The cut plane is not valid. Pick a clip plane or enter a position.", "error");
-    return Promise.resolve(false);
+    return Promise.resolve(NOT_CUT);
   }
   return runCutTool("Cut with pins", { type: "pins", ...unit, gap, pins }, scope, noCutMessage(scope));
 }
 
-export function runFreeCut(settings: FreeCutSettings, scope: CutScope): Promise<boolean> {
-  return runCutTool("Free cut", { type: "free-cut", ...settings }, scope, "The outline does not cut any of the parts in two.");
+export function runFreeCut(settings: FreeCutSettings, scope: CutScope): Promise<CutOutcome> {
+  return runCutTool("Free cut", { type: "free-cut", ...settings }, scope, "The outline does not cut any of the parts in two.", true);
 }
 
 /** Opens the tool's window for the selected parts, or says why not. */

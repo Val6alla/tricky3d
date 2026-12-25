@@ -3,12 +3,13 @@
 import { useEffect, useState } from "react";
 import { useClip } from "../clip";
 import { cutTargets } from "../ops/meshOps";
-import { clearOutline, closeOutline, drawOutline, openOutline, useOutline } from "../shape/outline";
+import { clearOutline, closeOutline, drawOutline, isOutlineTool, openOutline, OUTLINE_HINTS, useOutline } from "../shape/outline";
 import { runFreeCut } from "../shape/session";
 import type { FreeCutSettings, Outline } from "../shape/types";
 import { useStore } from "../store";
 import { useUi, type OutlineTool } from "../ui";
 import { NumberRow, Section, SelectRow, within } from "./fields";
+import { useRefusal } from "./refusal";
 import { ToolForm } from "./ToolForm";
 
 const SHAPES: { tool: OutlineTool; label: string }[] = [
@@ -40,8 +41,9 @@ export function FreeCutPanel() {
   const viewTool = useUi((s) => s.viewTool);
   const scope = useClip((s) => s.cutScope);
   // Re-renders with the parts; cutTargets reads the store itself.
-  useStore((s) => s.parts);
-  useStore((s) => s.selection);
+  const parts = useStore((s) => s.parts);
+  const selection = useStore((s) => s.selection);
+  const [refused, setRefused] = useRefusal(points, fields, scope, parts, selection);
   const check = checkFreeCut(fields, frame && done ? { ...frame, outline: points } : null, cutTargets(scope).length);
   const edit = (patch: Partial<FreeCutFields>) => setFields((f) => ({ ...f, ...patch }));
 
@@ -51,7 +53,10 @@ export function FreeCutPanel() {
   }, []);
 
   async function execute() {
-    if ("settings" in check && (await runFreeCut(check.settings, scope))) clearOutline();
+    if (!("settings" in check)) return;
+    const { cut, refused } = await runFreeCut(check.settings, scope);
+    setRefused(refused);
+    if (cut) clearOutline();
   }
 
   const bad = "bad" in check ? check.bad : undefined;
@@ -68,6 +73,11 @@ export function FreeCutPanel() {
             Clear
           </button>
         </div>
+        {isOutlineTool(viewTool) && (
+          <p className="dlg-note" role="status">
+            {OUTLINE_HINTS[viewTool]}
+          </p>
+        )}
         <p className="dlg-note">The cut goes the way you look, so turn the view first. The view has no perspective while this tab is open.</p>
       </Section>
       <SelectRow label="Cut" value={fields.through ? "through" : "depth"} options={[["through", "Straight through"], ["depth", "To a depth"]]} onChange={(v) => edit({ through: v === "through" })} />
@@ -77,6 +87,11 @@ export function FreeCutPanel() {
       {"problem" in check && (
         <p className={bad ? "dlg-error" : "dlg-note"} role={bad ? "alert" : "status"}>
           {check.problem}
+        </p>
+      )}
+      {refused && (
+        <p className="dlg-error" role="alert">
+          {refused}
         </p>
       )}
     </ToolForm>

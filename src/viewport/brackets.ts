@@ -13,11 +13,28 @@ export interface Brackets extends SceneLayer {
 }
 
 /** Line width in CSS pixels, the same on every display density. */
-const LINE_WIDTH = 2;
+export const LINE_WIDTH = 2;
 /** Width of the outline drawn under each line: 1 CSS px on each side. */
-const HALO_WIDTH = LINE_WIDTH + 2;
+export const HALO_WIDTH = LINE_WIDTH + 2;
 /** After parts, transparent parts and the platform; the gizmo (drawn last) still sits on top. */
 const RENDER_ORDER = 10;
+
+/** One pass over the segments of `geometry`: `width` CSS px, over everything, drawn after lower `order`s. */
+export function lineOnTop(geometry: LineSegmentsGeometry, width: number, order: number) {
+  const drawingBuffer = new Vector2();
+  const material = new LineMaterial({ linewidth: width, depthTest: false, depthWrite: false, transparent: true });
+  const lines = new LineSegments2(geometry, material);
+  lines.renderOrder = order;
+  // The buffer changes in place without new bounds, so culling could hide the lines.
+  lines.frustumCulled = false;
+  lines.raycast = () => {};
+  // LineMaterial widths are in units of `resolution`; drawing-buffer pixels times the ratio keeps CSS px.
+  lines.onBeforeRender = (renderer) => {
+    material.resolution.copy(renderer.getDrawingBufferSize(drawingBuffer));
+    material.linewidth = width * renderer.getPixelRatio();
+  };
+  return { lines, material };
+}
 
 /**
  * Orange corner brackets around the selection's combined box. Drawn without depth test so parts
@@ -28,26 +45,8 @@ const RENDER_ORDER = 10;
 export function createBrackets(theme: VpTheme): Brackets {
   const geometry = new LineSegmentsGeometry().setPositions(new Float32Array(BRACKET_FLOATS));
   const buffer = (geometry.getAttribute("instanceStart") as InterleavedBufferAttribute).data;
-  const drawingBuffer = new Vector2();
-
-  /** One pass over the shared segments: `width` CSS px, drawn after lower `order`s. */
-  function pass(width: number, order: number) {
-    const material = new LineMaterial({ linewidth: width, depthTest: false, depthWrite: false, transparent: true });
-    const lines = new LineSegments2(geometry, material);
-    lines.renderOrder = order;
-    // The buffer changes in place without new bounds, so culling could hide the brackets.
-    lines.frustumCulled = false;
-    lines.raycast = () => {};
-    // LineMaterial widths are in units of `resolution`; drawing-buffer pixels times the ratio keeps CSS px.
-    lines.onBeforeRender = (renderer) => {
-      material.resolution.copy(renderer.getDrawingBufferSize(drawingBuffer));
-      material.linewidth = width * renderer.getPixelRatio();
-    };
-    return { lines, material };
-  }
-
-  const halo = pass(HALO_WIDTH, RENDER_ORDER);
-  const line = pass(LINE_WIDTH, RENDER_ORDER + 1);
+  const halo = lineOnTop(geometry, HALO_WIDTH, RENDER_ORDER);
+  const line = lineOnTop(geometry, LINE_WIDTH, RENDER_ORDER + 1);
 
   const group = new Group();
   group.add(halo.lines, line.lines);

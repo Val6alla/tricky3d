@@ -2,9 +2,12 @@
 //! holes, free cuts, perforation. The part's triangles near the tools and the tools' own go through
 //! the exact arrangement of Wrap part surface (src/repair/arrangement.rs); each patch of it is kept or
 //! dropped by which side of the other solid it lies on, and the rest of the part stays as it was.
+//! Each body of a part (`shells::split_bodies`) is cut on its own, so bodies that touch or overlap
+//! stay as they are and never have to be untangled.
 //! Tools should not have faces lying in the part's own: callers place them so.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::OnceLock;
 
 use rayon::prelude::*;
 
@@ -13,6 +16,8 @@ use crate::mesh::{Mesh, weld_indexed};
 use crate::repair::arrangement::{self, Arrangement};
 use crate::repair::bvh::{self, Aabb, Bvh};
 use crate::repair::exact::{self, P3, add, cross, dot, length, scale, sub};
+use crate::repair::levelset::segment_hit;
+use crate::repair::split_edges::split_non_manifold;
 use crate::repair::wrap::{join, mend_on_grid, root};
 use crate::repair::{Control, RepairError, RepairResult, tritri};
 
@@ -114,7 +119,7 @@ pub(crate) fn winding(points: &[P3], tris: &[[u32; 3]], tree: &Bvh, p: P3, reach
         let mut w = 0;
         tree.segment(p, end, |t| {
             let [a, b, c] = tris[t as usize].map(|v| points[v as usize]);
-            if crate::repair::levelset::segment_hit(p, dir, a, b, c).is_some() {
+            if segment_hit(p, dir, a, b, c).is_some() {
                 w += if dot(cross(sub(b, a), sub(c, a)), dir) > 0.0 {
                     1
                 } else {
@@ -137,6 +142,8 @@ pub struct Solid {
     pub(crate) tris: Vec<[u32; 3]>,
     pub(crate) tree: Bvh,
     reach: f64,
+    /// The part's bodies (`shells::split_bodies`), found when a cut first asks for them.
+    bodies: OnceLock<Vec<(Mesh, Solid)>>,
 }
 
 impl Solid {
@@ -154,7 +161,94 @@ impl Solid {
             tris,
             tree,
             reach,
+            bodies: OnceLock::new(),
         }
+    }
+
+    /// The bodies of `part`, which this solid was made from; empty when it is one body, or when a
+    /// cavity lies in no single body.
+    fn bodies(&self, part: &Mesh) -> &[(Mesh, Solid)] {
+        self.bodies.get_or_init(|| {
+            let bodies = super::shells::split_bodies(part);
+            if bodies.len() < 2 || bodies.iter().any(|b| super::signed_volume(b) < 0.0) {
+                return Vec::new();
+            }
+            bodies
+                .into_par_iter()
+                .map(|b| {
+                    let s = Solid::new(&b);
+                    (b, s)
+                })
+                .collect()
+        })
+    }
+
+    /// The box both lie in; None when their boxes are apart.
+    fn shared_box(&self, other: &Solid) -> Option<Aabb> {
+        let (a, b) = (self.tree.bounds()?, other.tree.bounds()?);
+        bvh::overlap(&a, &b).then(|| {
+            [
+                [0, 1, 2].map(|k| a[0][k].max(b[0][k])),
+                [0, 1, 2].map(|k| a[1][k].min(b[1][k])),
+            ]
+        })
+    }
+
+    /// The triangles that reach into `boxed`.
+    fn within(&self, boxed: &Aabb) -> Vec<u32> {
+        let mut found = Vec::new();
+        self.tree.query(boxed, |t| found.push(t));
+        found
+    }
+
+    /// True when the surfaces cross: an edge of one runs through a triangle of the other.
+    fn crosses(&self, other: &Solid) -> bool {
+        let Some(shared) = self.shared_box(other) else {
+            return false;
+        };
+        let through = |a: &Solid, b: &Solid| {
+            a.within(&shared).into_par_iter().any(|t| {
+                let c = a.tris[t as usize].map(|v| a.points[v as usize]);
+                (0..3).any(|k| {
+                    let (p, q) = (c[k], c[(k + 1) % 3]);
+                    let mut hit = false;
+                    b.tree.segment(p, q, |f| {
+                        let [x, y, z] = b.tris[f as usize].map(|v| b.points[v as usize]);
+                        hit = hit || segment_hit(p, sub(q, p), x, y, z).is_some();
+                    });
+                    hit
+                })
+            })
+        };
+        through(self, other) || through(other, self)
+    }
+
+    /// True when one lies inside the other, as far as its first point tells.
+    fn holds_or_lies_in(&self, other: &Solid) -> bool {
+        let first = |s: &Solid| s.tris.first().map(|t| s.points[t[0] as usize]);
+        self.shared_box(other).is_some()
+            && (first(other).is_some_and(|p| self.inside(p))
+                || first(self).is_some_and(|p| other.inside(p)))
+    }
+
+    /// True when a cut with the closed solid `tool` can change this one.
+    fn meets(&self, tool: &Solid) -> bool {
+        self.crosses(tool) || self.holds_or_lies_in(tool)
+    }
+
+    /// True when they share no point at all, not even a corner, and neither lies in the other.
+    fn apart_from(&self, other: &Solid) -> bool {
+        let Some(shared) = self.shared_box(other) else {
+            return true;
+        };
+        let corners = |s: &Solid| -> HashSet<[u64; 3]> {
+            s.within(&shared)
+                .into_iter()
+                .flat_map(|t| s.tris[t as usize])
+                .map(|v| s.points[v as usize].map(|x| (x + 0.0).to_bits()))
+                .collect()
+        };
+        corners(self).is_disjoint(&corners(other)) && !self.meets(other)
     }
 
     pub fn inside(&self, p: P3) -> bool {
@@ -245,7 +339,7 @@ pub(crate) fn cut(
     // wall faces into the hole).
     let mut positions: Vec<f32> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
-    let mut local_of = std::collections::HashMap::new();
+    let mut local_of = HashMap::new();
     let mut part_of: Vec<u32> = Vec::new();
     for &t in &patch {
         for &v in &part.indices[3 * t as usize..3 * t as usize + 3] {
@@ -257,7 +351,6 @@ pub(crate) fn cut(
             indices.push(id);
         }
     }
-    let patch_vertices = part_of.len() as u32;
     let patch_triangles = patch.len();
     for tool in tools {
         let base = (positions.len() / 3) as u32;
@@ -271,9 +364,19 @@ pub(crate) fn cut(
             });
         }
     }
-    // Welding numbers points in the order the triangles first use them: the patch's come first, as
-    // above, so a local point below `patch_vertices` is the part's point `part_of[id]`.
     let local = weld_indexed(&positions, &indices).map_err(RepairError::Failed)?;
+    // Welding makes points at one position one point, where pieces of the part touch too, so the
+    // part's points are found again by position.
+    let bits = |p: &[f32]| [0, 1, 2].map(|k| (p[k] + 0.0).to_bits());
+    let mut at_place: HashMap<[u32; 3], u32> = HashMap::new();
+    for &v in &part_of {
+        at_place
+            .entry(bits(&part.positions[3 * v as usize..]))
+            .or_insert(v);
+    }
+    let part_of: Vec<Option<u32>> = (0..local.vertex_count())
+        .map(|i| at_place.get(&bits(&local.positions[3 * i..])).copied())
+        .collect();
     let arr = match arrangement::build(&local, &mut control.sub(0.0, 0.7))? {
         Ok(arr) => arr,
         Err(why) => {
@@ -320,8 +423,11 @@ pub(crate) fn cut(
     let first_new = out_indices.len() / 3;
     let mut id_of: Vec<u32> = vec![u32::MAX; arr.point_count()];
     let mut map = |id: u32, out_positions: &mut Vec<f32>| -> u32 {
-        if whole && id < patch_vertices && (id as usize) < arr.vertex_count {
-            return part_of[id as usize];
+        if whole
+            && (id as usize) < arr.vertex_count
+            && let Some(v) = part_of[id as usize]
+        {
+            return v;
         }
         if id_of[id as usize] == u32::MAX {
             id_of[id as usize] = (out_positions.len() / 3) as u32;
@@ -349,8 +455,18 @@ pub(crate) fn cut(
         }
         mesh = super::compact(&joined.positions, indices);
     }
+    mesh = touching_apart(mesh, &mut control.sub(0.95, 1.0))?;
     control.progress(1.0);
     Ok(Ok(Cut { mesh, first_new }))
+}
+
+/// Pieces that only touch each other, joined there because their points lie at one position, each with
+/// points of its own again, as Wrap part surface leaves them. The triangles keep their order.
+fn touching_apart(mesh: Mesh, control: &mut Control) -> RepairResult<Mesh> {
+    if crate::mesh::stats(&mesh).non_manifold_edges == 0 {
+        return Ok(mesh);
+    }
+    Ok(split_non_manifold(&mesh, &[], control)?.mesh)
 }
 
 /// mm: the step of the grid that crossings beside a cut are mended on. A point moves by a few steps at
@@ -383,8 +499,132 @@ fn mend_rounding(made: &Cut, control: &mut Control) -> RepairResult<Cut> {
     })
 }
 
-/// One cut, checked: closed, oriented and free of new crossings, or what is wrong with it.
+/// `part` cut by `tools` as `cut` does it, but each body on its own, each result checked
+/// (`try_body`) and all of them put side by side again. Bodies the tools do not meet stay triangle
+/// for triangle. Or what is wrong with the result.
 pub(crate) fn try_cut(
+    part: &Mesh,
+    part_solid: &Solid,
+    tools: &[Mesh],
+    keep: Keep,
+    whole: bool,
+    control: &mut Control,
+) -> RepairResult<Result<Mesh, String>> {
+    let bodies = part_solid.bodies(part);
+    if bodies.is_empty() {
+        return try_body(part, part_solid, tools, keep, whole, control);
+    }
+    control.check()?;
+    let solids: Vec<Solid> = tools.par_iter().map(Solid::new).collect();
+    // The tools each body meets.
+    let met: Vec<Vec<usize>> = bodies
+        .par_iter()
+        .map(|(_, body)| {
+            (0..tools.len())
+                .filter(|&t| body.meets(&solids[t]))
+                .collect()
+        })
+        .collect();
+    control.check()?;
+    if keep == Keep::Union {
+        return grow_together(bodies, tools, &met, whole, control);
+    }
+    let mut made: Vec<Mesh> = Vec::new();
+    let mut control = control.sub(0.05, 1.0);
+    let cut_ones = met.iter().filter(|m| !m.is_empty()).count().max(1) as f64;
+    let mut done = 0.0;
+    for ((body, solid), met) in bodies.iter().zip(&met) {
+        if met.is_empty() {
+            if keep == Keep::Difference && whole {
+                made.push(body.clone());
+            }
+            continue;
+        }
+        let own: Vec<Mesh> = met.iter().map(|&t| tools[t].clone()).collect();
+        let mut one = control.sub(done / cut_ones, (done + 1.0) / cut_ones);
+        match try_body(body, solid, &own, keep, whole, &mut one)? {
+            Ok(mesh) => made.push(mesh),
+            Err(why) => return Ok(Err(why)),
+        }
+        done += 1.0;
+    }
+    super::concat(&made.iter().collect::<Vec<_>>())
+        .map(Ok)
+        .map_err(RepairError::Failed)
+}
+
+/// The bodies and the tools as one: every tool grows together with the bodies it meets, as far as those
+/// are apart from each other. A body that touches one of them stays a shell of its own, as it was, and
+/// the tool runs into it.
+fn grow_together(
+    bodies: &[(Mesh, Solid)],
+    tools: &[Mesh],
+    met: &[Vec<usize>],
+    whole: bool,
+    control: &mut Control,
+) -> RepairResult<Result<Mesh, String>> {
+    // Tools with the bodies they grow together with; a body is in one group at most.
+    let mut groups: Vec<(Vec<usize>, Vec<usize>)> = Vec::new();
+    for t in 0..tools.len() {
+        control.check()?;
+        let mut group: (Vec<usize>, Vec<usize>) = (vec![t], Vec::new());
+        for b in (0..bodies.len()).filter(|&b| met[b].contains(&t)) {
+            if group.1.contains(&b) {
+                continue;
+            }
+            // The body comes with all that has grown on it already.
+            let old = groups.iter().position(|g| g.1.contains(&b));
+            let with: &[usize] = old.map_or(std::slice::from_ref(&b), |i| &groups[i].1);
+            let apart = with
+                .iter()
+                .all(|&x| (group.1.iter()).all(|&y| bodies[x].1.apart_from(&bodies[y].1)));
+            if !apart {
+                continue;
+            }
+            match old.map(|i| groups.swap_remove(i)) {
+                Some((tools, with)) => {
+                    group.0.extend(tools);
+                    group.1.extend(with);
+                }
+                None => group.1.push(b),
+            }
+        }
+        groups.push(group);
+    }
+    let mut made: Vec<Mesh> = Vec::new();
+    let count = groups.len() as f64;
+    for (i, (with_tools, with)) in groups.iter().enumerate() {
+        let own_tools: Vec<Mesh> = with_tools.iter().map(|&t| tools[t].clone()).collect();
+        if with.is_empty() {
+            made.extend(own_tools);
+            continue;
+        }
+        let own = super::concat(&with.iter().map(|&b| &bodies[b].0).collect::<Vec<_>>())
+            .map_err(RepairError::Failed)?;
+        let mut one = control.sub(i as f64 / count, (i + 1) as f64 / count);
+        match try_body(
+            &own,
+            &Solid::new(&own),
+            &own_tools,
+            Keep::Union,
+            whole,
+            &mut one,
+        )? {
+            Ok(mesh) => made.push(mesh),
+            Err(why) => return Ok(Err(why)),
+        }
+    }
+    let grown: HashSet<usize> = groups.iter().flat_map(|g| g.1.iter().copied()).collect();
+    let rest = (0..bodies.len())
+        .filter(|b| !grown.contains(b))
+        .map(|b| &bodies[b].0);
+    super::concat(&made.iter().chain(rest).collect::<Vec<_>>())
+        .map(Ok)
+        .map_err(RepairError::Failed)
+}
+
+/// One cut, checked: closed, oriented and free of new crossings, or what is wrong with it.
+fn try_body(
     part: &Mesh,
     part_solid: &Solid,
     tools: &[Mesh],
@@ -412,7 +652,8 @@ pub(crate) fn try_cut(
         return Ok(Ok(made.mesh));
     }
     if checked.closed && checked.oriented {
-        let mended = mend_rounding(&made, &mut control.sub(0.8, 0.9))?;
+        let mut mended = mend_rounding(&made, &mut control.sub(0.8, 0.9))?;
+        mended.mesh = touching_apart(mended.mesh, &mut control.sub(0.9, 0.9))?;
         checked = super::shell::verify(&mended.mesh, mended.first_new, &mut control.sub(0.9, 1.0))?;
         if checked.closed && checked.oriented && checked.new_crossings == 0 {
             return Ok(Ok(mended.mesh));
@@ -457,4 +698,63 @@ pub(crate) fn sound_cut(
         }
     }
     Ok(Err(last))
+}
+
+/// What to say when a cut was refused with `why`: `what` could not be done, for the part's own surface
+/// when a body of it crosses itself where the tools (in the box `at`) are, else with `advice`.
+pub(crate) fn refusal(
+    part: &Mesh,
+    at: &Aabb,
+    what: &str,
+    why: &str,
+    advice: &str,
+    control: &mut Control,
+) -> RepairResult<RepairError> {
+    let mut own = Vec::new();
+    for body in super::shells::split_bodies(part) {
+        control.check()?;
+        // The triangles the tools take part in, first, and those they can cross.
+        let boxes = bvh::triangle_boxes(&body);
+        let (mut near, mut round) = (Vec::new(), bvh::EMPTY);
+        for (t, b) in boxes
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| bvh::overlap(b, at))
+        {
+            near.push(t);
+            bvh::grow(&mut round, b);
+        }
+        let count = near.len() as u32;
+        if count > 0 {
+            let beside = |b: &Aabb| !bvh::overlap(b, at) && bvh::overlap(b, &round);
+            near.extend((0..boxes.len()).filter(|&t| beside(&boxes[t])));
+            let corners = |t: usize| [0, 1, 2].map(|k| body.indices[3 * t + k]);
+            let near = super::compact(
+                &body.positions,
+                near.into_iter().flat_map(corners).collect(),
+            );
+            own = tritri::intersecting_pairs(&near, &mut control.sub(0.0, 0.0))?;
+            own.retain(|&(a, b)| a.min(b) < count);
+        }
+        if !own.is_empty() {
+            break;
+        }
+    }
+    Ok(RepairError::Failed(if own.is_empty() {
+        format!("{what} (the result was {why}). {advice}")
+    } else {
+        format!(
+            "{what}, since the part's own surface crosses itself there. Run Extended repair on the \
+             part first, then try again."
+        )
+    }))
+}
+
+/// The box round all of `tools`.
+pub(crate) fn box_round<'a>(tools: impl IntoIterator<Item = &'a Mesh>) -> Aabb {
+    let mut out = bvh::EMPTY;
+    for b in tools.into_iter().filter_map(crate::mesh::bounds) {
+        bvh::grow(&mut out, &b.map(|p| p.map(f64::from)));
+    }
+    out
 }
