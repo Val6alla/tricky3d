@@ -28,6 +28,7 @@ import {
   Tags,
   TriangleAlert,
   Type,
+  Unlink,
   Wrench,
   X,
 } from "lucide-react";
@@ -37,14 +38,20 @@ import { KIND_LABELS as ANALYSIS_LABELS, type AnalysisKind, type PartAnalysis } 
 import { removeLabel, selectLabel } from "../label/session";
 import { useLabel } from "../label/store";
 import { KIND_LABELS, shapeText, type PlacedLabel } from "../label/types";
+import { lodText } from "../lod/copies";
+import { pieceText } from "../loose/carry";
+import { dismissLoose, keptWhileShown, loosePieces, toggleLoose, useLoose } from "../loose/pieces";
 import { deleteMeasurement, isMeasureOpen, openMeasure, selectMeasurement } from "../measure/session";
 import { useMeasure } from "../measure/store";
 import { toolById } from "../measure/tools";
 import type { Measurement } from "../measure/types";
+import "../order/order.css";
+import { headingOf, treeOrder, ZONES } from "../order/session";
 import { badgeText, cachedCheck, useBadges } from "../repair/badges";
 import { enterRepair, isRepairing } from "../repair/session";
 import { useRepair } from "../repair/store";
-import { selectMode, useStore, type Part } from "../store";
+import type { LoosePiece } from "../repair/types";
+import { realParts, selectMode, useStore, type Part } from "../store";
 import { toast, useUi } from "../ui";
 
 const PARTS_KEY = "root:parts";
@@ -60,6 +67,12 @@ const LABEL_KEY = "label:";
 /** A part's "Part analysis" row's key (followed by the part's id), and an analysis row's (followed by its id). */
 const ANALYSES_KEY = "analyses:";
 const ANALYSIS_KEY = "analysis:";
+
+/** A part's "Loose pieces" row's key (followed by the part's id), and a piece's (by the part's id and its number). */
+const LOOSE_KEY = "loose:";
+const PIECE_KEY = "piece:";
+/** A group's row's key (followed by its name). */
+const GROUP_KEY = "group:";
 
 /** `.ptree-row` height and `.ptree` top padding in layout.css. */
 const ROW_HEIGHT = 26;
@@ -82,12 +95,19 @@ export function visibleRange(count: number, scrollTop: number, height: number): 
 /**
  * A row of the part list: the part at `index`, ("repair") the "Part repair" row under that part, ("measurement") its
  * measurement number `measure`, ("labels") the "Generate label" row of label generation, ("label") its placed
- * label number `measure`, ("analyses") the part's "Part analysis" row, or ("analysis") its analysis number `measure`.
+ * label number `measure`, ("loose") the part's "Loose pieces" row, ("piece") its loose piece number `measure`,
+ * ("analyses") the part's "Part analysis" row, or ("analysis") its analysis number `measure`.
  */
 export interface ListRow {
-  kind: "part" | "repair" | "measurement" | "labels" | "label" | "analyses" | "analysis";
+  kind: "part" | "repair" | "measurement" | "labels" | "label" | "analyses" | "analysis" | "loose" | "piece" | "group";
   index: number;
   measure?: number;
+}
+
+/** The groups' rows: `heads[i]` when a group starts at part i, `hidden[i]` when part i is in a folded one. */
+export interface GroupRows {
+  heads: readonly boolean[];
+  hidden: readonly boolean[];
 }
 
 /** Label generation's rows: under the part at `at`, a "Generate label" row and `count` labels. */
@@ -99,7 +119,8 @@ export interface LabelRows {
 /**
  * How many rows the part list has: one per part, plus "Part repair" while the part at `repairAt` is repaired (-1:
  * none), plus a row per measurement (`measured[i]` under part i), plus label generation's rows, plus for a part with
- * analyses (`analysed[i]` of them) a "Part analysis" row and one per analysis.
+ * analyses (`analysed[i]` of them) a "Part analysis" row and one per analysis, and the same for its loose pieces
+ * (`loose[i]` of them).
  */
 export function rowCount(
   parts: number,
@@ -107,10 +128,24 @@ export function rowCount(
   measured: readonly number[] = [],
   labels: LabelRows | null = null,
   analysed: readonly number[] = [],
+  loose: readonly number[] = [],
+  groups: GroupRows | null = null,
 ): number {
+  if (groups) {
+    let n = 0;
+    for (let i = 0; i < parts; i++) {
+      if (groups.heads[i]) n++;
+      if (groups.hidden[i]) continue;
+      n += 1 + (i === repairAt ? 1 : 0) + (i === labels?.at ? 1 + labels.count : 0) + (measured[i] ?? 0);
+      for (const rows of [analysed[i] ?? 0, loose[i] ?? 0]) if (rows > 0) n += 1 + rows;
+    }
+    return n;
+  }
+  const headed = (n: number, a: number) => n + (a > 0 ? 1 + a : 0);
   const extra =
     measured.reduce((n, m) => n + m, 0) +
-    analysed.reduce((n, a) => n + (a > 0 ? 1 + a : 0), 0) +
+    analysed.reduce(headed, 0) +
+    loose.reduce(headed, 0) +
     (labels && labels.at >= 0 && labels.at < parts ? 1 + labels.count : 0);
   return (repairAt >= 0 && repairAt < parts ? parts + 1 : parts) + extra;
 }
@@ -128,16 +163,27 @@ export function rowsInRange(
   measured: readonly number[] = [],
   labels: LabelRows | null = null,
   analysed: readonly number[] = [],
+  loose: readonly number[] = [],
+  groups: GroupRows | null = null,
 ): ListRow[] {
-  if (measured.some((m) => m > 0) || analysed.some((a) => a > 0) || labels) {
+  if (groups || measured.some((m) => m > 0) || analysed.some((a) => a > 0) || loose.some((l) => l > 0) || labels) {
     const rows: ListRow[] = [];
     let r = 0;
     for (let i = 0; i < parts && r < end; i++) {
+      if (groups?.heads[i]) {
+        if (r >= first && r < end) rows.push({ kind: "group", index: i });
+        r++;
+      }
+      if (groups?.hidden[i]) continue;
       const block: ListRow[] = [{ kind: "part", index: i }];
       if (i === repairAt) block.push({ kind: "repair", index: i });
       if (i === labels?.at) {
         block.push({ kind: "labels", index: i });
         for (let k = 0; k < labels.count; k++) block.push({ kind: "label", index: i, measure: k });
+      }
+      if ((loose[i] ?? 0) > 0) {
+        block.push({ kind: "loose", index: i });
+        for (let k = 0; k < loose[i]; k++) block.push({ kind: "piece", index: i, measure: k });
       }
       if ((analysed[i] ?? 0) > 0) {
         block.push({ kind: "analyses", index: i });
@@ -201,13 +247,21 @@ const stop = (e: MouseEvent) => e.stopPropagation();
 
 // Memoised so a splitter drag, which re-renders the Sidebar on every move, skips the whole tree.
 export const PartsTree = memo(function PartsTree() {
-  const parts = useStore((s) => s.parts);
+  const listed = useStore((s) => s.parts);
+  const parts = useMemo(() => treeOrder(listed), [listed]);
+  const made = realParts(parts).length;
   const selection = useStore((s) => s.selection);
   const hideSoon = useStore((s) => s.hideSoon);
   const repairId = useRepair((s) => s.session?.partId ?? null);
   // The damage badges come from a cache outside React; each check result bumps this version and redraws the rows.
   useBadges((s) => s.version);
+  // The same for the loose pieces, which are looked for again after an edit.
+  const looseVersion = useLoose((l) => l.version);
+  const shownPiece = useLoose((l) => l.shown?.piece ?? null);
   const [expanded, setExpanded] = useState(true);
+  /** Parts whose own rows (loose pieces, analyses, measurements) are folded away. */
+  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
+  const [foldedGroups, setFoldedGroups] = useState<ReadonlySet<string>>(new Set());
   const [editingId, setEditingId] = useState<string | null>(null);
   // Roving tabindex: only one row is in the Tab order; arrow keys move between rows.
   const [activeKey, setActiveKey] = useState(PARTS_KEY);
@@ -216,19 +270,29 @@ export const PartsTree = memo(function PartsTree() {
 
   const selected = useMemo(() => new Set(selection), [selection]);
   const repairAt = useMemo(() => (repairId === null ? -1 : parts.findIndex((p) => p.id === repairId)), [parts, repairId]);
-  const measured = useMemo(() => parts.map((p) => p.measurements?.length ?? 0), [parts]);
-  const analysed = useMemo(() => parts.map((p) => p.analyses?.length ?? 0), [parts]);
+  const measured = useMemo(() => parts.map((p) => (folded.has(p.id) ? 0 : (p.measurements?.length ?? 0))), [parts, folded]);
+  const analysed = useMemo(() => parts.map((p) => (folded.has(p.id) ? 0 : (p.analyses?.length ?? 0))), [parts, folded]);
+  const loose = useMemo(() => parts.map((p) => (folded.has(p.id) ? 0 : loosePieces(p).length)), [parts, folded, looseVersion]);
   const shownAnalysis = useAnalysis((a) => a.shown?.id ?? null);
   const labelSession = useLabel((l) => l.session);
   const labelRows = useMemo(() => {
     const at = labelSession ? parts.findIndex((p) => p.id === labelSession.partId) : -1;
     return at >= 0 && labelSession ? { at, count: labelSession.labels.length } : null;
   }, [parts, labelSession]);
-  const rows = rowCount(parts.length, repairAt, measured, labelRows, analysed);
+  const groups = useMemo((): GroupRows | null => {
+    if (!parts.some(headingOf)) return null;
+    return {
+      heads: parts.map((p, i) => !!headingOf(p) && headingOf(p) !== (i > 0 ? headingOf(parts[i - 1]) : undefined)),
+      hidden: parts.map((p) => foldedGroups.has(headingOf(p) ?? "")),
+    };
+  }, [parts, foldedGroups]);
+  const rows = rowCount(parts.length, repairAt, measured, labelRows, analysed, loose, groups);
   const [first, end] = expanded ? visibleRange(rows, view.top, view.height) : [0, 0];
-  const drawn = rowsInRange(parts.length, repairAt, first, end, measured, labelRows, analysed);
+  const drawn = rowsInRange(parts.length, repairAt, first, end, measured, labelRows, analysed, loose, groups);
   const keyOf = (row: ListRow) =>
-    row.kind === "part"
+    row.kind === "group"
+      ? GROUP_KEY + headingOf(parts[row.index])
+    : row.kind === "part"
       ? parts[row.index].id
       : row.kind === "repair"
         ? REPAIR_KEY + parts[row.index].id
@@ -238,6 +302,8 @@ export const PartsTree = memo(function PartsTree() {
             ? LABEL_KEY + (labelSession?.labels[row.measure ?? 0]?.id ?? "")
             : row.kind === "analyses"
               ? ANALYSES_KEY + parts[row.index].id
+              : row.kind === "loose" || row.kind === "piece"
+                ? `${row.kind === "loose" ? LOOSE_KEY : PIECE_KEY}${parts[row.index].id}:${row.measure ?? ""}`
               : row.kind === "analysis"
                 ? ANALYSIS_KEY + (parts[row.index].analyses?.[row.measure ?? 0]?.id ?? "")
                 : MEASURE_KEY + (parts[row.index].measurements?.[row.measure ?? 0]?.id ?? "");
@@ -279,8 +345,8 @@ export const PartsTree = memo(function PartsTree() {
         </span>
         <Boxes size={14} className="ptree-root-icon" />
         <span className="ptree-label">Parts</span>
-        <span className="ptree-count" aria-label={`${parts.length} parts`}>
-          {parts.length}
+        <span className="ptree-count" aria-label={`${made} parts`}>
+          {made}
         </span>
       </div>
 
@@ -294,7 +360,36 @@ export const PartsTree = memo(function PartsTree() {
         drawn.map((row) => {
           const part = parts[row.index];
           const key = keyOf(row);
+          if (row.kind === "group") {
+            const name = headingOf(part) ?? "";
+            return (
+              <GroupRow
+                key={key}
+                name={name}
+                parts={parts.filter((p) => headingOf(p) === name)}
+                selected={selected}
+                folded={foldedGroups.has(name)}
+                onFold={() =>
+                  setFoldedGroups((f) => {
+                    const next = new Set(f);
+                    if (!next.delete(name)) next.add(name);
+                    return next;
+                  })
+                }
+                tabbable={tabKey === key}
+                onFocus={() => setActiveKey(key)}
+              />
+            );
+          }
           if (row.kind === "labels") return <LabelGroupRow key={key} tabbable={tabKey === key} onFocus={() => setActiveKey(key)} />;
+          if (row.kind === "loose") return <LooseGroupRow key={key} part={part} tabbable={tabKey === key} onFocus={() => setActiveKey(key)} />;
+          if (row.kind === "piece") {
+            const index = row.measure ?? 0;
+            const piece = loosePieces(part)[index];
+            return piece ? (
+              <LooseRow key={key} part={part} piece={piece} index={index} selected={shownPiece === piece} tabbable={tabKey === key} onFocus={() => setActiveKey(key)} />
+            ) : null;
+          }
           if (row.kind === "analyses") return <AnalysisGroupRow key={key} part={part} tabbable={tabKey === key} onFocus={() => setActiveKey(key)} />;
           if (row.kind === "analysis") {
             const analysis = part.analyses?.[row.measure ?? 0];
@@ -334,6 +429,14 @@ export const PartsTree = memo(function PartsTree() {
               editing={editingId === part.id}
               tabbable={tabKey === key}
               onFocus={() => setActiveKey(key)}
+              folded={folded.has(part.id)}
+              onFold={() =>
+                setFolded((f) => {
+                  const next = new Set(f);
+                  if (!next.delete(part.id)) next.add(part.id);
+                  return next;
+                })
+              }
               onStartRename={() => setEditingId(part.id)}
               onEndRename={() => setEditingId(null)}
             />
@@ -402,6 +505,92 @@ function SoonRoot({ rowKey, label, icon: Icon, message, tabbable, onFocus, onCon
   );
 }
 
+export interface GroupRowProps {
+  name: string;
+  parts: readonly Part[];
+  /** The selected parts' ids. */
+  selected: ReadonlySet<string>;
+  folded: boolean;
+  tabbable: boolean;
+  onFold(): void;
+  onFocus(): void;
+}
+
+/** A group's row: a click selects its parts, the eye shows or hides them, the arrow folds them away. */
+export function GroupRow({ name, parts, selected, folded, tabbable, onFold, onFocus }: GroupRowProps) {
+  const zones = name === ZONES;
+  const ids = parts.map((p) => p.id);
+  const all = ids.every((id) => selected.has(id));
+  const visible = parts.some((p) => p.visible);
+  const { select, setPartsVisible } = useStore.getState();
+  return (
+    <div
+      className={`ptree-row ptree-group-row${all ? " is-selected" : ""}`}
+      role="treeitem"
+      aria-level={2}
+      aria-expanded={!folded}
+      aria-selected={all}
+      tabIndex={tabbable ? 0 : -1}
+      title={zones ? "Click to select the no-build zones. Packing keeps clear of them." : "Click to select the group's parts. F2 renames it."}
+      onFocus={onFocus}
+      onClick={(e) => {
+        closeAnalysisView();
+        select(ids, selectMode(e));
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        if (isRepairing()) return;
+        select(ids, "replace");
+        useUi.getState().openContextMenu({ x: e.clientX, y: e.clientY, point: null, place: zones ? "tree" : "group" });
+      }}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          select(ids, selectMode(e));
+        } else if (e.key === "F2") {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!isRepairing() && !zones) useUi.getState().openDialog({ kind: "group", rename: name });
+        } else if (e.key === (folded ? "ArrowRight" : "ArrowLeft")) {
+          e.preventDefault();
+          onFold();
+        }
+      }}
+    >
+      <button
+        type="button"
+        className="ptree-fold"
+        tabIndex={-1}
+        aria-label={folded ? "Show the group's parts" : "Fold the group"}
+        onClick={(e) => {
+          e.stopPropagation();
+          onFold();
+        }}
+      >
+        {folded ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+      </button>
+      <button
+        type="button"
+        className={`ptree-icon ptree-eye is-${visible ? "visible" : "hidden"}`}
+        tabIndex={-1}
+        aria-label={visible ? "Hide the group's parts" : "Show the group's parts"}
+        title={visible ? "Click to hide the group's parts." : "Click to show the group's parts."}
+        onClick={(e) => {
+          e.stopPropagation();
+          setPartsVisible(ids, !visible);
+        }}
+      >
+        {visible ? <Eye size={14} /> : <EyeOff size={14} />}
+      </button>
+      <span className="ptree-name">{zones ? "No-build zones" : name}</span>
+      <span className="ptree-count" aria-label={`${parts.length} parts`}>
+        {parts.length}
+      </span>
+    </div>
+  );
+}
+
 export interface PartRowProps {
   part: Part;
   /** 1-based place in the list, and the list's length: only some rows are drawn, so screen readers are told. */
@@ -412,18 +601,23 @@ export interface PartRowProps {
   repairing: boolean;
   editing: boolean;
   tabbable: boolean;
+  /** Its own rows (loose pieces, analyses, measurements) are folded away. */
+  folded?: boolean;
+  onFold?(): void;
   onFocus(): void;
   onStartRename(): void;
   onEndRename(): void;
 }
 
 /** A part's row: visibility, colour, name (double-click or F2 renames), damage badge and lock. */
-export function PartRow({ part, position, count, selected, repairing, editing, tabbable, onFocus, onStartRename, onEndRename }: PartRowProps) {
+export function PartRow({ part, position, count, selected, repairing, editing, tabbable, folded = false, onFold, onFocus, onStartRename, onEndRename }: PartRowProps) {
   const rowRef = useRef<HTMLDivElement>(null);
   const collision = useCollisions((c) => partCollision(part.id, c));
   const { select, setPartsVisible, setPartLocked, renamePart } = useStore.getState();
   const check = cachedCheck(part.mesh);
   const badge = check ? badgeText(check) : null;
+  const loose = loosePieces(part).length;
+  const hasRows = loose > 0 || (part.analyses?.length ?? 0) > 0 || (part.measurements?.length ?? 0) > 0;
 
   function onContextMenu(e: MouseEvent) {
     e.preventDefault();
@@ -439,6 +633,9 @@ export function PartRow({ part, position, count, selected, repairing, editing, t
     } else if (e.key === "F2") {
       e.preventDefault();
       onStartRename();
+    } else if (hasRows && e.key === (folded ? "ArrowRight" : "ArrowLeft")) {
+      e.preventDefault();
+      onFold?.();
     }
   }
 
@@ -455,18 +652,18 @@ export function PartRow({ part, position, count, selected, repairing, editing, t
     transparent: "Visible, transparent. Click to hide.",
     hidden: "Hidden. Click to show.",
   }[eye];
-  const classes = ["ptree-row", "ptree-part", selected && "is-selected", !part.visible && "is-hidden"];
+  const classes = ["ptree-row", "ptree-part", selected && "is-selected", !part.visible && "is-hidden", part.group && "in-group"];
 
   return (
     <div
       ref={rowRef}
       className={classes.filter(Boolean).join(" ")}
       role="treeitem"
-      aria-level={2}
+      aria-level={part.group ? 3 : 2}
       aria-posinset={position}
       aria-setsize={count}
       aria-selected={selected}
-      aria-expanded={repairing || undefined}
+      aria-expanded={hasRows ? !folded : repairing || undefined}
       tabIndex={tabbable ? 0 : -1}
       onFocus={onFocus}
       onClick={(e) => {
@@ -476,6 +673,21 @@ export function PartRow({ part, position, count, selected, repairing, editing, t
       onContextMenu={onContextMenu}
       onKeyDown={onKeyDown}
     >
+      {hasRows && onFold && (
+        <button
+          type="button"
+          className="ptree-fold"
+          tabIndex={-1}
+          aria-label={folded ? "Show the part's rows" : "Fold the part's rows"}
+          onClick={(e) => {
+            e.stopPropagation();
+            onFold();
+          }}
+          onDoubleClick={stop}
+        >
+          {folded ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+        </button>
+      )}
       <button
         type="button"
         className={`ptree-icon ptree-eye is-${eye}`}
@@ -491,6 +703,11 @@ export function PartRow({ part, position, count, selected, repairing, editing, t
         {part.visible ? <Eye size={14} /> : <EyeOff size={14} />}
       </button>
       <span className="ptree-swatch" style={{ background: part.color }} aria-hidden="true" />
+      {lodText(part.lod) && (
+        <span className="ptree-lod" title="Level of detail: how much of the part is drawn. The part itself is whole.">
+          {lodText(part.lod)}
+        </span>
+      )}
       {editing ? (
         <RenameInput initial={part.name} onDone={endRename} />
       ) : (
@@ -513,6 +730,11 @@ export function PartRow({ part, position, count, selected, repairing, editing, t
           title={COLLISION_TEXT[collision]}
         >
           {collision === "clear" ? <CircleCheck size={13} aria-hidden="true" /> : <CircleX size={13} aria-hidden="true" />}
+        </span>
+      )}
+      {loose > 0 && (
+        <span className="ptree-loose" role="img" aria-label={looseText(loose)} title={looseText(loose)}>
+          <Unlink size={13} aria-hidden="true" />
         </span>
       )}
       {badge && (
@@ -658,6 +880,78 @@ function LabelRow({ label, selected, tabbable, onFocus }: { label: PlacedLabel; 
       >
         <X size={13} />
       </button>
+    </div>
+  );
+}
+
+const looseText = (n: number) => (n === 1 ? "1 loose piece" : `${n} loose pieces`);
+
+/** "Loose pieces": the pieces that came loose in the part's repairs, one level under it, with their count. */
+export function LooseGroupRow({ part, tabbable, onFocus }: { part: Part; tabbable: boolean; onFocus(): void }) {
+  const count = loosePieces(part).length;
+  return (
+    <div
+      className="ptree-row ptree-measurement ptree-loose-row"
+      role="treeitem"
+      aria-level={3}
+      tabIndex={tabbable ? 0 : -1}
+      title={`Pieces of ${part.name} that came loose in a repair. Pick one to see it.`}
+      onFocus={onFocus}
+      onClick={() => useStore.getState().select([part.id], "replace")}
+    >
+      <Unlink size={13} className="ptree-repair-icon" aria-hidden="true" />
+      <span className="ptree-name">Loose pieces</span>
+      <span className="ptree-count" aria-label={looseText(count)}>
+        {count}
+      </span>
+    </div>
+  );
+}
+
+export interface LooseRowProps {
+  part: Part;
+  piece: LoosePiece;
+  /** Its place in the part's list. */
+  index: number;
+  /** The piece is on show in the view. */
+  selected: boolean;
+  tabbable: boolean;
+  onFocus(): void;
+}
+
+/** One loose piece by its size: a click zooms to it and colours it, another goes back; a right-click has the rest. */
+export function LooseRow({ part, piece, index, selected, tabbable, onFocus }: LooseRowProps) {
+  const text = pieceText(piece, part.matrix);
+  const show = () => toggleLoose(part.id, index);
+  return (
+    <div
+      className={`ptree-row ptree-measurement ptree-label-row ptree-loose-row${selected ? " is-selected" : ""}`}
+      role="treeitem"
+      aria-level={4}
+      aria-selected={selected}
+      tabIndex={tabbable ? 0 : -1}
+      title={`${text}. Click to ${selected ? "go back" : "see the piece"}.`}
+      onFocus={onFocus}
+      onClick={show}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        useUi.getState().openContextMenu({ x: e.clientX, y: e.clientY, point: null, place: "loose", loose: { partId: part.id, index } });
+      }}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          show();
+        } else if (e.key === "Delete") {
+          // Not Delete part: the row is what has the focus.
+          e.preventDefault();
+          e.stopPropagation();
+          if (!keptWhileShown()) dismissLoose(part.id, index);
+        }
+      }}
+    >
+      <Unlink size={13} className="ptree-repair-icon" aria-hidden="true" />
+      <span className="ptree-name">{text}</span>
     </div>
   );
 }

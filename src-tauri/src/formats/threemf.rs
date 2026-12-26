@@ -15,11 +15,12 @@ use quick_xml::reader::NsReader;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
+use super::paint::{self, Found, Look, NO_PICTURE, Paint, Picture, mean, settle};
 use super::xml::{
     Budget, append_text, attribute, entries_ending, find_entry, index, number, open_zip,
     read_entry, unit_scale, utf8, xml_error,
 };
-use super::{Loaded, NamedMesh, Object};
+use super::{DEFAULT_COLOR, Loaded, NamedMesh, Object};
 use crate::mesh::{
     IDENTITY, Matrix, Mesh, fmt_count, linear_determinant, multiply, transform_point, weld_indexed,
 };
@@ -29,6 +30,7 @@ pub const CORE: &str = "http://schemas.microsoft.com/3dmanufacturing/core/2015/0
 pub const PRODUCTION: &str = "http://schemas.microsoft.com/3dmanufacturing/production/2015/06";
 const MATERIAL: &str = "http://schemas.microsoft.com/3dmanufacturing/material/2015/02";
 const MODEL_RELATIONSHIP: &str = "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel";
+const TEXTURE_RELATIONSHIP: &str = "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dtexture";
 const DEFAULT_MODEL: &str = "3D/3dmodel.model";
 
 /// Metadata entries as (name, value). A name whose prefix the model declares becomes
@@ -46,6 +48,10 @@ pub struct Item {
     pub mesh: Mesh,
     /// The object's `<metadatagroup>` entries.
     pub metadata: Metadata,
+    pub color: Option<[u8; 3]>,
+    pub colors: Option<Vec<u8>>,
+    /// Its pictures are indices into the package's.
+    pub paint: Option<Paint>,
 }
 
 #[derive(Debug)]
@@ -56,6 +62,7 @@ pub struct Package {
     /// Model-level `<metadata>` of the root model.
     pub metadata: Metadata,
     pub warnings: Vec<String>,
+    pub pictures: Vec<Found>,
 }
 
 impl Package {
@@ -68,7 +75,9 @@ impl Package {
                 name: item.object_name,
                 matrix: Some(item.matrix),
                 mesh: item.mesh,
-                ..Object::default()
+                color: item.color,
+                colors: item.colors,
+                paint: item.paint,
             })
             .collect();
         Loaded {
@@ -77,6 +86,7 @@ impl Package {
             splittable: object_count > 1,
             warnings: self.warnings,
             unit: Some(self.unit),
+            pictures: self.pictures,
         }
     }
 
@@ -155,6 +165,8 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Package, String> {
     // A second budget for what the build expands to once components repeat their meshes.
     let mut budget = Budget::default();
     let mut sizes = HashMap::new();
+    // The pictures used, by their part names in the package.
+    let mut used: Vec<String> = Vec::new();
     for (n, item) in root_model.build.iter().enumerate() {
         let path = item
             .path
@@ -176,6 +188,7 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Package, String> {
         let mut pieces = Vec::new();
         flatten(&models, &path, item.object, IDENTITY, &mut pieces);
         let mesh = bake_pieces(&pieces, scale)?;
+        let (color, colors, paint) = look_of_pieces(&pieces, &mut used);
         let mut matrix = item.transform;
         for t in &mut matrix[12..15] {
             *t *= scale;
@@ -185,10 +198,25 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Package, String> {
             matrix,
             mesh,
             metadata: object.metadata.clone(),
+            color,
+            colors,
+            paint,
         });
         progress.report(Stage::Weld, (n + 1) as f64 / root_model.build.len() as f64);
     }
+    let pictures = used
+        .into_iter()
+        .map(|name| {
+            let bare = name.rsplit('/').next().unwrap_or(&name).to_string();
+            let bytes = find_entry(&zip, &name).and_then(|n| read_entry(&mut zip, &n).ok());
+            Found::Held(Picture {
+                name: bare,
+                bytes: bytes.unwrap_or_default(),
+            })
+        })
+        .collect();
     Ok(Package {
+        pictures,
         items,
         unit: scale,
         metadata: root_model.metadata.clone(),
@@ -242,6 +270,32 @@ fn root_model_name(zip: &mut super::xml::Zip) -> Result<String, String> {
 struct RawMesh {
     positions: Vec<f64>,
     indices: Vec<u32>,
+    /// What each triangle is painted with; empty when none names anything.
+    props: Vec<Prop>,
+}
+
+/// A triangle's `pid` and its corners' entries in that group (`p1`, `p2`, `p3`).
+#[derive(Clone, Copy, Debug)]
+struct Prop {
+    group: u32,
+    at: [u32; 3],
+}
+
+/// A property group: colours, or places on a picture.
+#[derive(Debug)]
+enum Group {
+    Colors(Vec<[u8; 3]>),
+    Places { texture: u32, uv: Vec<[f32; 2]> },
+}
+
+/// "#RRGGBB" or "#RRGGBBAA".
+fn hex_color(text: &str) -> Option<[u8; 3]> {
+    let digits = text
+        .trim()
+        .strip_prefix('#')
+        .filter(|d| d.is_ascii() && d.len() >= 6)?;
+    let part = |k: usize| u8::from_str_radix(&digits[k..k + 2], 16).ok();
+    Some([part(0)?, part(2)?, part(4)?])
 }
 
 #[derive(Debug)]
@@ -290,6 +344,9 @@ struct Model {
     objects: HashMap<u32, ObjectDef>,
     build: Vec<BuildItem>,
     metadata: Metadata,
+    groups: HashMap<u32, Group>,
+    /// The picture's part name of each texture2d.
+    textures: HashMap<u32, String>,
 }
 
 impl Model {
@@ -323,7 +380,24 @@ enum Tag {
     Component,
     Build,
     Item,
+    ColorGroup,
+    Color,
+    Texture,
+    PlaceGroup,
+    Place,
     Other,
+}
+
+/// The materials extension's elements, and the core's base materials, which work the same way.
+fn material_tag(parent: Option<Tag>, local: &str) -> Tag {
+    match (parent, local) {
+        (Some(Tag::Resources), "colorgroup" | "basematerials") => Tag::ColorGroup,
+        (Some(Tag::ColorGroup), "color" | "base") => Tag::Color,
+        (Some(Tag::Resources), "texture2d") => Tag::Texture,
+        (Some(Tag::Resources), "texture2dgroup") => Tag::PlaceGroup,
+        (Some(Tag::PlaceGroup), "tex2coord") => Tag::Place,
+        _ => Tag::Other,
+    }
 }
 
 fn tag_for(parent: Option<Tag>, local: &str) -> Tag {
@@ -343,7 +417,7 @@ fn tag_for(parent: Option<Tag>, local: &str) -> Tag {
         (Some(Tag::Components), "component") => Tag::Component,
         (Some(Tag::Model), "build") => Tag::Build,
         (Some(Tag::Build), "item") => Tag::Item,
-        _ => Tag::Other,
+        _ => material_tag(parent, local),
     }
 }
 
@@ -358,6 +432,10 @@ struct ModelParser {
     components: Vec<Component>,
     /// (name, text so far) of the `<metadata>` being read.
     metadata: Option<(String, String)>,
+    /// The object's own pid and pindex.
+    default: Option<Prop>,
+    /// The property group being read.
+    group: Option<(u32, Group)>,
 }
 
 fn parse_model(
@@ -374,6 +452,7 @@ fn parse_model(
         match &event {
             Event::Start(e) | Event::Empty(e) => {
                 let (ns, local) = reader.resolver().resolve_element(e.name());
+                let material = matches!(ns, ResolveResult::Bound(Namespace(n)) if n == MATERIAL);
                 let core = match ns {
                     ResolveResult::Bound(Namespace(n)) => n == CORE,
                     // Some writers leave out the namespace declaration; read those as core.
@@ -382,6 +461,8 @@ fn parse_model(
                 };
                 let tag = if core {
                     tag_for(stack.last().copied(), local.as_ref())
+                } else if material {
+                    material_tag(stack.last().copied(), local.as_ref())
                 } else {
                     Tag::Other
                 };
@@ -470,6 +551,11 @@ impl ModelParser {
                     .and_then(index)
                     .ok_or_else(|| bad("an object without a valid id"))?;
                 let name = attribute(e, "name");
+                let whole = |key: &str| attribute(e, key).as_deref().and_then(index);
+                self.default = whole("pid").map(|group| Prop {
+                    group,
+                    at: [whole("pindex").unwrap_or(0); 3],
+                });
                 self.object = Some((
                     id,
                     ObjectDef {
@@ -503,8 +589,25 @@ impl ModelParser {
             Tag::Triangle => {
                 budget.add(0, 1, "has")?;
                 let mut v = [None; 3];
+                let (mut group, mut at) = (None, [None; 3]);
                 for attr in e.attributes().with_checks(false).flatten() {
                     let k = match attr.key.as_ref() {
+                        "pid" => {
+                            group = index(&attr.value);
+                            continue;
+                        }
+                        "p1" => {
+                            at[0] = index(&attr.value);
+                            continue;
+                        }
+                        "p2" => {
+                            at[1] = index(&attr.value);
+                            continue;
+                        }
+                        "p3" => {
+                            at[2] = index(&attr.value);
+                            continue;
+                        }
                         "v1" => 0,
                         "v2" => 1,
                         "v3" => 2,
@@ -518,7 +621,58 @@ impl ModelParser {
                         fmt_count(self.mesh.indices.len() as u64 / 3 + 1)
                     )));
                 };
+                let own = at[0].and_then(|first| {
+                    Some(Prop {
+                        group: group.or(self.default.map(|d| d.group))?,
+                        at: [first, at[1].unwrap_or(first), at[2].unwrap_or(first)],
+                    })
+                });
+                if let Some(prop) = own.or(self.default) {
+                    let before = self.mesh.indices.len() / 3;
+                    self.mesh.props.resize(
+                        before,
+                        Prop {
+                            group: 0,
+                            at: [0; 3],
+                        },
+                    );
+                    self.mesh.props.push(prop);
+                }
                 self.mesh.indices.extend_from_slice(&[a, b, c]);
+            }
+            Tag::ColorGroup | Tag::PlaceGroup => {
+                let whole = |key: &str| attribute(e, key).as_deref().and_then(index);
+                let group = if tag == Tag::ColorGroup {
+                    Group::Colors(Vec::new())
+                } else {
+                    Group::Places {
+                        texture: whole("texid").unwrap_or(0),
+                        uv: Vec::new(),
+                    }
+                };
+                self.group = whole("id").map(|id| (id, group));
+            }
+            Tag::Color => {
+                let text = attribute(e, "color").or_else(|| attribute(e, "displaycolor"));
+                let color = text.as_deref().and_then(hex_color).unwrap_or(DEFAULT_COLOR);
+                if let Some((_, Group::Colors(list))) = &mut self.group {
+                    list.push(color);
+                }
+            }
+            Tag::Place => {
+                let along = |key: &str| {
+                    let value = attribute(e, key).as_deref().and_then(number);
+                    value.unwrap_or(0.0) as f32
+                };
+                if let Some((_, Group::Places { uv, .. })) = &mut self.group {
+                    uv.push([along("u"), along("v")]);
+                }
+            }
+            Tag::Texture => {
+                let id = attribute(e, "id").as_deref().and_then(index);
+                if let Some((id, path)) = id.zip(attribute(e, "path")) {
+                    self.model.textures.insert(id, path);
+                }
             }
             Tag::Components => self.components.clear(),
             Tag::Component => {
@@ -560,6 +714,7 @@ impl ModelParser {
                     }
                 }
             }
+            Tag::ColorGroup | Tag::PlaceGroup => self.model.groups.extend(self.group.take()),
             Tag::Mesh => {
                 let mesh = std::mem::take(&mut self.mesh);
                 let count = mesh.positions.len() / 3;
@@ -715,6 +870,9 @@ fn measure(
     Ok(size)
 }
 
+/// A mesh with its transform and the model file its colours are in.
+type Placed<'m> = (Matrix, &'m RawMesh, &'m Model);
+
 /// Collects the meshes an object is made of, each with its accumulated component transform.
 /// Only for an object `measure` has accepted.
 fn flatten<'m>(
@@ -722,10 +880,10 @@ fn flatten<'m>(
     path: &str,
     id: u32,
     matrix: Matrix,
-    out: &mut Vec<(Matrix, &'m RawMesh)>,
+    out: &mut Vec<Placed<'m>>,
 ) {
     match &models[path].objects[&id].content {
-        Content::Mesh(mesh) => out.push((matrix, mesh)),
+        Content::Mesh(mesh) => out.push((matrix, mesh, &models[path])),
         Content::Components(list) => {
             for c in list {
                 let matrix = multiply(&matrix, &c.transform);
@@ -737,12 +895,12 @@ fn flatten<'m>(
 }
 
 /// Bakes each piece's transform and the unit into f32 vertices, then welds the whole object.
-fn bake_pieces(pieces: &[(Matrix, &RawMesh)], scale: f64) -> Result<Mesh, String> {
-    let vertices: usize = pieces.iter().map(|(_, m)| m.positions.len()).sum();
-    let corners: usize = pieces.iter().map(|(_, m)| m.indices.len()).sum();
+fn bake_pieces(pieces: &[Placed], scale: f64) -> Result<Mesh, String> {
+    let vertices: usize = pieces.iter().map(|(_, m, _)| m.positions.len()).sum();
+    let corners: usize = pieces.iter().map(|(_, m, _)| m.indices.len()).sum();
     let mut positions = Vec::with_capacity(vertices);
     let mut indices = Vec::with_capacity(corners);
-    for (matrix, mesh) in pieces {
+    for (matrix, mesh, _) in pieces {
         let base = u32::try_from(positions.len() / 3)
             .map_err(|_| "it has more vertices than tricky3D can handle".to_string())?;
         let identity = *matrix == IDENTITY;
@@ -767,6 +925,61 @@ fn bake_pieces(pieces: &[(Matrix, &RawMesh)], scale: f64) -> Result<Mesh, String
     weld_indexed(&positions, &indices)
 }
 
+/// The colours and pictures of the triangles `bake_pieces` makes of the same pieces. `used` lists the pictures.
+#[allow(clippy::type_complexity)]
+fn look_of_pieces(
+    pieces: &[Placed],
+    used: &mut Vec<String>,
+) -> (Option<[u8; 3]>, Option<Vec<u8>>, Option<Paint>) {
+    if pieces.iter().all(|(_, m, _)| m.props.is_empty()) {
+        return (None, None, None);
+    }
+    let mut colors: Vec<Option<[u8; 3]>> = Vec::new();
+    let mut paint = Paint::default();
+    let mut painted = false;
+    for (matrix, mesh, model) in pieces {
+        let flip = linear_determinant(matrix) < 0.0;
+        for t in 0..mesh.indices.len() / 3 {
+            let prop = mesh.props.get(t);
+            let (mut color, mut place) = (None, None);
+            match prop.and_then(|p| Some((p.at, model.groups.get(&p.group)?))) {
+                Some((at, Group::Colors(list))) => {
+                    let of = |i: u32| list.get(i as usize).copied();
+                    color = (|| Some(mean([of(at[0])?, of(at[1])?, of(at[2])?])))();
+                }
+                Some((at, Group::Places { texture, uv })) => {
+                    let of = |i: u32| uv.get(i as usize).copied().unwrap_or_default();
+                    place = model.textures.get(texture).map(|name| (name, at.map(of)));
+                }
+                None => {}
+            }
+            colors.push(color);
+            match place {
+                Some((name, [a, b, c])) => {
+                    painted = true;
+                    let k = used.iter().position(|u| u == name).unwrap_or_else(|| {
+                        used.push(name.clone());
+                        used.len() - 1
+                    });
+                    paint.push(k as u32, if flip { [a, c, b] } else { [a, b, c] });
+                }
+                None => paint.push(NO_PICTURE, [[0.0; 2]; 3]),
+            }
+        }
+    }
+    let (color, colors) = if colors.iter().all(Option::is_none) {
+        (None, None)
+    } else {
+        settle(
+            colors
+                .into_iter()
+                .map(|c| c.unwrap_or(DEFAULT_COLOR))
+                .collect(),
+        )
+    };
+    (color, colors, painted.then_some(paint))
+}
+
 // ---------------------------------------------------------------------------------------------
 // Writing
 
@@ -777,6 +990,7 @@ pub struct ObjectOut<'a> {
     pub transform: Option<Matrix>,
     /// `<metadatagroup>` entries (names must use a declared prefix).
     pub metadata: Vec<(&'a str, String)>,
+    pub look: Option<&'a Look>,
 }
 
 pub struct ModelOut<'a> {
@@ -784,6 +998,8 @@ pub struct ModelOut<'a> {
     pub namespaces: &'a [(&'a str, &'a str)],
     pub metadata: Vec<(&'a str, String)>,
     pub objects: Vec<ObjectOut<'a>>,
+    /// The pictures the objects' looks use.
+    pub pictures: &'a [Picture],
 }
 
 pub fn application() -> String {
@@ -792,9 +1008,21 @@ pub fn application() -> String {
 
 /// Export 3MF: unit millimetre, one object per part, the transforms already baked.
 pub fn write_export<W: Write + Seek>(w: W, parts: &[NamedMesh]) -> io::Result<W> {
+    write_painted(w, parts, &[], &[])
+}
+
+/// `write_export` with the parts' colours and pictures (PNG and JPEG, the kinds 3MF takes).
+pub fn write_painted<W: Write + Seek>(
+    w: W,
+    parts: &[NamedMesh],
+    looks: &[Option<Look>],
+    pictures: &[Picture],
+) -> io::Result<W> {
     let objects = parts
         .iter()
-        .map(|p| ObjectOut {
+        .enumerate()
+        .map(|(k, p)| ObjectOut {
+            look: paint::look_of(looks, k, p.mesh.triangle_count()),
             name: p.name,
             mesh: p.mesh,
             transform: None,
@@ -804,15 +1032,20 @@ pub fn write_export<W: Write + Seek>(w: W, parts: &[NamedMesh]) -> io::Result<W>
     write(
         w,
         &ModelOut {
-            namespaces: &[],
+            namespaces: if looks.iter().any(Option::is_some) {
+                &[("m", MATERIAL)]
+            } else {
+                &[]
+            },
             metadata: vec![("Application", application())],
             objects,
+            pictures,
         },
     )
 }
 
 const CONTENT_TYPES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/></Types>
 "#;
 
 const RELS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -841,7 +1074,112 @@ pub fn write<W: Write + Seek>(w: W, model: &ModelOut) -> io::Result<W> {
         write_model(&mut out, model)?;
         out.flush()?;
     }
+    let used = used_pictures(model);
+    if !used.is_empty() {
+        zip.start_file("3D/_rels/3dmodel.model.rels", options)
+            .map_err(io::Error::other)?;
+        write!(
+            zip,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+        )?;
+        for &k in &used {
+            let target = picture_part(model, k);
+            write!(
+                zip,
+                "<Relationship Target=\"{target}\" Id=\"picture{k}\" Type=\"{TEXTURE_RELATIONSHIP}\"/>"
+            )?;
+        }
+        writeln!(zip, "</Relationships>")?;
+        for &k in &used {
+            zip.start_file(picture_part(model, k).trim_start_matches('/'), options)
+                .map_err(io::Error::other)?;
+            zip.write_all(&model.pictures[k as usize].bytes)?;
+        }
+    }
     zip.finish().map_err(io::Error::other)
+}
+
+/// The pictures the objects' triangles use, of the kinds 3MF takes.
+fn used_pictures(model: &ModelOut) -> Vec<u32> {
+    let mut used: Vec<u32> = model
+        .objects
+        .iter()
+        .filter_map(|o| o.look?.paint.as_ref())
+        .flat_map(|p| p.picture.iter().copied())
+        .collect();
+    used.sort_unstable();
+    used.dedup();
+    used.retain(|&k| {
+        let bytes = model
+            .pictures
+            .get(k as usize)
+            .map(|p| paint::kind(&p.bytes));
+        matches!(bytes, Some(Some("image/png" | "image/jpeg")))
+    });
+    used
+}
+
+fn picture_part(model: &ModelOut, k: u32) -> String {
+    let kind = paint::kind(&model.pictures[k as usize].bytes).unwrap_or_default();
+    format!("/3D/Textures/{}.{}", k + 1, paint::extension(kind))
+}
+
+/// Writes an object's colours and places on pictures as property groups from id `next` on, and returns each
+/// triangle's `pid` and `p1` (its other corners follow on a picture, and are the same in a colour).
+fn write_groups(
+    w: &mut impl Write,
+    look: &Look,
+    used: &[u32],
+    first_texture: usize,
+    next: &mut usize,
+) -> io::Result<Vec<(usize, usize, bool)>> {
+    let mut list: Vec<[u8; 3]> = look.colors.clone();
+    list.sort_unstable();
+    list.dedup();
+    let colors = *next;
+    *next += 1;
+    writeln!(w, "  <m:colorgroup id=\"{colors}\">")?;
+    for c in &list {
+        writeln!(
+            w,
+            "   <m:color color=\"{}\"/>",
+            super::scene::hex(*c).to_ascii_uppercase()
+        )?;
+    }
+    writeln!(w, "  </m:colorgroup>")?;
+    let mut out: Vec<(usize, usize, bool)> = look
+        .colors
+        .iter()
+        .map(|c| (colors, list.binary_search(c).unwrap_or(0), false))
+        .collect();
+    let Some(paint) = &look.paint else {
+        return Ok(out);
+    };
+    for (n, &k) in used.iter().enumerate() {
+        if !paint.picture.contains(&k) {
+            continue;
+        }
+        let id = *next;
+        *next += 1;
+        writeln!(
+            w,
+            "  <m:texture2dgroup id=\"{id}\" texid=\"{}\">",
+            first_texture + n
+        )?;
+        let mut count = 0;
+        for (t, uv) in paint.uv.as_chunks::<6>().0.iter().enumerate() {
+            if paint.picture[t] != k {
+                continue;
+            }
+            for c in uv.as_chunks::<2>().0 {
+                writeln!(w, "   <m:tex2coord u=\"{}\" v=\"{}\"/>", c[0], c[1])?;
+            }
+            out[t] = (id, count, true);
+            count += 3;
+        }
+        writeln!(w, "  </m:texture2dgroup>")?;
+    }
+    Ok(out)
 }
 
 fn write_model(w: &mut impl Write, model: &ModelOut) -> io::Result<()> {
@@ -863,10 +1201,31 @@ fn write_model(w: &mut impl Write, model: &ModelOut) -> io::Result<()> {
         )?;
     }
     writeln!(w, " <resources>")?;
-    for (k, o) in model.objects.iter().enumerate() {
+    // Ids: the objects first, 1 on, then the pictures, then the groups.
+    let used = used_pictures(model);
+    let first_texture = model.objects.len() + 1;
+    let mut next = first_texture + used.len();
+    for (n, &k) in used.iter().enumerate() {
+        let path = picture_part(model, k);
+        let kind = paint::kind(&model.pictures[k as usize].bytes).unwrap_or_default();
         writeln!(
             w,
-            "  <object id=\"{}\" type=\"model\" name=\"{}\">",
+            "  <m:texture2d id=\"{}\" path=\"{path}\" contenttype=\"{kind}\"/>",
+            first_texture + n
+        )?;
+    }
+    for (k, o) in model.objects.iter().enumerate() {
+        let props = match o.look {
+            Some(look) => write_groups(w, look, &used, first_texture, &mut next)?,
+            None => Vec::new(),
+        };
+        let whole = props
+            .first()
+            .map(|(pid, p, _)| format!(" pid=\"{pid}\" pindex=\"{p}\""))
+            .unwrap_or_default();
+        writeln!(
+            w,
+            "  <object id=\"{}\" type=\"model\" name=\"{}\"{whole}>",
             k + 1,
             escape(o.name)
         )?;
@@ -891,12 +1250,23 @@ fn write_model(w: &mut impl Write, model: &ModelOut) -> io::Result<()> {
             )?;
         }
         writeln!(w, "    </vertices>\n    <triangles>")?;
-        for t in o.mesh.indices.as_chunks::<3>().0 {
-            writeln!(
+        for (n, t) in o.mesh.indices.as_chunks::<3>().0.iter().enumerate() {
+            write!(
                 w,
-                "     <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"/>",
+                "     <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"",
                 t[0], t[1], t[2]
             )?;
+            match props.get(n) {
+                Some((pid, p, true)) => write!(
+                    w,
+                    " pid=\"{pid}\" p1=\"{p}\" p2=\"{}\" p3=\"{}\"",
+                    p + 1,
+                    p + 2
+                )?,
+                Some((pid, p, false)) => write!(w, " pid=\"{pid}\" p1=\"{p}\"")?,
+                None => {}
+            }
+            writeln!(w, "/>")?;
         }
         writeln!(w, "    </triangles>\n   </mesh>\n  </object>")?;
     }

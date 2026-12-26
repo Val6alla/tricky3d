@@ -4,6 +4,7 @@ use std::f64::consts::PI;
 
 use super::*;
 use crate::mesh::{make_box, stats};
+use crate::repair::exact::dot;
 use crate::repair::{silent, status, tritri};
 
 const T: f64 = 2.0;

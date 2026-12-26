@@ -5,6 +5,7 @@ import type { ActionSpec, Catalog, Highlights, RepairProgress, RepairScript, Rep
 // Rust is a stand-in: runRepair answers what each test says, so these tests check what the session does with the
 // answers: undo steps, selection, status, the progress dialog, one run at a time, cancel, Apply and Close.
 const ipc = vi.hoisted(() => ({
+  findPieces: vi.fn(),
   runRepair: vi.fn(),
   cancelRepair: vi.fn(),
   fetchCatalog: vi.fn(),
@@ -61,6 +62,7 @@ import {
   undoRepair,
   workingCopyBounds,
 } from "./session";
+import { applySummary } from "./dialogs/ApplyRepairDialog";
 import { togglePiece } from "./pieces";
 import { DEFAULT_VIEW, useRepair } from "./store";
 
@@ -450,7 +452,7 @@ describe("runs", () => {
         expect(toasts()).toEqual([WAIT_MESSAGE]);
       }
       expect(await closeRepair()).toBe(false);
-      requestApply();
+      void requestApply();
       applyRepair("remove");
       expect(useUi.getState().dialog).toBeNull();
       expect(isRepairing()).toBe(true);
@@ -746,7 +748,7 @@ describe("apply repair", () => {
     addPart("After");
     useStore.getState().select([id]);
     const parts = useStore.getState().parts;
-    requestApply();
+    void requestApply();
     expect(useUi.getState().dialog).toEqual({ kind: "repair-apply" });
     applyRepair("remove");
     const now = useStore.getState().parts;
@@ -766,7 +768,7 @@ describe("apply repair", () => {
     expect(useStore.getState().parts).toBe(parts);
   });
 
-  it("asks first when a script changed more than the damage explains, also after later edits", async () => {
+  it("warns when a script changed more than the damage explains, also after later edits", async () => {
     await enter();
     const shape = { alarming: true, summary: ["More changed than the damage explains: 9 mm² lost."], places: [], placeCount: 0, loose: [], codes: new Uint32Array(12) };
     const script = { id: "own.1", name: "Fix", builtIn: false, actions: [{ type: "close_all_holes" as const, enabled: true, params: {} }] };
@@ -778,22 +780,18 @@ describe("apply repair", () => {
     ipc.runRepair.mockResolvedValueOnce(changed(makeBox([31, 30, 30])));
     await runAction("fix_flipped_triangles");
     expect(session().shape).toBeNull();
-    dialog.message.mockResolvedValueOnce("Cancel");
-    requestApply();
-    await vi.waitFor(() => expect(dialog.message).toHaveBeenCalled());
-    expect(dialog.message.mock.calls[dialog.message.mock.calls.length - 1][0]).toContain(shape.summary[0]);
-    await Promise.resolve();
-    expect(useUi.getState().dialog).toBeNull();
-    dialog.message.mockResolvedValueOnce("Apply anyway");
-    requestApply();
-    await vi.waitFor(() => expect(useUi.getState().dialog).toEqual({ kind: "repair-apply" }));
+    // One window, which says so; no question before it.
+    void requestApply();
+    expect(useUi.getState().dialog).toEqual({ kind: "repair-apply" });
+    expect(dialog.message).not.toHaveBeenCalled();
+    expect(applySummary(session()).warnings).toEqual([shape.summary[0]]);
     // Undone: the check comes back with the script's result, and goes with it.
     useUi.getState().closeDialog();
     undoRepair();
     expect(session().shape).toBe(shape);
     undoRepair();
     expect(session().shape).toBeNull();
-    requestApply();
+    void requestApply();
     expect(useUi.getState().dialog).toEqual({ kind: "repair-apply" });
   });
 
@@ -808,12 +806,23 @@ describe("apply repair", () => {
     const message = useUi.getState().toasts.find((t) => t.message === shape.summary[0]);
     expect(message?.action?.label).toBe("Show piece");
 
-    dialog.message.mockResolvedValueOnce("Cancel");
-    requestApply();
-    await vi.waitFor(() => expect(dialog.message).toHaveBeenCalled());
-    expect(dialog.message.mock.calls[dialog.message.mock.calls.length - 1][0]).toContain("Show piece in the repair panel");
-    await Promise.resolve();
+    void requestApply();
+    expect(useUi.getState().dialog).toEqual({ kind: "repair-apply" });
+    useUi.getState().closeDialog();
     expect(session().shape).toBe(shape);
+
+    // A later edit drops the check; Apply looks for the piece in the working copy, and lists it where it is now.
+    const [before, triangle] = [session().mesh, 7];
+    ipc.runRepair.mockResolvedValueOnce(changed(makeBox([31, 30, 30])));
+    await runAction("fix_flipped_triangles");
+    ipc.findPieces.mockResolvedValueOnce([{ ...loose[0], triangle }]);
+    await requestApply();
+    expect(ipc.findPieces).toHaveBeenLastCalledWith(session().mesh, loose);
+    expect(session().shape?.loose).toEqual([{ ...loose[0], triangle }]);
+    expect(useUi.getState().dialog).toEqual({ kind: "repair-apply" });
+    useUi.getState().closeDialog();
+    undoRepair();
+    expect(session().mesh).toBe(before);
 
     const shown = () => useRepair.getState().shownPiece;
     message?.action?.run();

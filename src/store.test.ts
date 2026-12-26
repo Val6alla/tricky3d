@@ -298,6 +298,7 @@ describe("remembered view settings", () => {
       showAxes: true,
       showRulers: true,
       alwaysShowGizmo: false,
+      showZones: true,
     });
   });
 });

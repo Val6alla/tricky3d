@@ -74,6 +74,8 @@ type FillName = "changedLost" | "changedFilled" | "changedNew" | "slim" | "degen
 export interface RepairLayer extends SceneLayer {
   /** The working copy's surface, for the depth under the cursor. */
   surface: Mesh;
+  /** The loose piece drawn while one is on show, for the same. */
+  piece: Mesh;
   /**
    * Brings the drawing in line with the repair store: the session's working copy, selection and highlights, the
    * Status tab's switches and the View tab's slim faces. `color` is the repaired part's colour; `shading`
@@ -403,6 +405,7 @@ export function createRepairLayer(theme: VpTheme, parts: Pick<PartsLayer, "watch
   return {
     group,
     surface: front,
+    piece,
     applyTheme,
 
     sync(state, color, shading) {

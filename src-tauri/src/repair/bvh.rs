@@ -163,6 +163,17 @@ impl Bvh {
         self.items.len()
     }
 
+    /// The nodes, the root first and every node before the two below it: the first of those, or None and
+    /// the node's items for a leaf.
+    pub fn tree(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (Option<usize>, &[u32])> + DoubleEndedIterator {
+        self.nodes.iter().map(|n| {
+            let items = &self.items[n.start as usize..n.end as usize];
+            ((!n.is_leaf()).then_some(n.left as usize), items)
+        })
+    }
+
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }

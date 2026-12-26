@@ -14,7 +14,7 @@ const ipc = vi.hoisted(() => ({
   checkMeshes: vi.fn(),
 }));
 vi.mock("../repair/ipc", async (importOriginal) => ({ ...(await importOriginal<typeof import("../repair/ipc")>()), ...ipc }));
-const view = vi.hoisted(() => ({ centreOn: vi.fn() }));
+const view = vi.hoisted(() => ({ centreOn: vi.fn(), rayAt: vi.fn((x: number, y: number) => ({ origin: [x, -y, 100], direction: [0, 0, -1] })) }));
 vi.mock("./api", () => ({ viewport: view }));
 
 import { makeBox } from "../mesh";
@@ -22,6 +22,7 @@ import { enterRepair, runAction, selectTriangles } from "../repair/session";
 import { maskToIds } from "../repair/selection";
 import { useRepair } from "../repair/store";
 import type { RepairSession, SelectTool } from "../repair/types";
+import { drawOutline, useOutline } from "../shape/outline";
 import { useStore } from "../store";
 import { useUi } from "../ui";
 import type { ScreenRect } from "./boxSelect";
@@ -264,6 +265,35 @@ describe("attachPicking box selection", () => {
     painted.release(220, 320);
     expect(brush.drawn).toEqual([]);
     expect(selected()).toEqual([2, 5]);
+  });
+});
+
+describe("attachPicking with Free cut's rectangle and circle", () => {
+  it.each(["cut-rectangle", "cut-circle"] as const)("%s: a drag and two clicks make the same shape", (tool) => {
+    const { canvas, press, move, release, drag } = stubCanvas();
+    const { box, drawn } = recordBox();
+    const onPart = { partId: "x", point: new Vector3() };
+    attachPicking(canvas, () => onPart, () => null, () => false, box);
+    drawOutline(tool);
+    drag([100, 100], [160, 140]);
+    const dragged = useOutline.getState();
+    expect(dragged.done).toBe(true);
+    expect(useUi.getState().viewTool).toBeNull();
+
+    drawOutline(tool);
+    press(100, 100);
+    release(100, 100);
+    expect(useOutline.getState()).toMatchObject({ done: false, points: [[0, 0]] });
+    // Turning the view with the right button in between draws nothing.
+    press(300, 300, 2);
+    move(350, 380);
+    release(350, 380, {}, 2);
+    expect(useOutline.getState()).toMatchObject({ done: false, points: [[0, 0]] });
+    press(160, 140);
+    release(160, 140);
+    expect(useOutline.getState().points).toEqual(dragged.points);
+    expect(useOutline.getState().frame).toEqual(dragged.frame);
+    expect(drawn).toEqual([]);
   });
 });
 

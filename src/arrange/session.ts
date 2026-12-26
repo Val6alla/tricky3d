@@ -8,7 +8,7 @@ import { nextJob } from "../jobs";
 import { isStale, meshOperationRunning, runMeshOperation, staleMessage, WAIT_MESSAGE } from "../ops/meshOps";
 import { CANCELLED, cancelRepair } from "../repair/ipc";
 import { CLOSE_REPAIR_FIRST, isRepairing } from "../repair/session";
-import { DEFAULT_PACKING, useStore, type NewPart, type Part, type Vec3 } from "../store";
+import { DEFAULT_PACKING, realParts, useStore, type AppState, type NewPart, type Part, type Vec3 } from "../store";
 import { transformTargets } from "../transformTools";
 import { toast, useUi } from "../ui";
 import { runArrange, type ArrangePart } from "./ipc";
@@ -48,7 +48,10 @@ export function refusedNow(what: string): boolean {
   return false;
 }
 
-const meshOf = (p: Part, target: boolean): ArrangePart => {
+/** The parts packing goes round: all of the platform's, without no-build zones while those are off. */
+export const inTheWay = (s: Pick<AppState, "parts" | "view">): Part[] => (s.view.showZones ? s.parts : realParts(s.parts));
+
+export const meshOf = (p: Part, target: boolean): ArrangePart => {
   const { priority, rotation } = p.packing ?? DEFAULT_PACKING;
   return { name: p.name, mesh: p.mesh, matrix: p.matrix, target, priority, rotation };
 };
@@ -64,31 +67,34 @@ export async function arrangeJob(
   targets: readonly Part[],
   others: readonly Part[] = [],
 ): Promise<Record<string, unknown> | null> {
-  const start = s();
-  const generation = start.generation;
+  const platform = s().platform;
+  return busyJob(label, [...targets, ...others], (job, onProgress) =>
+    runArrange(action, settings, [...targets.map((p) => meshOf(p, true)), ...others.map((p) => meshOf(p, false))], platform, job, onProgress),
+  );
+}
+
+/**
+ * Runs `work` in Rust as the one mesh operation, with the busy box's progress and Cancel (cancelRepair of the job).
+ * Returns its answer, or null when it was cancelled, failed (said in a toast) or one of `inputs` changed meanwhile.
+ */
+export async function busyJob<T>(label: string, inputs: readonly Part[], work: (job: number, onProgress: (fraction: number) => void) => Promise<T>): Promise<T | null> {
+  const generation = s().generation;
   const job = nextJob();
-  let answer: Record<string, unknown> | null = null;
+  let answer: T | null = null;
   let cancelled = false;
   useArrange.setState({ busy: { job, label, fraction: 0, cancelling: false } });
   try {
     await runMeshOperation(label, `Could not finish ${label}`, async () => {
       try {
-        const reply = await runArrange(
-          action,
-          settings,
-          [...targets.map((p) => meshOf(p, true)), ...others.map((p) => meshOf(p, false))],
-          start.platform,
-          job,
-          (fraction) => {
-            const busy = useArrange.getState().busy;
-            if (busy?.job === job) useArrange.setState({ busy: { ...busy, fraction } });
-          },
-        );
+        const reply = await work(job, (fraction) => {
+          const busy = useArrange.getState().busy;
+          if (busy?.job === job) useArrange.setState({ busy: { ...busy, fraction } });
+        });
         if (useArrange.getState().busy?.cancelling) {
           cancelled = true;
           return;
         }
-        if (isStale([...targets, ...others], generation, s())) {
+        if (isStale(inputs, generation, s())) {
           toast(staleMessage(label), "warn");
           return;
         }
@@ -106,7 +112,7 @@ export async function arrangeJob(
 }
 
 /** The parts a command acts on (selected, shown, unlocked), or null after saying why there are not enough. */
-function targetsOr(verb: string, past: string, min = 1): Part[] | null {
+export function targetsOr(verb: string, past: string, min = 1): Part[] | null {
   const t = transformTargets(s());
   if (t.parts.length >= min) return t.parts;
   if (t.locked + t.hidden > 0 && t.parts.length === 0) {
@@ -283,7 +289,7 @@ export async function duplicateParts(how: DuplicateHow): Promise<number> {
   const targets = targetsOr("duplicate", "duplicated");
   if (!targets) return 0;
   const ids = new Set(targets.map((p) => p.id));
-  const others = how.mode === "fill" ? s().parts.filter((p) => !ids.has(p.id)) : [];
+  const others = how.mode === "fill" ? inTheWay(s()).filter((p) => !ids.has(p.id)) : [];
   const answer = await arrangeJob(label, "duplicate", { duplicate: how }, targets, others);
   if (!answer) return 0;
   const copies = (answer.copies ?? []) as { source: number; matrix: number[] }[];
@@ -293,7 +299,7 @@ export async function duplicateParts(how: DuplicateHow): Promise<number> {
   );
   const add: NewPart[] = copies.map((c, i) => {
     const p = targets[c.source];
-    return { name: names[i], mesh: p.mesh, matrix: c.matrix, color: p.color, packing: p.packing, source: p.source };
+    return { name: names[i], mesh: p.mesh, matrix: c.matrix, color: p.color, packing: p.packing, lod: p.lod, colors: p.colors, paint: p.paint, showColours: p.showColours, group: p.group, loose: p.loose, zone: p.zone, source: p.source };
   });
   const made = s().arrangeParts(matricesOf(targets, answer), add, label).length;
   toast(made === 1 ? "Made 1 copy." : `Made ${made} copies.`);

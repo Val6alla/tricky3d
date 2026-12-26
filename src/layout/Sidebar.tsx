@@ -1,5 +1,6 @@
 import { useId, useState, type KeyboardEvent } from "react";
 import { useStore } from "../store";
+import { PlateBar } from "../plates/PlateDialogs";
 import { PartsTree } from "./PartsTree";
 import { Splitter, usePanelWidth, type PanelSize } from "./Splitter";
 import "./layout.css";
@@ -20,6 +21,7 @@ export function Sidebar() {
   return (
     <aside className="side-panel sidebar" style={{ width, minWidth: SIDEBAR_SIZE.min }} aria-label="Parts">
       <div className="side-panel-content">
+        <PlateBar />
         <PartsTree />
         {!hideSoon && <Dock />}
       </div>

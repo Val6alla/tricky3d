@@ -8,9 +8,12 @@
 //! nothing, so it is cast again in the next of a fixed list of directions: the answers are exact
 //! and the same on every run.
 
+use rayon::prelude::*;
+
 use super::bvh::{self, Aabb, Bvh, boxes_of};
 use super::exact::{
-    P3, add, collinear, dominant_axis, length, orient2d, orient3d, project, scale, sub, vertex,
+    P3, add, collinear, cross, dominant_axis, dot, length, orient2d, orient3d, project, scale, sub,
+    vertex,
 };
 use super::{Control, RepairResult};
 use crate::mesh::Mesh;
@@ -352,6 +355,132 @@ fn start_points(mesh: &Mesh, shell: &[u32]) -> Vec<P3> {
         }
     }
     out
+}
+
+/// Nearer than this many of its radii, a group of triangles is not taken as one.
+const FAR: f64 = 3.0;
+
+/// How much of the view from a point a surface fills, front side less back side, in sr: 4π all round
+/// inside a closed surface, 0 outside, and close to that where the surface has holes. Groups of
+/// triangles far from the point count as one, so a view takes a walk down a tree.
+pub(super) struct Views {
+    triangles: Vec<[P3; 3]>,
+    nodes: Vec<ViewNode>,
+}
+
+struct ViewNode {
+    /// The first of the two nodes below, or the triangles of a leaf.
+    left: Option<usize>,
+    items: Vec<u32>,
+    middle: P3,
+    radius: f64,
+    /// Half the sum of the triangles' (b − a) × (c − a).
+    area: P3,
+}
+
+/// The solid angle of a triangle from `at`, positive where one sees its back.
+fn solid_angle(t: &[P3; 3], at: P3) -> f64 {
+    let [a, b, c] = t.map(|p| sub(p, at));
+    let l = [a, b, c].map(length);
+    let up = dot(a, cross(b, c));
+    let down = l[0] * l[1] * l[2] + dot(a, b) * l[2] + dot(b, c) * l[0] + dot(c, a) * l[1];
+    2.0 * up.atan2(down)
+}
+
+impl Views {
+    pub fn new(triangles: Vec<[P3; 3]>) -> Views {
+        let boxes: Vec<Aabb> = (triangles.iter())
+            .map(|t| {
+                let mut b = bvh::EMPTY;
+                t.iter().for_each(|&p| bvh::include(&mut b, p));
+                b
+            })
+            .collect();
+        let bvh = Bvh::new(&boxes);
+        let mut nodes: Vec<ViewNode> = bvh
+            .tree()
+            .map(|(left, items)| {
+                let mut bounds = bvh::EMPTY;
+                let mut area = [0.0; 3];
+                if left.is_none() {
+                    for &t in items {
+                        let [a, b, c] = triangles[t as usize];
+                        bvh::grow(&mut bounds, &boxes[t as usize]);
+                        area = add(area, scale(cross(sub(b, a), sub(c, a)), 0.5));
+                    }
+                }
+                ViewNode {
+                    left,
+                    items: if left.is_none() {
+                        items.to_vec()
+                    } else {
+                        Vec::new()
+                    },
+                    middle: scale(add(bounds[0], bounds[1]), 0.5),
+                    radius: length(sub(bounds[1], bounds[0])) * 0.5,
+                    area,
+                }
+            })
+            .collect();
+        for i in (0..nodes.len()).rev() {
+            let Some(left) = nodes[i].left else { continue };
+            let (l, r) = (&nodes[left], &nodes[left + 1]);
+            let area = add(l.area, r.area);
+            let mut bounds = bvh::EMPTY;
+            for n in [l, r] {
+                let reach = [n.radius; 3];
+                bvh::grow(&mut bounds, &[sub(n.middle, reach), add(n.middle, reach)]);
+            }
+            let middle = scale(add(bounds[0], bounds[1]), 0.5);
+            let radius = [l, r]
+                .map(|n| length(sub(n.middle, middle)) + n.radius)
+                .into_iter()
+                .fold(0.0, f64::max);
+            let node = &mut nodes[i];
+            (node.area, node.middle, node.radius) = (area, middle, radius);
+        }
+        Views { triangles, nodes }
+    }
+
+    /// What the whole surface fills of the view from `at`.
+    fn from(&self, at: P3) -> f64 {
+        let mut sum = 0.0;
+        let mut stack = vec![0];
+        while let Some(i) = stack.pop() {
+            let Some(n) = self.nodes.get(i) else { break };
+            let d = sub(n.middle, at);
+            let far = length(d);
+            if far > FAR * n.radius && far > 0.0 {
+                sum += dot(n.area, d) / (far * far * far);
+            } else if let Some(left) = n.left {
+                stack.extend([left, left + 1]);
+            } else {
+                sum += (n.items.iter())
+                    .map(|&t| solid_angle(&self.triangles[t as usize], at))
+                    .sum::<f64>();
+            }
+        }
+        sum
+    }
+
+    /// True when the surface without its triangles `shell` (as in `mesh`) goes all round that shell: it
+    /// fills more than half the view from the shell's points, and a good part of it from each, so a
+    /// shell that only crosses into another is not enclosed.
+    pub fn enclose(&self, mesh: &Mesh, shell: &[u32]) -> bool {
+        let starts = start_points(mesh, shell);
+        let mut sum = 0.0;
+        for &p in &starts {
+            let own: f64 = (shell.par_iter())
+                .map(|&t| solid_angle(&self.triangles[t as usize], p))
+                .sum();
+            let rest = self.from(p) - own;
+            if rest < std::f64::consts::PI {
+                return false;
+            }
+            sum += rest;
+        }
+        !starts.is_empty() && sum > 2.0 * std::f64::consts::PI * starts.len() as f64
+    }
 }
 
 /// True when `inner` lies strictly inside `outer` on every axis.

@@ -556,7 +556,7 @@ describe("operations", () => {
     expect(byId(c)).toBe(byIdIn(before, c));
     expect(cachedStats(rustPieces[0][0].mesh)).toBe(rustPieces[0][0].stats);
     expect(s().selection).toEqual(s().parts.filter((p) => p.id !== c).map((p) => p.id));
-    expect(toasts()).toEqual([OPEN_CUT_WARNING]);
+    expect(toasts()).toEqual(["Cut into 6 parts", OPEN_CUT_WARNING]);
     expect(labels()).toHaveLength(steps + 1);
     expect(lastLabel()).toBe("Cut");
     s().undo();
@@ -575,7 +575,8 @@ describe("operations", () => {
     expect(ipc.cutMeshes.mock.calls[0][0].map((p: { name: string }) => p.name)).toEqual(["a", "b"]);
     expect(ipc.cutMeshes.mock.calls[0][2]).toBe(false);
     expect(names()).toEqual(["a (cut 1)", "a (cut 2)", "b"]);
-    expect(toasts()).toEqual([]);
+    expect(toasts()).toEqual(["Cut into 2 parts"]);
+    expect(s().selection).toEqual(s().parts.slice(0, 2).map((p) => p.id));
   });
 
   it("cut: say so when the plane misses every part, and cut all shown, unlocked parts for Cut all parts", async () => {

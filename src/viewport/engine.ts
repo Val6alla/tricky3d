@@ -5,7 +5,7 @@ import {
   DoubleSide,
   Group,
   LineBasicMaterial,
-  LineSegments,
+  Light, LineSegments,
   Matrix3,
   Matrix4,
   Mesh as ThreeMesh,
@@ -39,6 +39,10 @@ import { attachEditTools } from "./editTools";
 import { createGizmo } from "./gizmo";
 import { createPartsLayer, PLAIN_LOOK, type PartsLook } from "./parts";
 import { attachPicking, type PickHit, type TrianglePick } from "./picking";
+import { useLod } from "../lod/copies";
+import { createOutlineLayer } from "./outlineLayer";
+import { createPieceLayer } from "./pieceLayer";
+import { zoomDepth, type ShownPiece } from "./zoomDepth";
 import { createPlanePreview } from "./planePreview";
 import { buildPlatform } from "./platform";
 import { createRepairLayer } from "./repairLayer";
@@ -53,6 +57,7 @@ import { worldPerPixel } from "./gizmoMath";
 import { valueText } from "../measure/format";
 import type { MeasureHit } from "../measure/session";
 import { useMeasure } from "../measure/store";
+import { inTheWay } from "../arrange/session";
 import { labelWidth, shapeOf } from "../label/session";
 import { useLabel } from "../label/store";
 import { createLabelLayer } from "./labelLayer";
@@ -61,6 +66,9 @@ import { CAVITY_ID, useHollow } from "../hollow/session";
 import { createAnalysisLayer, type AnalysisView } from "./analysisLayer";
 import { isOutOfDate, shownAnalysis, useAnalysis } from "../analysis/session";
 import { ANALYSIS_COLORS, PART_CLASS } from "../analysis/colors";
+import { placedPiece } from "../loose/carry";
+import { shownLoose, useLoose } from "../loose/pieces";
+import { isOutlineTool } from "../shape/outline";
 import { useLibrary } from "../library/store";
 import { useCollisions } from "../analysis/collisions";
 import { previewPart, slimAngle, useModify } from "../modify/session";
@@ -85,6 +93,9 @@ export interface ViewportEngine {
  */
 /** Hollow's cavity: warm, so it stands out from the see-through part in either theme. */
 const CAVITY_COLOR = "#d98b3a";
+
+/** The view counts as still after this long without a camera move. */
+const RESTED_MS = 250;
 
 export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement): ViewportEngine {
   // Z is up; set before any camera, light or control copies the default.
@@ -137,6 +148,8 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
   const hollow = createHollowLayer(theme, host);
   const analysisLayer = createAnalysisLayer(parts);
   // Collision detection: where parts cross (red, drawn over them) and the closest points of parts too close.
+  const pieceLayer = createPieceLayer(theme, parts);
+  const outlineLayer = createOutlineLayer(theme, () => requestRender());
   const collisionGroup = new Group();
   const crossing = new ThreeMesh(new BufferGeometry(), new MeshBasicMaterial({ color: "#d64541", side: DoubleSide, transparent: true, opacity: 0.85, depthTest: false }));
   crossing.renderOrder = 25;
@@ -159,7 +172,7 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
       target.geometry = geometry;
     }
   }
-  scene.add(parts.group, repair.group, tools.group, platform.group, axes.group, brackets.group, planePreview.group, measure.group, labels.group, hollow.group, analysisLayer.group, collisionGroup);
+  scene.add(parts.group, repair.group, tools.group, platform.group, axes.group, brackets.group, planePreview.group, measure.group, labels.group, hollow.group, analysisLayer.group, pieceLayer.group, outlineLayer.group, collisionGroup);
   renderer.localClippingEnabled = true;
   const clipLayer = createClipLayer(parts, requestRender);
   const gizmo = createGizmo({ scene, camera, canvas, host, orbit: controls, requestRender });
@@ -176,10 +189,28 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
     if (!frame) frame = requestAnimationFrame(renderFrame);
   }
 
+  /** The camera as last drawn, to tell when it moves. */
+  let drawnFrom = "";
+  let still = 0;
+  /** Parts at Automatic level of detail are drawn lighter from the first moved frame until the view has rested. */
+  function followMoves() {
+    const from = [...camera.position.toArray(), ...camera.quaternion.toArray(), camera.zoom].join();
+    if (from === drawnFrom) return;
+    const first = drawnFrom === "";
+    drawnFrom = from;
+    if (first) return;
+    parts.setMoving(true);
+    window.clearTimeout(still);
+    still = window.setTimeout(() => {
+      if (parts.setMoving(false)) requestRender();
+    }, RESTED_MS);
+  }
+
   function renderFrame(now: number) {
     frame = 0;
     if (motion.step(now)) requestRender();
     if (!width || !height) return;
+    followMoves();
     lights.follow(camera);
     const orbitDistance = camera.position.distanceTo(controls.target);
     fitClipPlanes(camera, sceneSphere, orbitDistance);
@@ -193,10 +224,13 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
     labels.beforeRender(camera, width, height);
     hollow.beforeRender(camera, width, height);
     const previewReach = planePreview.reach();
-    if (gizmoReach || previewReach) {
+    // An outline drawn past the parts can turn out of the scene with the view.
+    const outlineReach = outlineLayer.reach();
+    if (gizmoReach || previewReach || outlineReach) {
       clipSphere.copy(sceneSphere);
       if (gizmoReach) clipSphere.union(gizmoReach);
       if (previewReach) clipSphere.union(previewReach);
+      if (outlineReach) clipSphere.union(outlineReach);
       fitClipPlanes(camera, clipSphere, orbitDistance);
     }
     renderer.setViewport(0, 0, width, height);
@@ -230,6 +264,20 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
     const clear = 2 * RULER_THICKNESS;
     return [Math.max(0.5, 1 - clear / width), Math.max(0.5, 1 - clear / height)];
   }
+  /** The canvas's bottom left `w` × `h` pixels over a background. */
+  function copyOf(w: number, h: number, background: (ctx: CanvasRenderingContext2D) => string | CanvasGradient): HTMLCanvasElement {
+    const out = document.createElement("canvas");
+    out.width = w;
+    out.height = h;
+    const ctx = out.getContext("2d");
+    if (ctx) {
+      ctx.fillStyle = background(ctx);
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(canvas, 0, canvas.height - h, w, h, 0, 0, w, h);
+    }
+    return out;
+  }
+
   const isOrthographic = () => camera instanceof OrthographicCamera;
 
   function resize() {
@@ -312,6 +360,8 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
     // Hollow: every part see-through, the cavity inside in its own colour; only the part takes clicks (for holes).
     const hollowSession = useHollow.getState().session;
     if (hollowSession) return { hidden: null, colors: new Map(), dimOthers: true, pickable: new Set([hollowSession.partId]), keep: new Set([CAVITY_ID]) };
+    // A loose piece on show: everything fades, and the piece layer draws the piece.
+    if (shownLoose()) return { ...PLAIN_LOOK, dimOthers: true };
     const session = useBoolean.getState().session;
     if (!session) {
       // An analysis that paints the part draws it itself; the others show it grey, except the standard analysis.
@@ -349,20 +399,23 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
     const preview = modifyPreview() ?? cavityPart();
     // In Boolean operations the lists, not the selection, decide the colours; in the analysis view the analysis does.
     const plain = booleanOpen() || analysisView() !== null || preview !== null || useHollow.getState().session !== null;
-    const drawn = result ? [...s.parts, result.part] : preview ? [...s.parts, preview] : s.parts;
+    const own = inTheWay(s);
+    const drawn = result ? [...own, result.part] : preview ? [...own, preview] : own;
     parts.sync(drawn, plain ? [] : s.selection, s.view.shading, look());
     analysisLayer.sync(analysisView(), useAnalysis.getState().compare);
+    pieceLayer.sync(shownLoose());
     if (repairingId()) syncRepair();
   }
 
   /**
    * In repair mode the gizmo stays hidden: the store's selection is the repaired part, which only the repair changes.
    * In Boolean operations too: the parts stay where they are while the mode works on them. While an analysis is on
-   * show as well: its results are for the part where it stood.
+   * show as well: its results are for the part where it stood. And while a free cut's outline is drawn, or a drag that
+   * starts on the gizmo would move the part.
    */
   function syncGizmo(s: AppState) {
     const hidden =
-      repairingId() || booleanOpen() || measureOpen() || useLabel.getState().session !== null || analysisView() !== null || modifyOpen() || useHollow.getState().session !== null;
+      isOutlineTool(useUi.getState().viewTool) || repairingId() || booleanOpen() || measureOpen() || useLabel.getState().session !== null || analysisView() !== null || shownLoose() !== null || modifyOpen() || useHollow.getState().session !== null;
     gizmo.sync(hidden ? { ...s, selection: [] } : s);
   }
 
@@ -472,7 +525,7 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
       applyToggles(s);
       dirty = true;
     }
-    if (s.parts !== prev.parts || s.selection !== prev.selection || s.view.shading !== prev.view.shading) {
+    if (s.parts !== prev.parts || s.selection !== prev.selection || s.view.shading !== prev.view.shading || s.view.showZones !== prev.view.showZones) {
       syncParts(s);
       dirty = true;
     }
@@ -674,6 +727,8 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
     labels.applyTheme(theme);
     syncLabels();
     hollow.applyTheme(theme);
+    pieceLayer.applyTheme(theme);
+    outlineLayer.applyTheme(theme);
     syncHollow();
     rulers.applyTheme(theme);
     cube.applyTheme(theme);
@@ -719,6 +774,52 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
       const n = hit.face.normal.clone().applyMatrix3(new Matrix3().getNormalMatrix(hit.object.matrixWorld)).normalize();
       return { partId, point: [hit.point.x, hit.point.y, hit.point.z], normal: [n.x, n.y, n.z] };
     },
+    snapshot() {
+      if (!width || !height) return null;
+      // The picture is only there until the browser shows it, so it is drawn and copied in one go.
+      renderFrame(performance.now());
+      const colours = getComputedStyle(host);
+      return copyOf(canvas.width, canvas.height, (ctx) => {
+        const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
+        sky.addColorStop(0, colours.getPropertyValue("--vp-bg-top").trim() || "#ffffff");
+        sky.addColorStop(1, colours.getPropertyValue("--vp-bg-bottom").trim() || "#ffffff");
+        return sky;
+      });
+    },
+    partPictures(groups, wide, high) {
+      if (!width || !height) return [];
+      const ratio = renderer.getPixelRatio();
+      const fit = Math.min(1, canvas.width / wide, canvas.height / high);
+      const w = Math.floor(wide * fit);
+      const h = Math.floor(high * fit);
+      const lens = createCameras();
+      setAspect(lens, w / h);
+      const eye = lens.orthographic;
+      const target = new Vector3();
+      const hidden = scene.children.filter((c) => c !== parts.group && !(c instanceof Light) && c.visible);
+      for (const c of hidden) c.visible = false;
+      const portraits = parts.portraits();
+      try {
+        return groups.map((ids) => {
+          const box = portraits.show(ids);
+          if (box.isEmpty()) return "";
+          applyView(eye, fitView({ min: box.min.toArray(), max: box.max.toArray() }, PRESETS.iso, w / h, true), target);
+          eye.lookAt(target);
+          eye.updateMatrixWorld();
+          const sphere = box.getBoundingSphere(new Sphere());
+          fitClipPlanes(eye, sphere, sphere.radius);
+          lights.follow(eye);
+          renderer.setViewport(0, 0, w / ratio, h / ratio);
+          renderer.clear();
+          renderer.render(scene, eye);
+          return copyOf(w, h, () => "#ffffff").toDataURL("image/jpeg", 0.85);
+        });
+      } finally {
+        portraits.end();
+        for (const c of hidden) c.visible = true;
+        renderFrame(performance.now());
+      }
+    },
     rayAt(clientX, clientY) {
       if (!aim(clientX, clientY)) return null;
       const { origin: o, direction: d } = raycaster.ray;
@@ -734,6 +835,12 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
   updateSceneBounds(initial);
   updateSelection(initial);
   syncGizmo(initial);
+  const unsubscribeOutline = useUi.subscribe((u, prev) => {
+    if (isOutlineTool(u.viewTool) !== isOutlineTool(prev.viewTool)) {
+      syncGizmo(useStore.getState());
+      requestRender();
+    }
+  });
   syncMeasure();
   syncLabels();
   controls.target.set(initial.platform[0] / 2, initial.platform[1] / 2, initial.platform[2] / 2);
@@ -783,6 +890,16 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
     syncParts(useStore.getState());
     requestRender();
   });
+  const unsubscribeLod = useLod.subscribe(() => {
+    syncParts(useStore.getState());
+    requestRender();
+  });
+  const unsubscribeLoose = useLoose.subscribe((l, prev) => {
+    if (l.shown === prev.shown) return;
+    syncGizmo(useStore.getState());
+    syncParts(useStore.getState());
+    requestRender();
+  });
   const unwatchTheme = watchColorScheme(onThemeChange);
   const unsubscribeCut = useCut.subscribe(() => {
     syncTools();
@@ -814,11 +931,19 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
     pickForMeasure,
   );
   const depthReader = createDepthReader(renderer);
-  /** The surface under a page point: in repair mode the working copy, else the parts drawn. */
+  /** The loose piece on show, in repair mode or outside it. */
+  function pieceOnShow(): ShownPiece | null {
+    const { session, shownPiece } = useRepair.getState();
+    const inRepair = shownPiece === null ? undefined : session?.shape?.loose[shownPiece];
+    if (inRepair) return repair.group.visible ? { surface: repair.piece, bounds: inRepair.bounds } : null;
+    const outside = shownLoose();
+    return outside && { surface: pieceLayer.surface, bounds: placedPiece(outside.piece, outside.part.matrix).bounds };
+  }
+  /** The surface under a page point: the loose piece on show, else in repair mode the working copy, else the parts drawn. */
   function surfaceDepth(clientX: number, clientY: number): number | null {
     const rect = canvas.getBoundingClientRect();
-    const targets = useRepair.getState().session && repair.group.visible ? [repair.surface] : parts.pickTargets();
-    return depthReader.depthAt(camera, targets, width, height, clientX - rect.left, clientY - rect.top);
+    const others = () => (useRepair.getState().session && repair.group.visible ? [repair.surface] : (parts.pickTargets() as ThreeMesh[]));
+    return zoomDepth(camera, pieceOnShow(), others, (targets) => depthReader.depthAt(camera, targets, width, height, clientX - rect.left, clientY - rect.top));
   }
   const detachWheel = attachWheelNavigation(host, controls, motion.cancel, IS_MAC, surfaceDepth);
   const detachOptionPan = IS_MAC ? attachOptionDragPan(host, controls, () => gizmo.isActive()) : () => {};
@@ -844,6 +969,7 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
       boxOutline.remove();
       unwatchTheme();
       unsubscribeStore();
+      unsubscribeOutline();
       unsubscribeRepair();
       unsubscribeBoolean();
       unsubscribeMeasure();
@@ -854,6 +980,11 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
       hollow.dispose();
       unsubscribeAnalysis();
       unsubscribeModify();
+      unsubscribeLoose();
+      unsubscribeLod();
+      window.clearTimeout(still);
+      pieceLayer.dispose();
+      outlineLayer.dispose();
       analysisLayer.dispose();
       unsubscribeCollisions();
       crossing.geometry.dispose();

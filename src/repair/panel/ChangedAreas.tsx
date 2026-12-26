@@ -2,9 +2,10 @@
 // (the shape check, src-tauri/src/repair/shape.rs), in one or two lines, with "Show changed areas" and the places.
 import { TriangleAlert } from "lucide-react";
 import { formatCount } from "../../info";
+import { pieceText } from "../../loose/carry";
 import { togglePiece, zoomToBox } from "../pieces";
 import { useRepair } from "../store";
-import type { LoosePiece, ShapeKind, ShapePlace } from "../types";
+import type { ShapeKind, ShapePlace } from "../types";
 import { cx } from "./controls";
 
 /** Per kind: its name in the list, and its colour (repair.css). */
@@ -22,11 +23,6 @@ export function placeText(place: ShapePlace): string {
 
 export function zoomToPlace(place: ShapePlace): void {
   zoomToBox(place.bounds);
-}
-
-/** "3.00 × 4.00 × 20.00 mm, 240.00 mm³". */
-export function pieceText({ volume, bounds: [lo, hi] }: LoosePiece): string {
-  return `${[0, 1, 2].map((k) => (hi[k] - lo[k]).toFixed(2)).join(" × ")} mm, ${volume.toFixed(2)} mm³`;
 }
 
 const LEGEND = [

@@ -1,9 +1,12 @@
-import type { MeshData, Part } from "./store";
+import type { MeshData, Part, Plate } from "./store";
 
 /** The undoable part of the app state. Parts and their meshes are immutable, so a snapshot is a few references. */
 export interface Snapshot {
   parts: Part[];
   selection: string[];
+  /** The project's platforms and the one shown, whose parts are `parts`. */
+  plates?: readonly Plate[];
+  plate?: string;
 }
 
 export interface HistoryEntry {
@@ -42,7 +45,8 @@ export function retainedBytes(entries: HistoryEntry[], current: Part[]): number 
   const counted = new Set<MeshData>();
   let total = 0;
   for (const entry of entries) {
-    for (const part of [...entry.before.parts, ...entry.after.parts]) {
+    const every = [entry.before, entry.after].flatMap((s) => [...s.parts, ...(s.plates ?? []).flatMap((p) => p.parts)]);
+    for (const part of every) {
       if (live.has(part.mesh) || counted.has(part.mesh)) continue;
       counted.add(part.mesh);
       total += meshBytes(part.mesh);

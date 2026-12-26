@@ -21,7 +21,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::Ordering;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::arrangement::par_chunks;
 use super::bvh::{self, Aabb, Bvh};
@@ -30,7 +30,7 @@ use super::levelset::segment_hit;
 use super::topology::{Edges, Link, components};
 use super::{Control, RepairResult, doubles, flipped};
 use crate::analysis::compare::closest_on_triangle;
-use crate::mesh::{self, Mesh, fmt_count};
+use crate::mesh::{self, IDENTITY, Matrix, Mesh, fmt_count, linear_determinant};
 
 /// mm: what lies further than this from the other surface has changed.
 pub const TOLERANCE: f64 = 0.05;
@@ -178,6 +178,7 @@ pub fn check(before: &Mesh, after: &Mesh, control: &mut Control) -> RepairResult
         0 | 1 => Vec::new(),
         _ => came_loose(&part, &result, &mut control.sub(0.95, 1.0))?,
     };
+    let hollow = filled_hollow(&single, &result, is.volume, control)?;
     let much = lost > MOST_SHARE * was.area
         || new > MOST_SHARE * is.area
         || places
@@ -188,10 +189,11 @@ pub fn check(before: &Mesh, after: &Mesh, control: &mut Control) -> RepairResult
         new,
         filled: total(Kind::Filled),
         torn: total(Kind::Torn),
-        volume: [was.volume, is.volume],
+        // The oriented copy may have lost the cavity in the same way.
+        volume: [hollow.as_ref().map_or(was.volume, |h| h.before), is.volume],
         area: [was.area, is.area],
         shells: [was.shells, is.shells],
-        alarming: much || !loose.is_empty(),
+        alarming: much || !loose.is_empty() || hollow.is_some(),
         loose,
         place_count: places.len(),
         summary: Vec::new(),
@@ -199,13 +201,87 @@ pub fn check(before: &Mesh, after: &Mesh, control: &mut Control) -> RepairResult
         codes,
     };
     shape.places.truncate(MOST_PLACES);
-    shape.summary = summary(&shape, much);
+    shape.summary = summary(&shape, much, hollow.as_ref());
     control.check()?;
     control.progress(1.0);
     Ok(shape)
 }
 
-fn summary(s: &Shape, much: bool) -> Vec<String> {
+/// What the repair put where the part was hollow.
+struct Hollow {
+    /// The part's volume as it came, mm³.
+    before: f64,
+    note: String,
+}
+
+/// Most triangles of a cavity that are looked at.
+const CAVITY_SAMPLES: usize = 60;
+
+/// Whether the result is solid where `part`, as it came and not turned in any way, has a cavity: a
+/// shell facing in, with air in front of its faces and material behind them. Or, for a part without
+/// holes, whether the result is bigger than the part, however that came.
+fn filled_hollow(
+    part: &Mesh,
+    result: &Surface,
+    after: f64,
+    control: &mut Control,
+) -> RepairResult<Option<Hollow>> {
+    let raw = Surface::new(part.clone());
+    let pieces = Pieces::new(&raw);
+    let before = mesh::stats(part).volume;
+    let enough = |x: f64, whole: f64| x > MOST_PLACE.min(MOST_SHARE * whole.abs());
+    let (mut filled, mut turned) = (0.0, 0.0);
+    for (list, &volume) in pieces.faces.iter().zip(&pieces.volume) {
+        control.check()?;
+        if volume >= 0.0 {
+            continue;
+        }
+        let (mut looked, mut hollow, mut solid) = (0, 0, 0);
+        for &t in list.iter().step_by(list.len().div_ceil(CAVITY_SAMPLES)) {
+            let [a, b, c] = exact::corners(part, t);
+            let n = exact::cross(sub(b, a), sub(c, a));
+            let long = exact::length(n);
+            if long == 0.0 {
+                continue;
+            }
+            looked += 1;
+            let mid = scale(add(a, add(b, c)), 1.0 / 3.0);
+            let [front, back] = [BESIDE, -BESIDE].map(|d| add(mid, scale(n, d / long)));
+            if raw.winding(front) == Some(0) && raw.winding(back) == Some(1) {
+                hollow += 1;
+                solid += usize::from(result.winding(front).is_some_and(|w| w > 0));
+            }
+        }
+        if 2 * hollow <= looked {
+            turned -= volume;
+        } else if 2 * solid > hollow {
+            filled -= volume;
+        }
+    }
+    if enough(filled, before) {
+        let note = format!("A hollow of {filled:.2} mm³ inside the part was filled.");
+        return Ok(Some(Hollow { before, note }));
+    }
+    // Every edge runs as often one way as the other: no holes, and the volume is a true one. Shells
+    // that were inside out count as they are meant.
+    let edges = Edges::new(part);
+    let whole = (0..edges.len() as u32).all(|e| {
+        let [low, _] = edges.ends(e);
+        let up = |&&s: &&u32| super::topology::side_ends(part, s).0 == low;
+        2 * edges.sides(e).iter().filter(up).count() == edges.sides(e).len()
+    });
+    let grown = after - (before + 2.0 * turned);
+    if whole && grown > MOST_PLACE && enough(grown, before) && grown > MOST_SHARE * before.abs() {
+        let note = format!(
+            "The part has {grown:.2} mm³ more material than before, though it had no holes: a hollow \
+             may have been filled."
+        );
+        return Ok(Some(Hollow { before, note }));
+    }
+    Ok(None)
+}
+
+fn summary(s: &Shape, much: bool, hollow: Option<&Hollow>) -> Vec<String> {
     let part = |x: f64, whole: f64, what: &str| {
         let share = 100.0 * x / whole.max(f64::MIN_POSITIVE);
         (x >= 0.005).then(|| format!("{x:.2} mm² {what} ({share:.2}%)"))
@@ -219,15 +295,17 @@ fn summary(s: &Shape, much: bool) -> Vec<String> {
     .into_iter()
     .flatten()
     .collect();
-    let first = if parts.is_empty() {
-        format!("The shape was kept: nothing moved more than {TOLERANCE} mm.")
-    } else if much {
-        format!(
-            "More changed than the damage explains: {}.",
-            parts.join(", ")
-        )
-    } else {
-        format!("The shape was kept, apart from {}.", parts.join(", "))
+    let first = match (hollow, much) {
+        (_, true) => {
+            let note = hollow.map_or(String::new(), |h| format!(" {}", h.note));
+            let changes = parts.join(", ");
+            format!("More changed than the damage explains: {changes}.{note}")
+        }
+        (Some(h), false) => h.note.clone(),
+        (None, false) if parts.is_empty() => {
+            format!("The shape was kept: nothing moved more than {TOLERANCE} mm.")
+        }
+        (None, false) => format!("The shape was kept, apart from {}.", parts.join(", ")),
     };
     let counted = if s.shells[0] > 1 {
         " counting each piece"
@@ -236,7 +314,7 @@ fn summary(s: &Shape, much: bool) -> Vec<String> {
     };
     // The panel shows the first line as the warning.
     let loose = loose_note(&s.loose);
-    let mut out = match (loose, much) {
+    let mut out = match (loose, much || hollow.is_some()) {
         (Some(note), true) => vec![format!("{note} {first}")],
         (Some(note), false) => vec![note, first],
         (None, _) => vec![first],
@@ -397,6 +475,104 @@ fn came_loose(part: &Surface, result: &Surface, control: &mut Control) -> Repair
     }
     loose.sort_by(|a, b| b.volume.total_cmp(&a.volume));
     Ok(loose)
+}
+
+/// A piece that came loose earlier, to look for again in the part's mesh as it is now
+/// (`LoosePiece` in src/repair/types.ts).
+#[derive(Clone, Debug, Deserialize)]
+pub struct Wanted {
+    volume: f64,
+    bounds: Aabb,
+    /// Where the mesh's coordinates stand in the ones `volume` and `bounds` were measured in.
+    #[serde(default = "identity")]
+    frame: Matrix,
+}
+
+fn identity() -> Matrix {
+    IDENTITY
+}
+
+/// How far a found piece's middle may have moved, as a share of the wanted piece's own size.
+const MOVED: f64 = 0.25;
+/// The found piece's size and volume, as shares of the wanted ones.
+const SIZE_KEPT: std::ops::RangeInclusive<f64> = 0.7..=1.4;
+const VOLUME_KEPT: std::ops::RangeInclusive<f64> = 0.5..=2.0;
+
+/// The shell of `mesh` each of `wanted` is now, in the mesh's own coordinates; None for a piece
+/// that is gone or was joined to something. A shell stands for one piece only, and the biggest
+/// shell of the mesh is the part itself, never a loose piece.
+pub fn find_loose(
+    mesh: &Mesh,
+    wanted: &[Wanted],
+    control: &mut Control,
+) -> RepairResult<Vec<Option<Loose>>> {
+    control.check()?;
+    let (of, count) = components(mesh, &Edges::new(mesh), Link::Shell);
+    let mut faces = vec![Vec::new(); count];
+    for (t, &s) in of.iter().enumerate() {
+        faces[s as usize].push(t as u32);
+    }
+    control.check()?;
+    // Volume and bounds of a shell, seen through `frame`.
+    let measure = |list: &[u32], frame: &Matrix| {
+        let at = |p: P3| -> P3 {
+            [0, 1, 2].map(|k| {
+                frame[k] * p[0] + frame[4 + k] * p[1] + frame[8 + k] * p[2] + frame[12 + k]
+            })
+        };
+        let origin = exact::corners(mesh, list[0])[0];
+        let (mut volume, mut bounds) = (0.0, bvh::EMPTY);
+        for &t in list {
+            let c = exact::corners(mesh, t);
+            c.iter().for_each(|&p| bvh::include(&mut bounds, at(p)));
+            let [a, b, c] = c.map(|p| sub(p, origin));
+            volume += dot(a, exact::cross(b, c)) / 6.0;
+        }
+        (volume * linear_determinant(frame).abs(), bounds)
+    };
+    let own: Vec<(f64, Aabb)> = faces.iter().map(|f| measure(f, &IDENTITY)).collect();
+    let biggest = (0..count).max_by(|&a, &b| own[a].0.total_cmp(&own[b].0));
+    let mut taken = vec![false; count];
+    let mut out = Vec::with_capacity(wanted.len());
+    for w in wanted {
+        control.check()?;
+        let size = |b: &Aabb| [0, 1, 2].map(|k| b[1][k] - b[0][k]);
+        let middle = |b: &Aabb| [0, 1, 2].map(|k| (b[0][k] + b[1][k]) / 2.0);
+        let (want, mid) = (size(&w.bounds), middle(&w.bounds));
+        // Even a flat piece may move by the shape check's tolerance.
+        let slack = |k: usize| (MOVED * want[k]).max(TOLERANCE);
+        let mut best: Option<(f64, usize)> = None;
+        for s in 0..count {
+            if taken[s] || Some(s) == biggest || own[s].0 <= 0.0 {
+                continue;
+            }
+            let (volume, bounds) = if w.frame == IDENTITY {
+                own[s]
+            } else {
+                measure(&faces[s], &w.frame)
+            };
+            let (is, at) = (size(&bounds), middle(&bounds));
+            let fits = VOLUME_KEPT.contains(&(volume / w.volume))
+                && (0..3).all(|k| {
+                    (at[k] - mid[k]).abs() <= slack(k)
+                        && (SIZE_KEPT.contains(&(is[k] / want[k]))
+                            || (is[k] - want[k]).abs() <= TOLERANCE)
+                });
+            let off = dot(sub(at, mid), sub(at, mid));
+            if fits && best.is_none_or(|(b, _)| off < b) {
+                best = Some((off, s));
+            }
+        }
+        out.push(best.map(|(_, s)| {
+            taken[s] = true;
+            Loose {
+                volume: own[s].0,
+                bounds: own[s].1,
+                triangle: faces[s][0],
+            }
+        }));
+    }
+    Ok(out)
 }
 
 /// A triangle that lies further than `TOLERANCE` from the other surface, all or in part.
@@ -597,11 +773,14 @@ impl Surface {
     /// in front of it or just behind.
     fn touches_air(&self, p: P3, n: P3) -> bool {
         let [front, back] = [BESIDE, -BESIDE].map(|d| add(p, scale(n, d)));
-        let Some([lo, hi]) = self.tree.bounds() else {
-            return true;
-        };
         // What the short way from front to back crosses is what the two winding numbers differ by.
         let step = self.crossings(front, sub(back, front));
+        self.winding(front).is_none_or(|w| w == 0 || w == step)
+    }
+
+    /// How many times the surface goes round `p`; None when it is too torn there to tell.
+    fn winding(&self, front: P3) -> Option<i32> {
+        let [lo, hi] = self.tree.bounds()?;
         // Out through the nearest sides of the part's box, which crosses the fewest faces. A ray can
         // leave through a hole or graze an edge, so two have to agree.
         let mut ways: [(f64, usize, f64); 6] = std::array::from_fn(|i| {
@@ -623,10 +802,10 @@ impl Surface {
             let agreed = counts.contains(&count);
             counts.push(count);
             if agreed {
-                return count == 0 || count == step;
+                return Some(count);
             }
         }
-        true
+        None
     }
 
     /// The faces the way from `p` along `d` leaves through, less those it enters through.
@@ -771,6 +950,52 @@ mod tests {
         assert!((s.loose[0].volume - 240.0).abs() < 1e-6);
         // Gone altogether is lost, not loose.
         assert!(of(&joined, &big).loose.is_empty());
+    }
+
+    #[test]
+    fn a_loose_piece_is_found_again_until_it_is_gone_or_joined() {
+        let big = make_box([0.0; 3], [20.0; 3]);
+        let piece = make_box([25.0, 25.0, 0.0], [28.0, 29.0, 20.0]);
+        let part = concat(&[&big, &piece]).unwrap();
+        let wanted = |frame: Matrix| Wanted {
+            volume: 240.0,
+            bounds: [[25.0, 25.0, 0.0], [28.0, 29.0, 20.0]],
+            frame,
+        };
+        let find = |mesh: &Mesh, w: &[Wanted]| silent(|c| find_loose(mesh, w, c)).unwrap();
+        let found = find(&part, &[wanted(IDENTITY)]);
+        assert_eq!(found[0].as_ref().unwrap().triangle, 12);
+        // Another triangulation with the order turned round, and one that moved a little.
+        let mut fine = quartered(&concat(&[&piece, &big]).unwrap());
+        assert_eq!(
+            find(&fine, &[wanted(IDENTITY)])[0]
+                .as_ref()
+                .unwrap()
+                .triangle,
+            0
+        );
+        fine.positions.iter_mut().for_each(|v| *v += 0.1);
+        assert!(find(&fine, &[wanted(IDENTITY)])[0].is_some());
+        // The mesh in other coordinates than the piece was measured in: a quarter turn, twice the size.
+        let turn = [
+            0.0, 2.0, 0.0, 0.0, -2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 7.0, 0.0, 0.0, 1.0,
+        ];
+        let local = mesh::bake(&part, &crate::measure::invert(&turn).unwrap());
+        let found = find(&local, &[wanted(turn)]);
+        let found = found[0].as_ref().unwrap();
+        assert!((found.volume - 30.0).abs() < 1e-3, "{found:?}");
+        assert!(find(&local, &[wanted(IDENTITY)])[0].is_none());
+        // Gone; joined to the part; on its own; and one shell never stands for two pieces.
+        assert_eq!(find(&big, &[wanted(IDENTITY)]), [None]);
+        let bridge = make_box([10.0, 10.0, 5.0], [26.0, 26.0, 6.0]);
+        let all = concat(&[&part, &bridge]).unwrap();
+        let joined = silent(|c| crate::repair::wrap::run(&all, &[], c))
+            .unwrap()
+            .mesh;
+        assert_eq!(find(&joined, &[wanted(IDENTITY)]), [None]);
+        assert_eq!(find(&piece, &[wanted(IDENTITY)]), [None]);
+        let two = find(&part, &[wanted(IDENTITY), wanted(IDENTITY)]);
+        assert!(two[0].is_some() && two[1].is_none());
     }
 
     #[test]

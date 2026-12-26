@@ -5,6 +5,7 @@
 // the check runs again after every move, turn or scale (also during a drag with Update while dragging). A check only
 // reads the parts, so it does not take the one-mesh-operation slot; a newer check cancels an older one.
 import { create } from "zustand";
+import { inTheWay } from "../arrange/session";
 import { browserOnly } from "../io/files";
 import { nextJob } from "../jobs";
 import { meshOperationRunning, runMeshOperation, WAIT_MESSAGE } from "../ops/meshOps";
@@ -86,7 +87,7 @@ const s = () => useStore.getState();
 
 /** The parts a check looks at: every part, or every shown one. */
 function checkedParts(settings: CollisionSettings): Part[] {
-  return s().parts.filter((p) => settings.checkHidden || p.visible);
+  return inTheWay(s()).filter((p) => settings.checkHidden || p.visible);
 }
 
 /** Opens the panel (leaving the analysis view) and checks at once. */
@@ -164,8 +165,9 @@ export async function updateCollisions(): Promise<void> {
     );
     if (useCollisions.getState().running !== job) return;
     const raw = (reply.result as { pairs?: { a: number; b: number; kind: string; distance: number }[] }).pairs ?? [];
-    const pairs = raw.map((p) => ({ a: parts[p.a].id, b: parts[p.b].id, kind: p.kind === "near" ? ("near" as const) : ("collide" as const), distance: p.distance }));
-    useCollisions.setState({ result: { pairs, checked: parts.map((p) => p.id), drawing: reply.drawing }, running: null, outdated: s().parts !== before });
+    // No-build zones may run into each other.
+    const pairs = raw.filter((p) => !(parts[p.a].zone && parts[p.b].zone)).map((p) => ({ a: parts[p.a].id, b: parts[p.b].id, kind: p.kind === "near" ? ("near" as const) : ("collide" as const), distance: p.distance }));
+    useCollisions.setState({ result: { pairs, checked: parts.map((p) => p.id), drawing: pairs.length > 0 ? reply.drawing : {} }, running: null, outdated: s().parts !== before });
   } catch (err) {
     if (useCollisions.getState().running !== job) return;
     useCollisions.setState({ running: null });
@@ -194,7 +196,7 @@ let lastRun = 0;
 
 useStore.subscribe((state, prev) => {
   const c = useCollisions.getState();
-  if (!c.open || state.parts === prev.parts) return;
+  if (!c.open || (state.parts === prev.parts && state.view.showZones === prev.view.showZones)) return;
   if (!c.outdated) useCollisions.setState({ outdated: true });
   if (!c.settings.autoUpdate) return;
   clearTimeout(timer);
@@ -233,7 +235,7 @@ export async function interlockingTest(): Promise<void> {
     return;
   }
   const selected = new Set(s().selection);
-  const parts = selected.size > 0 ? s().parts.filter((p) => selected.has(p.id)) : s().parts.filter((p) => p.visible);
+  const parts = selected.size > 0 ? s().parts.filter((p) => selected.has(p.id)) : s().parts.filter((p) => p.visible && !p.zone);
   if (parts.length < 2) {
     toast("The interlocking test needs two parts or more. Select them, or select none to test every shown part.");
     return;

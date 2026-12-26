@@ -2111,7 +2111,7 @@ fn oriented(t: [u32; 3], side: u8) -> [u32; 3] {
 }
 
 /// Union-find root with path halving.
-fn root(parent: &mut [u32], mut x: u32) -> u32 {
+pub(crate) fn root(parent: &mut [u32], mut x: u32) -> u32 {
     while parent[x as usize] != x {
         let up = parent[parent[x as usize] as usize];
         parent[x as usize] = up;
@@ -2120,7 +2120,7 @@ fn root(parent: &mut [u32], mut x: u32) -> u32 {
     x
 }
 
-fn join(parent: &mut [u32], a: u32, b: u32) {
+pub(crate) fn join(parent: &mut [u32], a: u32, b: u32) {
     let (ra, rb) = (root(parent, a), root(parent, b));
     if ra != rb {
         parent[ra.max(rb) as usize] = ra.min(rb);
@@ -3012,7 +3012,7 @@ fn resolve_round(mut w: Wrapped, on_grid: bool, control: &mut Control) -> Repair
 fn mend_spots(w: &Wrapped, control: &mut Control) -> RepairResult<Option<Wrapped>> {
     let (mesh, origin, problems, spots) = w;
     control.stage("Mending what is left");
-    let (mended, map, left) = mend_on_grid(mesh, spots, control)?;
+    let (mended, map, left) = mend_on_grid(mesh, spots, GRID, control)?;
     let crossing = left.iter().filter(|&&(a, b)| a != b).count();
     if left.len() >= spots.len() {
         return Ok(None);
@@ -3464,7 +3464,8 @@ fn spread([a, b, c]: [P3; 3]) -> impl Iterator<Item = P3> {
 }
 
 impl Fix<'_> {
-    fn new(mesh: &Mesh) -> Self {
+    /// `unit`: the grid's step, mm.
+    fn new(mesh: &Mesh, unit: f64) -> Self {
         let tris: Vec<[u32; 3]> = mesh.indices.as_chunks::<3>().0.to_vec();
         let pos: Vec<[f32; 3]> = mesh.positions.as_chunks::<3>().0.to_vec();
         let (start, around) = vertex_rings(pos.len(), &tris);
@@ -3500,10 +3501,16 @@ impl Fix<'_> {
             big: Vec::new(),
             filed: Default::default(),
             cell: LOOSE_CELL * GRID,
-            unit: GRID,
+            unit,
             part: None,
             tests: Default::default(),
         }
+    }
+
+    /// The point `steps` of the grid from the one nearest `p`.
+    fn on_grid(&self, p: P3, steps: [i64; 3]) -> [f32; 3] {
+        let step = |k: usize| (p[k] / self.unit).round() as i64 + steps[k];
+        [0, 1, 2].map(|k| (step(k) as f64 * self.unit) as f32)
     }
 
     fn point(&self, v: u32) -> P3 {
@@ -3769,12 +3776,10 @@ impl Fix<'_> {
         let reach = NUDGE_REACH * self.unit;
         let within = |o: &[f32; 3]| (0..3).all(|k| (o[k] as f64 - x[k]).abs() <= reach);
         let mut options: Vec<[f32; 3]> = Vec::with_capacity(48);
-        let at = grid_cell(here.map(f64::from));
         for dx in -2..=2 {
             for dy in -2..=2 {
                 for dz in -2..=2 {
-                    let c = [at[0] + dx, at[1] + dy, at[2] + dz];
-                    options.push(grid_point(c).map(|x| x as f32));
+                    options.push(self.on_grid(here.map(f64::from), [dx, dy, dz]));
                 }
             }
         }
@@ -4140,8 +4145,7 @@ impl Fix<'_> {
                 Some((faces, center)) => {
                     made.extend(faces);
                     if let Some(c) = center {
-                        let on_grid = grid_point(grid_cell(c.map(f64::from)));
-                        extra.extend_from_slice(&on_grid.map(|x| x as f32));
+                        extra.extend(self.on_grid(c.map(f64::from), [0; 3]));
                     }
                 }
                 None => return false,
@@ -4461,7 +4465,7 @@ fn trim_blades(
     if tips.is_empty() && rims.is_empty() {
         return Ok(None);
     }
-    let mut fix = Fix::new(mesh);
+    let mut fix = Fix::new(mesh, GRID);
     fix.part = Some(part);
     // How often each tip slid.
     let mut slid: std::collections::HashMap<u32, usize> = Default::default();
@@ -4544,14 +4548,19 @@ fn swept(mesh: &Mesh, (out, origin): (Mesh, Vec<u32>)) -> (Mesh, Vec<u32>) {
 }
 
 /// Mends the crossings among `spots` (pairs that cross; (t, t) marks a face on an edge that is not
-/// closed, which stays as it is) on the grid (`Fix`), spot by spot: vertices nudged to nearby grid
-/// points, then thin faces flipped or collapsed (thinnest first, shortest edge first), then what
+/// closed, which stays as it is) on the grid of step `unit` mm (`Fix`), spot by spot: vertices
+/// nudged to nearby grid points, then thin faces flipped or collapsed (thinnest first, shortest edge first), then what
 /// still crosses cut out and patched (a patch's centre on the grid too), in rounds until nothing
 /// crosses or a round mends less than an eighth of what was broken. The mesh (patch vertices after
 /// the others), per face the face of `mesh` it keeps the plane of (NEW for patches), and the spots
 /// left, as they are numbered in the mesh.
-fn mend_on_grid(mesh: &Mesh, spots: &[(u32, u32)], control: &mut Control) -> RepairResult<Mended> {
-    let mut fix = Fix::new(mesh);
+pub(crate) fn mend_on_grid(
+    mesh: &Mesh,
+    spots: &[(u32, u32)],
+    unit: f64,
+    control: &mut Control,
+) -> RepairResult<Mended> {
+    let mut fix = Fix::new(mesh, unit);
     let pairs: Vec<(u32, u32)> = spots.iter().copied().filter(|&(a, b)| a != b).collect();
     let pairs = &pairs[..];
     let mut seeds: Vec<u32> = pairs.iter().flat_map(|&(a, b)| [a, b]).collect();
@@ -4744,7 +4753,7 @@ const PINCH_ROUNDS: usize = 64;
 const FRESH: u32 = 1 << 31;
 
 /// A mended mesh, per face the face it keeps the plane of, and its spots.
-type Mended = (Mesh, Vec<u32>, Vec<(u32, u32)>);
+pub(crate) type Mended = (Mesh, Vec<u32>, Vec<(u32, u32)>);
 
 /// A wrapped mesh, the input triangle each of its faces came from, its check, and its spots: the
 /// pairs of its faces that still cross, and (t, t) for each face t on an edge that is not closed.
@@ -5080,7 +5089,7 @@ pub(super) fn mend_flat(
     control: &mut Control,
 ) -> RepairResult<Option<(Mesh, Vec<u32>)>> {
     let part = Part::new(part);
-    let mut fix = Fix::new(mesh);
+    let mut fix = Fix::new(mesh, GRID);
     fix.part = Some(&part);
     let mut changed = 0;
     let mut left: Vec<u32> = flat.to_vec();
@@ -6044,7 +6053,7 @@ mod tests {
         // The point of a pyramid 1 mm high would fold down flat onto its foot.
         let mesh = spike(0.0, 1.0, [3.0, 3.0]);
         for keep in [Keep::Surface, Keep::Blade, Keep::Flat(1e-4)] {
-            let mut fix = Fix::new(&mesh);
+            let mut fix = Fix::new(&mesh, GRID);
             for u in 1..5 {
                 assert!(!fix.collapse(0, u, keep));
             }

@@ -16,6 +16,8 @@ import { offerRecovery, startAutosave } from "./io/autosave";
 import { useCloseGuard, useFileDrop } from "./io/hooks";
 import { refreshRecent } from "./io/recent";
 import { useKeyboardShortcuts } from "./keyboard";
+import { startCopies } from "./lod/copies";
+import { startLoosePieces } from "./loose/pieces";
 import { startBadgeChecks } from "./repair/badges";
 import { isDirty, useStore } from "./store";
 import "./App.css";
@@ -37,6 +39,8 @@ export default function App() {
   useCloseGuard();
   // The parts tree's damage badges: every part mesh is checked in the background, now and after each change.
   useEffect(() => startBadgeChecks(), []);
+  useEffect(() => startLoosePieces(), []);
+  useEffect(() => startCopies(), []);
   // Autosave runs while the app does; at start it offers what a crashed run left, and reads the recent files.
   useEffect(() => startAutosave(), []);
   useEffect(() => {

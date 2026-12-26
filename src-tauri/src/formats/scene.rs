@@ -12,6 +12,7 @@
 //! An object is the shapes under one name: a Shape's own DEF name, else that of the nearest named
 //! node round it. Shapes with no name anywhere are an object each.
 
+use super::paint::{NO_PICTURE, Paint};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -47,6 +48,13 @@ impl Node {
     pub fn numbers(&self, name: &str) -> Option<&[f64]> {
         match self.field(name)? {
             Field::Numbers(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    fn texts(&self, name: &str) -> Option<&[String]> {
+        match self.field(name)? {
+            Field::Text(t) => Some(t),
             _ => None,
         }
     }
@@ -158,6 +166,8 @@ pub(crate) struct SceneObject {
     pub indices: Vec<u32>,
     pub color: Option<[u8; 3]>,
     pub colors: Option<Vec<u8>>,
+    /// Its pictures are indices into the list `collect` fills.
+    pub paint: Option<Paint>,
 }
 
 /// One shape's triangles in world space, with its colours.
@@ -169,12 +179,18 @@ struct Piece {
     /// Per triangle, when the geometry has colours.
     colors: Option<Vec<[u8; 3]>>,
     material: Option<[u8; 3]>,
+    /// The picture's place in the list and u, v of each triangle's corners.
+    picture: Option<(u32, Vec<Corners>)>,
 }
+
+type Corners = [[f32; 2]; 3];
 
 #[derive(Default)]
 struct Skipped {
     kinds: Vec<String>,
     inline: usize,
+    /// The picture files named so far.
+    pictures: Vec<String>,
 }
 
 /// The objects of a scene, every length times `scale` (mm per file unit).
@@ -182,6 +198,7 @@ pub(crate) fn collect(
     roots: &[Rc<Node>],
     scale: f64,
     warnings: &mut Vec<String>,
+    pictures: &mut Vec<String>,
 ) -> Vec<SceneObject> {
     let mut pieces = Vec::new();
     let mut skipped = Skipped::default();
@@ -189,6 +206,7 @@ pub(crate) fn collect(
     for root in roots {
         walk(root, &start, None, &mut pieces, &mut skipped, 0);
     }
+    *pictures = std::mem::take(&mut skipped.pictures);
     if !skipped.kinds.is_empty() {
         warnings.push(format!(
             "Some shapes were left out: tricky3D does not read {} nodes.",
@@ -284,7 +302,11 @@ fn shape(
         .child(&["Appearance"])
         .and_then(|a| a.child(&["Material", "TwoSidedMaterial"]))
         .map(|mat| to_rgb(mat.vector("diffuseColor", [0.8, 0.8, 0.8])));
-    let Some((local, triangles, colors)) = triangulate(geometry) else {
+    let picture = node
+        .child(&["Appearance"])
+        .and_then(|a| a.child(&["ImageTexture"]))
+        .and_then(|t| t.texts("url")?.first().cloned());
+    let Some((local, triangles, colors, uv)) = triangulate(geometry) else {
         let kind = geometry.kind.clone();
         if !skipped.kinds.contains(&kind) {
             skipped.kinds.push(kind);
@@ -299,11 +321,28 @@ fn shape(
         positions.extend(crate::mesh::transform_point(m, *p));
     }
     // A mirroring transform turns the triangles round, so they keep facing out.
-    let triangles = if crate::mesh::linear_determinant(m) < 0.0 {
+    let turned = crate::mesh::linear_determinant(m) < 0.0;
+    let triangles = if turned {
         triangles.into_iter().map(|[a, b, c]| [a, c, b]).collect()
     } else {
         triangles
     };
+    let picture = picture.zip(uv).map(|(name, uv)| {
+        let at = skipped
+            .pictures
+            .iter()
+            .position(|p| *p == name)
+            .unwrap_or_else(|| {
+                skipped.pictures.push(name);
+                skipped.pictures.len() - 1
+            });
+        let uv = if turned {
+            uv.into_iter().map(|[a, b, c]| [a, c, b]).collect()
+        } else {
+            uv
+        };
+        (at as u32, uv)
+    });
     out.push(Piece {
         scope: scope.map(str::to_string),
         named: scope.is_some(),
@@ -311,6 +350,7 @@ fn shape(
         triangles,
         colors,
         material,
+        picture,
     });
 }
 
@@ -347,11 +387,21 @@ fn object(pieces: Vec<Piece>) -> SceneObject {
     let mut positions = Vec::new();
     let mut indices = Vec::new();
     let mut colors = several.then(Vec::new);
+    let mut paint = pieces
+        .iter()
+        .any(|p| p.picture.is_some())
+        .then(Paint::default);
     for p in pieces {
         let base = (positions.len() / 3) as u32;
         positions.extend(p.positions.iter().map(|&x| x as f32));
         for (t, tri) in p.triangles.iter().enumerate() {
             indices.extend(tri.map(|v| v + base));
+            if let Some(out) = &mut paint {
+                match &p.picture {
+                    Some((k, uv)) => out.push(*k, uv[t]),
+                    None => out.push(NO_PICTURE, [[0.0; 2]; 3]),
+                }
+            }
             if let Some(out) = &mut colors {
                 let c = p
                     .colors
@@ -369,6 +419,7 @@ fn object(pieces: Vec<Piece>) -> SceneObject {
         indices,
         color,
         colors,
+        paint,
     }
 }
 
@@ -446,9 +497,18 @@ fn transform(node: &Node) -> Matrix {
 
 type Triangulated = (Vec<f64>, Vec<[u32; 3]>, Option<Vec<[u8; 3]>>);
 
+/// Points, triangles, colours per triangle, and picture corners per triangle.
+type Shape = (
+    Vec<f64>,
+    Vec<[u32; 3]>,
+    Option<Vec<[u8; 3]>>,
+    Option<Vec<Corners>>,
+);
+
 /// The geometry's points (local, x y z), triangles and per-triangle colours; None for a kind that
 /// is not read.
-fn triangulate(g: &Node) -> Option<Triangulated> {
+fn triangulate(g: &Node) -> Option<Shape> {
+    let mut uv = None;
     let points = || -> Vec<f64> {
         g.child(&["Coordinate", "CoordinateDouble"])
             .and_then(|c| c.numbers("point"))
@@ -476,6 +536,7 @@ fn triangulate(g: &Node) -> Option<Triangulated> {
                 polygon_of.extend(std::iter::repeat_n(f as u32, tris.len() - before));
             }
             let colors = face_set_colors(g, index, &tris, &polygon_of);
+            uv = face_set_uv(g, index, &tris, &polygon_of);
             (points, tris, colors)
         }
         "IndexedTriangleSet" | "IndexedTriangleFanSet" | "IndexedTriangleStripSet" => {
@@ -504,6 +565,7 @@ fn triangulate(g: &Node) -> Option<Triangulated> {
                 }
             }
             let colors = vertex_colors(g, &tris);
+            uv = vertex_uv(g, &tris);
             (points, tris, colors)
         }
         "TriangleSet" | "TriangleFanSet" | "TriangleStripSet" => {
@@ -534,6 +596,7 @@ fn triangulate(g: &Node) -> Option<Triangulated> {
                 }
             }
             let colors = vertex_colors(g, &tris);
+            uv = vertex_uv(g, &tris);
             (points, tris, colors)
         }
         "Box" => {
@@ -558,12 +621,12 @@ fn triangulate(g: &Node) -> Option<Triangulated> {
         _ => return None,
     };
     let (points, tris, colors) = out;
-    let tris = if ccw {
-        tris
-    } else {
-        tris.into_iter().map(|[a, b, c]| [a, c, b]).collect()
-    };
-    Some((points, tris, colors))
+    if ccw {
+        return Some((points, tris, colors, uv));
+    }
+    let tris = tris.into_iter().map(|[a, b, c]| [a, c, b]).collect();
+    let uv = uv.map(|uv| uv.into_iter().map(|[a, b, c]| [a, c, b]).collect());
+    Some((points, tris, colors, uv))
 }
 
 /// The polygons of an index list with −1 between them (the last may lack its −1).
@@ -669,6 +732,66 @@ fn vertex_colors(g: &Node, tris: &[[u32; 3]]) -> Option<Vec<[u8; 3]>> {
     } else {
         (0..tris.len()).map(at).collect()
     })
+}
+
+/// The points of a TextureCoordinate node.
+fn uv_points(g: &Node) -> Option<&[[f64; 2]]> {
+    let points = g.child(&["TextureCoordinate"])?.numbers("point")?;
+    Some(points.as_chunks::<2>().0).filter(|p| !p.is_empty())
+}
+
+fn uv_at(points: &[[f64; 2]], i: usize) -> [f32; 2] {
+    points.get(i).map_or([0.0; 2], |p| p.map(|x| x as f32))
+}
+
+fn vertex_uv(g: &Node, tris: &[[u32; 3]]) -> Option<Vec<Corners>> {
+    let points = uv_points(g)?;
+    Some(
+        tris.iter()
+            .map(|t| t.map(|v| uv_at(points, v as usize)))
+            .collect(),
+    )
+}
+
+/// texCoordIndex runs alongside coordIndex, as colorIndex does; without one the point's own number counts.
+fn face_set_uv(
+    g: &Node,
+    coord_index: &[f64],
+    tris: &[[u32; 3]],
+    polygon_of: &[u32],
+) -> Option<Vec<Corners>> {
+    let points = uv_points(g)?;
+    let Some(index) = g.numbers("texCoordIndex").filter(|c| !c.is_empty()) else {
+        return vertex_uv(g, tris);
+    };
+    let mut corner: HashMap<(u32, u32), [f32; 2]> = HashMap::new();
+    let mut f = 0u32;
+    // Polygons are counted as `polygons` gives them: runs of three corners or more.
+    let mut at = 0;
+    for run in coord_index.split(|&i| i < 0.0) {
+        if run.len() >= 3 {
+            for (k, &i) in run.iter().enumerate() {
+                let t = index.get(at + k).copied().unwrap_or(-1.0);
+                corner.insert(
+                    (f, i as u32),
+                    if t < 0.0 {
+                        [0.0; 2]
+                    } else {
+                        uv_at(points, t as usize)
+                    },
+                );
+            }
+            f += 1;
+        }
+        at += run.len() + 1;
+    }
+    let of = |t: &[u32; 3], f: u32| t.map(|v| corner.get(&(f, v)).copied().unwrap_or_default());
+    Some(
+        tris.iter()
+            .zip(polygon_of)
+            .map(|(t, &f)| of(t, f))
+            .collect(),
+    )
 }
 
 /// Triangle colours of an IndexedFaceSet, from colorIndex when there is one.
@@ -896,7 +1019,7 @@ mod tests {
                 ],
             );
             let mut warnings = Vec::new();
-            let objects = collect(&[t], 1.0, &mut warnings);
+            let objects = collect(&[t], 1.0, &mut warnings, &mut Vec::new());
             assert_eq!(objects.len(), 1, "{kind}");
             let v = signed_volume(&objects[0]);
             assert!(
@@ -924,7 +1047,7 @@ mod tests {
                 ("children", Field::Nodes(vec![shape])),
             ],
         );
-        let objects = collect(&[t], 1.0, &mut Vec::new());
+        let objects = collect(&[t], 1.0, &mut Vec::new(), &mut Vec::new());
         assert!((signed_volume(&objects[0]) - 8.0).abs() < 1e-9);
     }
 

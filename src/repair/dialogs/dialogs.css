@@ -255,6 +255,30 @@
   }
 }
 
+/* ---------- Apply repair ---------- */
+
+.rp-apply-changes .dlg-note,
+.rp-apply-changes .rp-warning {
+  margin: 0 0 6px;
+}
+
+.rp-apply-pieces {
+  max-height: 180px;
+  margin: 0 0 6px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.rp-apply-pieces li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0;
+}
+
 /* ---------- Script settings ---------- */
 
 .dlg.dlg-rp-settings {

@@ -4,21 +4,22 @@
 // that did not end normally, it offers to restore that run's latest autosave.
 import { isTauri } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { isDirty, useStore, type AppState, type Part, type Vec3 } from "../store";
+import { allPlates, isDirty, useStore, type AppState, type Part, type Plate, type Vec3 } from "../store";
 import { toast } from "../ui";
-import { errorMessage, loadRecovered, projectMesh } from "./files";
+import { errorMessage, loadRecovered, projectOut } from "./files";
 import { autosaveProject, autosaveRecovery, dismissAutosave, openAutosave, type Recovery } from "./ipc";
 
 /** What the last autosave held, by identity: the store replaces parts and platform on every change. */
 export interface Autosaved {
   parts: readonly Part[];
   platform: Vec3;
+  plates: readonly Plate[];
 }
 
 /** True when an autosave is due: the project has parts, changes not in a file, and changed since `last`. */
-export function autosaveDue(s: Pick<AppState, "parts" | "platform" | "saved">, last: Autosaved | null): boolean {
-  if (s.parts.length === 0 || !isDirty(s as AppState)) return false;
-  return !last || last.parts !== s.parts || last.platform !== s.platform;
+export function autosaveDue(s: Pick<AppState, "parts" | "platform" | "saved" | "plates" | "plate">, last: Autosaved | null): boolean {
+  if (allPlates(s).every((p) => p.parts.length === 0) || !isDirty(s as AppState)) return false;
+  return !last || last.parts !== s.parts || last.platform !== s.platform || last.plates !== s.plates;
 }
 
 /** The sentence offering a crashed run's autosave. */
@@ -38,9 +39,10 @@ export async function autosaveNow(write = autosaveProject): Promise<boolean> {
   const s = useStore.getState();
   if (writing || !autosaveDue(s, last)) return false;
   writing = true;
-  const snapshot = { parts: s.parts, platform: s.platform };
+  const snapshot = { parts: s.parts, platform: s.platform, plates: s.plates };
   try {
-    await write(s.platform, s.parts.map(projectMesh));
+    const { meshes, extras } = projectOut(s);
+    await write(s.platform, meshes, extras);
     last = snapshot;
     return true;
   } catch (err) {
@@ -95,7 +97,7 @@ export async function offerRecovery(): Promise<void> {
   }
   if (restore) {
     try {
-      loadRecovered(await openAutosave(offer.id), new Date(offer.savedAt));
+      await loadRecovered(await openAutosave(offer.id), new Date(offer.savedAt));
     } catch (err) {
       toast(errorMessage(err, "Could not restore the project"), "error");
     }

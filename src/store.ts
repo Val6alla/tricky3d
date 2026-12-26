@@ -5,6 +5,8 @@ import { boundsOf, IDENTITY, makeBox, translation, unionBounds } from "./mesh";
 import { IS_MAC, selectHint } from "./platform";
 import { EXPORT_TYPES } from "./io/exportTypes";
 import type { ExportType, MeshStats } from "./io/ipc";
+import type { Paint } from "./texture/paint";
+import { carriedLoose, type LooseEntry } from "./loose/carry";
 import type { Measurement } from "./measure/types";
 import type { PartAnalysis } from "./analysis/types";
 
@@ -29,6 +31,10 @@ export interface PartPacking {
 /** What a part without settings of its own packs with. */
 export const DEFAULT_PACKING: PartPacking = { priority: 5, rotation: "default" };
 
+/** Level of detail: how much of its triangles a part is drawn with, in percent; "auto" only while the view moves. */
+export type PartLod = "auto" | 100 | 50 | 25 | 10;
+export const PART_LODS: readonly PartLod[] = ["auto", 100, 50, 25, 10];
+
 export interface Part {
   id: string;
   name: string;
@@ -43,16 +49,38 @@ export interface Part {
   measurements?: readonly Measurement[];
   /** Its analyses with their results (src/analysis); absent when it has none. A new mesh drops them. */
   analyses?: readonly PartAnalysis[];
-  /** A colour per triangle (r, g, b bytes), drawn instead of `color`: Wall thickness's coloured part. A new mesh drops it. */
+  /** A colour per triangle (r, g, b bytes), drawn instead of `color`: from its file, or Wall thickness's coloured part. A new mesh drops it. */
   colors?: Uint8Array;
+  /** Pictures over its triangles, from its file (src/texture). A new mesh drops them. */
+  paint?: Paint;
+  /** False: drawn in `color` although it has colours or pictures. */
+  showColours?: boolean;
+  /** The group it is listed under in the parts tree. */
+  group?: string;
+  /** Pieces that came loose in repairs, as last seen; loosePieces() (src/loose) says which are still there. */
+  loose?: readonly LooseEntry[];
+  /** A no-build zone: room on the platform that packing keeps clear, never exported or counted as a part. */
+  zone?: boolean;
   /** Its own packing settings; absent means DEFAULT_PACKING. */
   packing?: PartPacking;
+  /** Absent means 100. The picture only: everything else works on the full mesh. */
+  lod?: PartLod;
   /**
    * The file the part was imported from, or the source of the part it was made from (cut pieces, shells, merges,
    * Boolean results, repairs, copies); absent for parts that never came from a file. Save and Export suggest its
    * name and open in its folder.
    */
   source?: string;
+}
+
+/**
+ * One of the project's platforms. All have the same size, and each part keeps its place on its own. The shown one's
+ * parts are the store's `parts`, and what is kept here for it is out of date: allPlates() has every platform as it is.
+ */
+export interface Plate {
+  id: string;
+  name: string;
+  parts: readonly Part[];
 }
 
 export type Projection = "perspective" | "orthographic";
@@ -67,6 +95,8 @@ export interface ViewSettings {
   showRulers: boolean;
   /** Show the move and rotate gizmo whenever parts are selected, not only after Move, Rotate, W, E or a scale. Remembered. */
   alwaysShowGizmo: boolean;
+  /** Off: no-build zones are hidden, and packing and collision checks take no notice of them. */
+  showZones: boolean;
 }
 
 /** The active tool, shown in the status bar. */
@@ -127,6 +157,13 @@ export interface ClipboardPart {
   color: string;
   locked: boolean;
   packing?: PartPacking;
+  lod?: PartLod;
+  colors?: Uint8Array;
+  paint?: Paint;
+  showColours?: boolean;
+  group?: string;
+  loose?: readonly LooseEntry[];
+  zone?: boolean;
   stats: MeshStats | null;
   edges: Float32Array | null;
   source?: string;
@@ -143,8 +180,16 @@ export interface NewPart {
   measurements?: readonly Measurement[];
   analyses?: readonly PartAnalysis[];
   colors?: Uint8Array;
+  paint?: Paint;
+  showColours?: boolean;
+  group?: string;
+  loose?: readonly LooseEntry[];
   packing?: PartPacking;
+  lod?: PartLod;
   source?: string;
+  zone?: boolean;
+  /** Opening a project: which of its platforms the part is on. */
+  plate?: number;
 }
 
 /** Parts to take out (by id) and the parts that take their place. */
@@ -156,7 +201,7 @@ export interface Replacement {
 }
 
 /** Display and naming fields that patchParts may change. */
-export type PartPatch = Partial<Pick<Part, "name" | "visible" | "transparent" | "locked" | "color" | "packing">>;
+export type PartPatch = Partial<Pick<Part, "name" | "visible" | "transparent" | "locked" | "color" | "packing" | "lod" | "showColours" | "group" | "zone">>;
 
 /** A patch for parts that stay, applied in the same undo step as a replacement (Apply repair › compare). */
 export interface PartsPatch {
@@ -247,8 +292,17 @@ export function loadAutosaveMinutes(): AutosaveMinutes {
   return AUTOSAVE_CHOICES.find((m) => m === stored) ?? 5;
 }
 
+let plateSeq = 0;
+export const nextPlateId = () => `platform-${++plateSeq}`;
+
+/** A project's first platform, empty. */
+function onePlate(): Pick<AppState, "plates" | "plate"> {
+  const id = nextPlateId();
+  return { plates: [{ id, name: "Platform 1", parts: [] }], plate: id };
+}
+
 let partSeq = 0;
-const nextPartId = () => `part-${++partSeq}`;
+export const nextPartId = () => `part-${++partSeq}`;
 
 /** Applies `change` to the parts named in `ids`. Returns the same array when nothing changed, so no undo step is recorded. */
 function mapParts(parts: Part[], ids: Iterable<string>, change: (p: Part) => Part): Part[] {
@@ -288,7 +342,13 @@ function buildParts(newParts: NewPart[], colorStart: number): Part[] {
       ...(p.measurements && p.measurements.length > 0 ? { measurements: p.measurements } : {}),
       ...(p.analyses && p.analyses.length > 0 ? { analyses: p.analyses } : {}),
       ...(p.colors && p.colors.length === p.mesh.indices.length ? { colors: p.colors } : {}),
+      ...(p.paint && p.paint.picture.length * 3 === p.mesh.indices.length ? { paint: p.paint } : {}),
+      ...(p.showColours === false ? { showColours: false } : {}),
+      ...(p.group ? { group: p.group } : {}),
+      ...(p.loose && p.loose.length > 0 ? { loose: p.loose } : {}),
       ...(p.packing ? { packing: p.packing } : {}),
+      ...(p.lod ? { lod: p.lod } : {}),
+      ...(p.zone ? { zone: true } : {}),
       ...(p.source ? { source: p.source } : {}),
     }),
   );
@@ -300,6 +360,16 @@ export interface ProjectData {
   path: string | null;
   platform: Vec3;
   parts: NewPart[];
+  /** The platforms' names when there are several, and which one is shown. */
+  plates?: readonly string[];
+  plate?: number;
+}
+
+/** What a project file holds, by identity. `plates` is there when it has more than one. */
+export interface Saved {
+  parts: readonly Part[];
+  platform: Vec3;
+  plates?: readonly Plate[];
 }
 
 export interface AppState {
@@ -311,8 +381,11 @@ export interface AppState {
   selection: string[];
   /** Build platform size in mm (X, Y, Z). The platform spans 0..size on each axis. */
   platform: Vec3;
+  /** The project's platforms, at least one, and the id of the one shown. */
+  plates: readonly Plate[];
+  plate: string;
   /** Parts and platform as last saved or opened; see isDirty(). */
-  saved: { parts: Part[]; platform: Vec3 };
+  saved: Saved;
   /** Bumped by New project and Open project, so slow work (imports, saves) can tell its project was replaced. */
   generation: number;
   history: History;
@@ -351,9 +424,10 @@ export interface AppState {
    * replacement's new parts take the place in the list of the first part it removes, or when it removes none
    * go right after its `after` part, else at the end; all the new parts become the selection. Locked parts
    * are removed too: callers decide what may be replaced. `patch` changes display fields of parts that stay,
-   * in the same undo step. Returns the new ids in order.
+   * in the same undo step. `selected` says which of the new parts, by their place among them, are selected instead of
+   * all. Returns the new ids in order.
    */
-  replaceParts(replacements: Replacement[], label: string, patch?: PartsPatch): string[];
+  replaceParts(replacements: Replacement[], label: string, patch?: PartsPatch, selected?: (index: number) => boolean): string[];
   renamePart(id: string, name: string): void;
   setPartsVisible(ids: string[], visible: boolean): void;
   setPartsTransparent(ids: string[], transparent: boolean): void;
@@ -366,6 +440,8 @@ export interface AppState {
   setMeasurements(changes: ReadonlyMap<string, readonly Measurement[]>, label: string): void;
   /** Sets the analyses of parts (by id; an empty list removes them) as one undo step labelled `label`. */
   setAnalyses(changes: ReadonlyMap<string, readonly PartAnalysis[]>, label: string): void;
+  /** Sets the loose pieces of parts (by id) as one undo step labelled `label`. */
+  setLoose(changes: ReadonlyMap<string, readonly LooseEntry[]>, label: string): void;
   /**
    * Sets part matrices (column-major, as Part.matrix). With a label this is one undo step. With
    * null it is a live preview, e.g. during a gizmo drag, that recordChange() later makes one step.
@@ -387,6 +463,11 @@ export interface AppState {
   select(ids: string[], mode?: SelectMode): void;
   clearSelection(): void;
   setPlatform(size: Vec3): void;
+  /**
+   * Sets the platforms, each with its own parts, and shows `plate`. With a label this is one undo step; with null,
+   * looking at another platform, it is none.
+   */
+  setPlates(plates: readonly Plate[], plate: string, label: string | null): void;
   /** Changes view settings; the remembered ones (showPlatform, alwaysShowGizmo) in the patch are saved too. */
   setView(patch: Partial<ViewSettings>): void;
   setTool(tool: Tool): void;
@@ -407,7 +488,7 @@ export interface AppState {
    * Marks the project as saved to `path`. `written` is what the file holds when it differs from the
    * current state (edits made while it was written stay unsaved); by default the current state.
    */
-  markSaved(path: string, name: string, written?: { parts: Part[]; platform: Vec3 }): void;
+  markSaved(path: string, name: string, written?: Saved): void;
 }
 
 const initialParts: Part[] = [];
@@ -420,12 +501,12 @@ export const useStore = create<AppState>()((set, get) => {
   /** Records the change from `before` to the current state as one undo step, if the parts changed. */
   function commit(label: string, before: Snapshot) {
     const s = get();
-    if (s.parts === before.parts) return;
-    const entry = { label, before, after: { parts: s.parts, selection: s.selection } };
-    set({ history: pushEntry(s.history, entry, s.parts) });
+    if (s.parts === before.parts && s.plates === (before.plates ?? s.plates)) return;
+    const entry = { label, before, after: snap() };
+    set({ history: pushEntry(s.history, entry, allPlates(s).flatMap((p) => p.parts)) });
   }
 
-  const snap = (): Snapshot => ({ parts: get().parts, selection: get().selection });
+  const snap = (): Snapshot => ({ parts: get().parts, selection: get().selection, plates: get().plates, plate: get().plate });
 
   /** The state before a live preview (a gizmo drag) that recordChange() has not made an undo step yet. */
   let preview: Snapshot | null = null;
@@ -446,7 +527,8 @@ export const useStore = create<AppState>()((set, get) => {
   /** Restores a snapshot; the selection keeps only ids that exist in it. */
   function restore(target: Snapshot, history: History) {
     const known = new Set(target.parts.map((p) => p.id));
-    set({ history, parts: target.parts, selection: target.selection.filter((id) => known.has(id)) });
+    const { plates = get().plates, plate = get().plate } = target;
+    set({ history, plates, plate, parts: target.parts, selection: target.selection.filter((id) => known.has(id)) });
   }
 
   return {
@@ -455,6 +537,7 @@ export const useStore = create<AppState>()((set, get) => {
     parts: initialParts,
     selection: [],
     platform: initialPlatform,
+    ...onePlate(),
     saved: { parts: initialParts, platform: initialPlatform },
     generation: 0,
     history: emptyHistory(),
@@ -465,6 +548,7 @@ export const useStore = create<AppState>()((set, get) => {
       showAxes: true,
       showRulers: true,
       alwaysShowGizmo: loadSetting(ALWAYS_SHOW_GIZMO_KEY) !== "0",
+      showZones: true,
     },
     tool: SELECT_TOOL,
     gizmoMode: null,
@@ -529,7 +613,7 @@ export const useStore = create<AppState>()((set, get) => {
       const copies = sources.map((p): NewPart => {
         const m = [...p.matrix];
         m[12] += dx;
-        return { name: `${p.name} (copy)`, mesh: p.mesh, matrix: m, color: p.color, locked: p.locked, packing: p.packing, source: p.source };
+        return { name: `${p.name} (copy)`, mesh: p.mesh, matrix: m, color: p.color, locked: p.locked, packing: p.packing, lod: p.lod, colors: p.colors, paint: p.paint, showColours: p.showColours, group: p.group, loose: p.loose, zone: p.zone, source: p.source };
       });
       return get().addParts(copies, "Duplicate");
     },
@@ -547,6 +631,13 @@ export const useStore = create<AppState>()((set, get) => {
           color: p.color,
           locked: p.locked,
           ...(p.packing ? { packing: p.packing } : {}),
+          ...(p.lod ? { lod: p.lod } : {}),
+          ...(p.colors ? { colors: p.colors } : {}),
+          ...(p.paint ? { paint: p.paint } : {}),
+          ...(p.showColours === false ? { showColours: false } : {}),
+          ...(p.group ? { group: p.group } : {}),
+          ...(p.loose ? { loose: p.loose } : {}),
+          ...(p.zone ? { zone: true } : {}),
           stats: cachedStats(p.mesh) ?? null,
           edges: cachedProblemEdges(p.mesh) ?? null,
           source: p.source,
@@ -568,7 +659,7 @@ export const useStore = create<AppState>()((set, get) => {
       const copies = clip.map((p): NewPart => {
         const matrix = [...p.matrix];
         matrix[12] += shift;
-        return { name: p.name, mesh: p.mesh, matrix, color: p.color, locked: p.locked, packing: p.packing, source: p.source };
+        return { name: p.name, mesh: p.mesh, matrix, color: p.color, locked: p.locked, packing: p.packing, lod: p.lod, colors: p.colors, paint: p.paint, showColours: p.showColours, group: p.group, loose: p.loose, zone: p.zone, source: p.source };
       });
       const label = clip.length === 1 ? `Paste ${clip[0].name}` : `Paste ${clip.length} parts`;
       const ids = get().addParts(copies, label);
@@ -580,12 +671,21 @@ export const useStore = create<AppState>()((set, get) => {
       return ids;
     },
 
-    replaceParts(replacements, label, patch) {
+    replaceParts(replacements, label, patch, selected = () => true) {
       const before = begin();
       const index = new Map(before.parts.map((p, i) => [p.id, i]));
       const doomed = new Set(replacements.flatMap((r) => r.remove).filter((id) => index.has(id)));
+      // What an edit makes keeps the group and the level of detail of the first part it works on, and their loose pieces
+      // go with it, to be looked for in the new meshes.
+      const carried = (r: Replacement, made: NewPart) => {
+        const from = [...r.remove, ...(r.after === undefined ? [] : [r.after])].flatMap((id) => before.parts[index.get(id) ?? -1] ?? []);
+        const named = { ...made, group: made.group ?? from[0]?.group, lod: made.lod ?? from[0]?.lod };
+        // What is made of no-build zones alone is one too.
+        const p = from.length > 0 && from.every((o) => o.zone) ? { ...named, zone: true } : named;
+        return p.loose || from.some((o) => o.loose?.length) ? { ...p, loose: carriedLoose(from, p.matrix ?? IDENTITY, p.loose) } : p;
+      };
       const added = buildParts(
-        replacements.flatMap((r) => r.add),
+        replacements.flatMap((r) => r.add.map((p) => carried(r, p))),
         before.parts.length,
       );
       const kept = patch
@@ -612,7 +712,7 @@ export const useStore = create<AppState>()((set, get) => {
         else put(doomed.has(before.parts[anchor].id) ? slots : behind, anchor, mine);
       }
       const parts = kept.flatMap((p, i) => [...(slots.get(i) ?? []), ...(doomed.has(p.id) ? [] : [p]), ...(behind.get(i) ?? [])]);
-      set({ parts: [...parts, ...tail], selection: added.map((p) => p.id) });
+      set({ parts: [...parts, ...tail], selection: added.filter((_, i) => selected(i)).map((p) => p.id) });
       commit(label, before);
       return added.map((p) => p.id);
     },
@@ -675,6 +775,14 @@ export const useStore = create<AppState>()((set, get) => {
       commit(label, before);
     },
 
+    setLoose(changes, label) {
+      const before = begin();
+      const parts = mapParts(before.parts, changes.keys(), (p) => ({ ...p, loose: changes.get(p.id) }));
+      if (parts === before.parts) return;
+      set({ parts });
+      commit(label, before);
+    },
+
     setPartMatrices(matrices, label) {
       const before = label === null ? snap() : begin();
       const parts = mapParts(before.parts, matrices.keys(), (p) => {
@@ -731,7 +839,8 @@ export const useStore = create<AppState>()((set, get) => {
     },
 
     select(ids, mode = "replace") {
-      const known = new Set(get().parts.map((p) => p.id));
+      const { parts, view } = get();
+      const known = new Set(parts.filter((p) => view.showZones || !p.zone).map((p) => p.id));
       const valid = ids.filter((id) => known.has(id));
       set((s) => {
         if (mode === "replace") return { selection: [...new Set(valid)] };
@@ -753,6 +862,16 @@ export const useStore = create<AppState>()((set, get) => {
       // Same size again (OK in the dialog without changes) is not an edit.
       if (size.every((v, i) => v === get().platform[i])) return;
       if (size.every((v) => Number.isFinite(v) && v > 0)) set({ platform: size });
+    },
+
+    setPlates(plates, plate, label) {
+      const before = begin();
+      const shown = plates.find((p) => p.id === plate);
+      if (!shown) return;
+      const parts = shown.parts === before.parts ? before.parts : [...shown.parts];
+      const known = new Set(parts.map((p) => p.id));
+      set((s) => ({ plates, plate, parts, selection: s.selection.filter((id) => known.has(id)) }));
+      if (label !== null) commit(label, before);
     },
 
     setView(patch) {
@@ -809,6 +928,7 @@ export const useStore = create<AppState>()((set, get) => {
         projectPath: null,
         parts,
         selection: [],
+        ...onePlate(),
         saved: { parts, platform: s.platform },
         generation: s.generation + 1,
         history: emptyHistory(),
@@ -819,16 +939,20 @@ export const useStore = create<AppState>()((set, get) => {
       }));
     },
 
-    loadProject({ name, path, platform, parts: newParts }) {
+    loadProject({ name, path, platform, parts: newParts, plates: names = [], plate: shown = 0 }) {
       preview = null;
-      const parts = buildParts(newParts, 0);
+      const every = buildParts(newParts, 0);
+      const plates = names.map((n, k): Plate => ({ id: nextPlateId(), name: n, parts: every.filter((_, i) => Math.min(newParts[i].plate ?? 0, names.length - 1) === k) }));
+      const several = plates.length > 1 ? { plates, plate: (plates[shown] ?? plates[0]).id } : null;
+      const parts = several ? [...(plates[shown] ?? plates[0]).parts] : every;
       set((s) => ({
         projectName: name,
         projectPath: path,
         parts,
         selection: [],
         platform,
-        saved: { parts, platform },
+        ...(several ?? onePlate()),
+        saved: { parts, platform, ...(several ? { plates } : {}) },
         generation: s.generation + 1,
         history: emptyHistory(),
         tool: SELECT_TOOL,
@@ -837,14 +961,14 @@ export const useStore = create<AppState>()((set, get) => {
     },
 
     markSaved(path, name, written) {
-      set((s) => ({ projectPath: path, projectName: name, saved: written ?? { parts: s.parts, platform: s.platform } }));
+      set((s) => ({ projectPath: path, projectName: name, saved: written ?? savedNow(s) }));
     },
   };
 });
 
 /** Ids of the selected parts, or every visible part when nothing is selected. */
 export function targetIds(s: AppState): string[] {
-  return s.selection.length ? s.selection : s.parts.filter((p) => p.visible).map((p) => p.id);
+  return s.selection.length ? s.selection : s.parts.filter((p) => p.visible && !p.zone).map((p) => p.id);
 }
 
 /** The gizmo the selection shows: the picked tool's, else the combined gizmo when View › Always show gizmo is on. */
@@ -852,11 +976,27 @@ export function shownGizmo(s: Pick<AppState, "gizmoMode" | "view">): GizmoMode |
   return s.gizmoMode ?? (s.view.alwaysShowGizmo ? "combined" : null);
 }
 
+/** Every platform with its parts as they are now. */
+export function allPlates(s: Pick<AppState, "parts" | "plates" | "plate">): readonly Plate[] {
+  return s.plates.map((p) => (p.id === s.plate ? { ...p, parts: s.parts } : p));
+}
+
+/** What a project file written now holds. */
+export function savedNow(s: Pick<AppState, "parts" | "platform" | "plates" | "plate">): Saved {
+  return { parts: s.parts, platform: s.platform, ...(s.plates.length > 1 ? { plates: allPlates(s) } : {}) };
+}
+
+/** The parts that are made: every one but the no-build zones. */
+export const realParts = <T extends Pick<Part, "zone">>(parts: readonly T[]): T[] => parts.filter((p) => !p.zone);
+
 /** True when the parts or platform differ from the last save (an undo back to the saved state counts as clean). */
 export function isDirty(s: AppState): boolean {
   if (s.platform.some((v, i) => v !== s.saved.platform[i])) return true;
-  const saved = s.saved.parts;
-  return s.parts.length !== saved.length || s.parts.some((p, i) => p !== saved[i]);
+  const differ = (now: readonly Part[], saved: readonly Part[]) => now.length !== saved.length || now.some((p, i) => p !== saved[i]);
+  const saved = s.saved.plates;
+  if (!saved && s.plates.length === 1) return differ(s.parts, s.saved.parts);
+  const now = allPlates(s);
+  return now.length !== saved?.length || now.some((p, i) => p.name !== saved[i].name || differ(p.parts, saved[i].parts));
 }
 
 export const canUndo = (s: AppState) => s.history.past.length > 0;

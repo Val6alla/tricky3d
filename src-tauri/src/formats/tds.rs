@@ -159,6 +159,7 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
         warnings.dedup();
     }
     Ok(Loaded {
+        pictures: Vec::new(),
         object_count: objects.len(),
         splittable: objects.len() > 1,
         objects,

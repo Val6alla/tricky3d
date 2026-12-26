@@ -207,6 +207,10 @@
     ["modify.scale","Scale","Ctrl+Shift+S"],
     ["modify.convert-units","Convert units"]
   ] },
+  { "at": "Modify > Mirror and scale > Convert units", "entries": [
+    ["modify.convert-units-inch","Inch to mm"],
+    ["modify.convert-units-mm","mm to inch"]
+  ] },
   { "at": "Modify > Enhance", "entries": [
     ["modify.tessellation","Tessellation"],
     ["modify.z-compensation","Z-comp"],
@@ -271,6 +275,10 @@
     ["arrange.scale","Scale","Ctrl+Shift+S"],
     ["arrange.convert-units","Convert units"]
   ] },
+  { "at": "Arrange > Scale > Convert units", "entries": [
+    ["arrange.convert-units-inch","Inch to mm"],
+    ["arrange.convert-units-mm","mm to inch"]
+  ] },
   { "at": "Arrange > Orient", "entries": [
     ["arrange.rotate","Rotate","Ctrl+Shift+R"],
     ["arrange.orient","Orient","Ctrl+Shift+O"],
@@ -297,10 +305,18 @@
   { "at": "Arrange > Orient > Align > Align to the platform", "entries": [
     ["arrange.align-platform-centre","Centre on platform"],
     ["arrange.align-origin","Move to origin"],
-    ["arrange.align-drop","Drop onto platform"]
+    ["arrange.align-drop","Drop onto platform"],
+    ["arrange.front-left","Move to front-left corner"]
   ] },
   { "at": "Arrange > Orient > Align", "entries": [
-    ["arrange.align-to-part","Match a reference part"],
+    ["arrange.align-to-part","Match a reference part"]
+  ] },
+  { "at": "Arrange > Orient > Align > Match a reference part", "entries": [
+    ["arrange.match-parallel","Faces parallel"],
+    ["arrange.match-opposite","Faces opposite"],
+    ["arrange.match-stack","Stacked"]
+  ] },
+  { "at": "Arrange > Orient > Align", "entries": [
     ["arrange.face-down","Lay a face on the platform"],
     ["arrange.lay-flat-auto","Lay flat automatically"]
   ] },
@@ -327,7 +343,8 @@
     ["arrange.pack-monte-carlo","3D packing: Monte Carlo"],
     ["arrange.pack-gravity","3D packing: Gravity"],
     ["arrange.pack-true-shape-2d","2D packing: True Shape"],
-    ["arrange.pack-true-shape-3d","3D packing: True Shape"]
+    ["arrange.pack-true-shape-3d","3D packing: True Shape"],
+    ["arrange.auto-arrange","Auto-arrange"]
   ] },
   { "at": "Arrange > Fixture", "entries": [
     ["arrange.cage","Generate cage"],
@@ -351,7 +368,8 @@
     ["arrange.platform-size","Platform size…"],
     ["arrange.packing-settings","Packing settings…"],
     ["arrange.rename-template","Rename by pattern"],
-    ["arrange.platforms","Platforms"]
+    ["arrange.platforms","Platforms…"],
+    ["arrange.no-build-zones","Add no-build zone…"]
   ] },
   { "at": "Repair > Edit", "entries": [
     ["repair.save","Save","Ctrl+S"],
@@ -677,7 +695,16 @@
   ] },
   { "at": "View", "entries": [
     ["view.zoom-point","Centre view on point"],
-    ["view.level-of-detail","Level of detail"],
+    ["view.level-of-detail","Level of detail"]
+  ] },
+  { "at": "View > Level of detail", "entries": [
+    ["view.lod-auto","Automatic"],
+    ["view.lod-100","100%"],
+    ["view.lod-50","50%"],
+    ["view.lod-25","25%"],
+    ["view.lod-10","10%"]
+  ] },
+  { "at": "View", "entries": [
     ["view.highlight-backfaces","Highlight backfaces","Ctrl+B"],
     ["view.highlight-edges","Highlight edges","Ctrl+E"],
     ["view.show-platform","Show platform","Ctrl+P"],
@@ -783,7 +810,16 @@
     ["home.copy-to-workspace","Copy selection to workspace"],
     ["home.no-build-zone","Set to no-build zone"],
     ["context.centre-view","Centre view here"],
-    ["view.level-of-detail","Level of detail"],
+    ["view.level-of-detail","Level of detail"]
+  ] },
+  { "at": "Right-click: Part > Level of detail", "entries": [
+    ["view.lod-auto","Automatic"],
+    ["view.lod-100","100%"],
+    ["view.lod-50","50%"],
+    ["view.lod-25","25%"],
+    ["view.lod-10","10%"]
+  ] },
+  { "at": "Right-click: Part", "entries": [
     ["view.highlight-triangles","Highlight triangles","Ctrl+G"],
     ["view.show-textures","Show texture and colour","Ctrl+M"],
     ["home.move","Move","Ctrl+Shift+M"],
@@ -830,6 +866,8 @@
     ["analyze.standard","Standard analysis"]
   ] },
   { "at": "Right-click: Part > Analyze", "entries": [
+    ["analyze.layer-area","Slice analysis"],
+    ["analyze.report","Generate report"],
     ["analyze.platform-statistics","Platform overview","F5"],
     ["analyze.information","Information"],
     ["analyze.wall-thickness","Wall at a point"]
@@ -845,7 +883,13 @@
     ["modify.merge-parts","Merge selected parts"],
     ["modify.invert-part","Invert part"],
     ["modify.mirror","Mirror"],
-    ["modify.convert-units","Convert units"],
+    ["modify.convert-units","Convert units"]
+  ] },
+  { "at": "Right-click: Part > Modify > Convert units", "entries": [
+    ["modify.convert-units-inch","Inch to mm"],
+    ["modify.convert-units-mm","mm to inch"]
+  ] },
+  { "at": "Right-click: Part > Modify", "entries": [
     ["modify.remove-add-ons","Remove parametric add-ons"],
     ["modify.surface-pattern","Generate surface structure"],
     ["modify.manipulate-mesh","Manipulate mesh","Ctrl+T"],
@@ -874,6 +918,7 @@
   ] },
   { "at": "Right-click: Part > Arrange", "entries": [
     ["context.packing-settings","Packing settings…"],
+    ["arrange.auto-arrange","Auto-arrange"],
     ["arrange.min-box","Minimize bounding box","Ctrl+Q"],
     ["arrange.orient","Orient part","Ctrl+Shift+O"],
     ["arrange.platform-to-part","Align platform to part"],
@@ -899,10 +944,18 @@
   { "at": "Right-click: Part > Arrange > Align > Align to the platform", "entries": [
     ["arrange.align-platform-centre","Centre on platform"],
     ["arrange.align-origin","Move to origin"],
-    ["arrange.align-drop","Drop onto platform"]
+    ["arrange.align-drop","Drop onto platform"],
+    ["arrange.front-left","Move to front-left corner"]
   ] },
   { "at": "Right-click: Part > Arrange > Align", "entries": [
-    ["arrange.align-to-part","Match a reference part"],
+    ["arrange.align-to-part","Match a reference part"]
+  ] },
+  { "at": "Right-click: Part > Arrange > Align > Match a reference part", "entries": [
+    ["arrange.match-parallel","Faces parallel"],
+    ["arrange.match-opposite","Faces opposite"],
+    ["arrange.match-stack","Stacked"]
+  ] },
+  { "at": "Right-click: Part > Arrange > Align", "entries": [
     ["arrange.face-down","Lay a face on the platform"],
     ["arrange.lay-flat-auto","Lay flat automatically"]
   ] },
@@ -911,7 +964,6 @@
     ["arrange.centre-on-platform","Centre on platform"]
   ] },
   { "at": "Right-click: Part in the tree", "entries": [
-    ["tree/Create new group","Create new group"],
     ["home.group-parts","Group selected parts"],
     ["context.copy","Copy","Ctrl+C"],
     ["context.paste","Paste","Ctrl+V"],
@@ -951,10 +1003,22 @@
   ] },
   { "at": "Right-click: Part in the tree", "entries": [
     ["context.rename","Rename","F2"],
+    ["context.rename-pattern","Rename by pattern"],
     ["home.display-colour","Change display colour","Shift+C"],
+    ["home.random-colours","Randomize display colours","Shift+R"],
+    ["context.ungroup","Take out of group"],
     ["home.no-build-zone","Set to no-build zone"],
     ["view.zoom-selected","Zoom to selected parts","F"],
-    ["view.level-of-detail","Level of detail"],
+    ["view.level-of-detail","Level of detail"]
+  ] },
+  { "at": "Right-click: Part in the tree > Level of detail", "entries": [
+    ["view.lod-auto","Automatic"],
+    ["view.lod-100","100%"],
+    ["view.lod-50","50%"],
+    ["view.lod-25","25%"],
+    ["view.lod-10","10%"]
+  ] },
+  { "at": "Right-click: Part in the tree", "entries": [
     ["view.highlight-triangles","Highlight triangles","Ctrl+G"],
     ["view.show-textures","Show texture and colour","Ctrl+M"],
     ["home.move","Move","Ctrl+Shift+M"],
@@ -1001,6 +1065,8 @@
     ["analyze.standard","Standard analysis"]
   ] },
   { "at": "Right-click: Part in the tree > Analyze", "entries": [
+    ["analyze.layer-area","Slice analysis"],
+    ["analyze.report","Generate report"],
     ["analyze.platform-statistics","Platform overview","F5"],
     ["analyze.information","Information"],
     ["analyze.wall-thickness","Wall at a point"]
@@ -1016,7 +1082,13 @@
     ["modify.merge-parts","Merge selected parts"],
     ["modify.invert-part","Invert part"],
     ["modify.mirror","Mirror"],
-    ["modify.convert-units","Convert units"],
+    ["modify.convert-units","Convert units"]
+  ] },
+  { "at": "Right-click: Part in the tree > Modify > Convert units", "entries": [
+    ["modify.convert-units-inch","Inch to mm"],
+    ["modify.convert-units-mm","mm to inch"]
+  ] },
+  { "at": "Right-click: Part in the tree > Modify", "entries": [
     ["modify.remove-add-ons","Remove parametric add-ons"],
     ["modify.surface-pattern","Generate surface structure"],
     ["modify.manipulate-mesh","Manipulate mesh","Ctrl+T"],
@@ -1045,6 +1117,7 @@
   ] },
   { "at": "Right-click: Part in the tree > Arrange", "entries": [
     ["context.packing-settings","Packing settings…"],
+    ["arrange.auto-arrange","Auto-arrange"],
     ["arrange.min-box","Minimize bounding box","Ctrl+Q"],
     ["arrange.orient","Orient part","Ctrl+Shift+O"],
     ["arrange.platform-to-part","Align platform to part"],
@@ -1070,10 +1143,18 @@
   { "at": "Right-click: Part in the tree > Arrange > Align > Align to the platform", "entries": [
     ["arrange.align-platform-centre","Centre on platform"],
     ["arrange.align-origin","Move to origin"],
-    ["arrange.align-drop","Drop onto platform"]
+    ["arrange.align-drop","Drop onto platform"],
+    ["arrange.front-left","Move to front-left corner"]
   ] },
   { "at": "Right-click: Part in the tree > Arrange > Align", "entries": [
-    ["arrange.align-to-part","Match a reference part"],
+    ["arrange.align-to-part","Match a reference part"]
+  ] },
+  { "at": "Right-click: Part in the tree > Arrange > Align > Match a reference part", "entries": [
+    ["arrange.match-parallel","Faces parallel"],
+    ["arrange.match-opposite","Faces opposite"],
+    ["arrange.match-stack","Stacked"]
+  ] },
+  { "at": "Right-click: Part in the tree > Arrange > Align", "entries": [
     ["arrange.face-down","Lay a face on the platform"],
     ["arrange.lay-flat-auto","Lay flat automatically"]
   ] },
@@ -1104,7 +1185,10 @@
     ["arrange.pack-monte-carlo","3D packing: Monte Carlo"],
     ["arrange.pack-gravity","3D packing: Gravity"],
     ["arrange.pack-true-shape-2d","2D packing: True Shape"],
-    ["arrange.pack-true-shape-3d","3D packing: True Shape"]
+    ["arrange.pack-true-shape-3d","3D packing: True Shape"],
+    ["arrange.auto-arrange","Auto-arrange"],
+    ["arrange.platforms","Platforms…"],
+    ["arrange.no-build-zones","Add no-build zone…"]
   ] },
   { "at": "Right-click: Empty space", "entries": [
     ["space/Analyze","Analyze"]
@@ -1115,7 +1199,7 @@
     ["analyze.lift-out","Z-removability check…"]
   ] },
   { "at": "Right-click: Parts heading", "entries": [
-    ["parts/Create new group","Create new group"],
+    ["home.group-parts","Group selected parts"],
     ["home.add-part","Add part"],
     ["parts/Export platform","Export platform"],
     ["parts/Show part numbers","Show part numbers"],
@@ -1134,6 +1218,206 @@
     ["slices/Calculate build time statistics","Calculate build time statistics"],
     ["slices/Calculate current layer time","Calculate current layer time"],
     ["slices/Manage standard properties","Manage standard properties"]
+  ] },
+  { "at": "Right-click: Group in the tree", "entries": [
+    ["context.rename-group","Rename group"],
+    ["context.ungroup","Take out of group"],
+    ["context.copy","Copy","Ctrl+C"],
+    ["context.delete","Remove","Del"],
+    ["file.export-menu","Export part"]
+  ] },
+  { "at": "Right-click: Group in the tree > Export part", "entries": [
+    ["file.export-3mf","as 3MF"],
+    ["file.export-stl","as STL"],
+    ["file.export-stl-ascii","as STL (ASCII)"],
+    ["file.export-color-stl","as Colour STL"],
+    ["file.export-gts","as GTS"],
+    ["file.export-amf","as AMF"],
+    ["file.export-x3d","as X3D"],
+    ["file.export-3ds","as 3DS"],
+    ["file.export-compressed","as compressed mesh"],
+    ["file.export-obj","as Wavefront OBJ"],
+    ["file.export-ply","as PLY"],
+    ["file.export-vrml","as VRML"],
+    ["file.export-binvox","as BINVOX"],
+    ["file.export-formlabs","as Formlabs"],
+    ["file.export-slice","as Slice"],
+    ["file.part-library","Add to part library"],
+    ["file.export-off","as OFF"],
+    ["file.export","Export…","Ctrl+Shift+E"],
+    ["file.batch-export","Export many parts at once"]
+  ] },
+  { "at": "Right-click: Group in the tree", "entries": [
+    ["group/Duplicate","Duplicate"]
+  ] },
+  { "at": "Right-click: Group in the tree > Duplicate", "entries": [
+    ["home.duplicate-count","Same position","Ctrl+D"],
+    ["home.duplicate-fill","Fill by build volume","Ctrl+F"],
+    ["home.duplicate-grid","Fill by total count","Ctrl+X"],
+    ["context.duplicate","Beside the originals"]
+  ] },
+  { "at": "Right-click: Group in the tree", "entries": [
+    ["context.rename-pattern","Rename by pattern"],
+    ["home.display-colour","Change display colour","Shift+C"],
+    ["home.random-colours","Randomize display colours","Shift+R"],
+    ["view.level-of-detail","Level of detail"]
+  ] },
+  { "at": "Right-click: Group in the tree > Level of detail", "entries": [
+    ["view.lod-auto","Automatic"],
+    ["view.lod-100","100%"],
+    ["view.lod-50","50%"],
+    ["view.lod-25","25%"],
+    ["view.lod-10","10%"]
+  ] },
+  { "at": "Right-click: Group in the tree", "entries": [
+    ["view.highlight-triangles","Highlight triangles","Ctrl+G"],
+    ["view.show-textures","Show texture and colour","Ctrl+M"],
+    ["home.move","Move","Ctrl+Shift+M"],
+    ["home.rotate","Rotate","Ctrl+Shift+R"],
+    ["home.scale","Scale","Ctrl+Shift+S"],
+    ["view.show-selected","Show selected parts","Ctrl+Shift+H"],
+    ["context.hide-selected","Hide selected parts","Ctrl+H"],
+    ["context.toggle-transparent","Make selected parts transparent"],
+    ["context.hide-unselected","Hide unselected parts"],
+    ["group/Prepare","Prepare"]
+  ] },
+  { "at": "Right-click: Group in the tree > Prepare", "entries": [
+    ["quick.slice","Slice selected parts"],
+    ["arrange.cage","Generate cage"],
+    ["home.run-repair-script","Run repair script…"],
+    ["home.run-support-script","Run support script…"],
+    ["context.repair","Repair part"],
+    ["modify.z-compensation","Z-compensation"],
+    ["modify.tessellation","Retessellate model"],
+    ["home.generate-supports","Generate support"]
+  ] },
+  { "at": "Right-click: Group in the tree > Prepare > Generate support", "entries": [
+    ["home.supports-manual","Open support editor"],
+    ["home.supports-script","Run support script"]
+  ] },
+  { "at": "Right-click: Group in the tree > Prepare", "entries": [
+    ["modify.base-plate","Generate base plate"],
+    ["context.batch-repair","Repair many parts at once"]
+  ] },
+  { "at": "Right-click: Group in the tree", "entries": [
+    ["group/Analyze","Analyze"]
+  ] },
+  { "at": "Right-click: Group in the tree > Analyze", "entries": [
+    ["analyze.measure","New measurement"],
+    ["analyze.compare","Compare two meshes"],
+    ["group/Analyze/New analysis","New analysis"]
+  ] },
+  { "at": "Right-click: Group in the tree > Analyze > New analysis", "entries": [
+    ["analyze.overhangs","Up-/Downskins"],
+    ["analyze.wall-thickness-map","Wall thickness"],
+    ["analyze.support-volume","Support volume"],
+    ["analyze.footprint","Shadow area"],
+    ["analyze.centre-of-mass","Centre of gravity"],
+    ["analyze.standard","Standard analysis"]
+  ] },
+  { "at": "Right-click: Group in the tree > Analyze", "entries": [
+    ["analyze.layer-area","Slice analysis"],
+    ["analyze.report","Generate report"],
+    ["analyze.platform-statistics","Platform overview","F5"],
+    ["analyze.information","Information"],
+    ["analyze.wall-thickness","Wall at a point"]
+  ] },
+  { "at": "Right-click: Group in the tree", "entries": [
+    ["group/Modify","Modify"]
+  ] },
+  { "at": "Right-click: Group in the tree > Modify", "entries": [
+    ["modify.stencil-cut","Free cut"],
+    ["modify.boolean","Boolean operations"],
+    ["modify.split-shells","Split shells into parts"],
+    ["modify.extract-shells","Manual shell extraction"],
+    ["modify.merge-parts","Merge selected parts"],
+    ["modify.invert-part","Invert part"],
+    ["modify.mirror","Mirror"],
+    ["modify.convert-units","Convert units"]
+  ] },
+  { "at": "Right-click: Group in the tree > Modify > Convert units", "entries": [
+    ["modify.convert-units-inch","Inch to mm"],
+    ["modify.convert-units-mm","mm to inch"]
+  ] },
+  { "at": "Right-click: Group in the tree > Modify", "entries": [
+    ["modify.remove-add-ons","Remove parametric add-ons"],
+    ["modify.surface-pattern","Generate surface structure"],
+    ["modify.manipulate-mesh","Manipulate mesh","Ctrl+T"],
+    ["modify.texture-colour","Texture and colour mesh"],
+    ["group/Modify/Generate label","Generate label"]
+  ] },
+  { "at": "Right-click: Group in the tree > Modify > Generate label", "entries": [
+    ["modify.label-text","New text label"],
+    ["modify.label-image","New image label"],
+    ["modify.label-tags","New tag label"],
+    ["modify.label-list","New labelling list"]
+  ] },
+  { "at": "Right-click: Group in the tree > Modify", "entries": [
+    ["modify.hollow","Generate shell"],
+    ["modify.lattice-commander","Lattice commander"],
+    ["modify.lattice-assistant","Lattice assistant"],
+    ["modify.perforation","Add perforation"],
+    ["group/Modify/New structure","New structure"],
+    ["modify.cut","Plane cut"],
+    ["modify.hollow-tool","Hollow"],
+    ["modify.shear","Shear"],
+    ["modify.invert-negative","Turn inside-out shells back"]
+  ] },
+  { "at": "Right-click: Group in the tree", "entries": [
+    ["group/Arrange","Arrange"]
+  ] },
+  { "at": "Right-click: Group in the tree > Arrange", "entries": [
+    ["context.packing-settings","Packing settings…"],
+    ["arrange.auto-arrange","Auto-arrange"],
+    ["arrange.min-box","Minimize bounding box","Ctrl+Q"],
+    ["arrange.orient","Orient part","Ctrl+Shift+O"],
+    ["arrange.platform-to-part","Align platform to part"],
+    ["arrange.align","Align"]
+  ] },
+  { "at": "Right-click: Group in the tree > Arrange > Align", "entries": [
+    ["arrange.align-parts","Align parts to each other"]
+  ] },
+  { "at": "Right-click: Group in the tree > Arrange > Align > Align parts to each other", "entries": [
+    ["arrange.align-left","Left"],
+    ["arrange.align-right","Right"],
+    ["arrange.align-front","Front"],
+    ["arrange.align-back","Back"],
+    ["arrange.align-bottom","Bottom"],
+    ["arrange.align-top","Top"],
+    ["arrange.align-centre-x","Centre X"],
+    ["arrange.align-centre-y","Centre Y"],
+    ["arrange.align-centre-z","Centre Z"]
+  ] },
+  { "at": "Right-click: Group in the tree > Arrange > Align", "entries": [
+    ["arrange.align-platform","Align to the platform"]
+  ] },
+  { "at": "Right-click: Group in the tree > Arrange > Align > Align to the platform", "entries": [
+    ["arrange.align-platform-centre","Centre on platform"],
+    ["arrange.align-origin","Move to origin"],
+    ["arrange.align-drop","Drop onto platform"],
+    ["arrange.front-left","Move to front-left corner"]
+  ] },
+  { "at": "Right-click: Group in the tree > Arrange > Align", "entries": [
+    ["arrange.align-to-part","Match a reference part"]
+  ] },
+  { "at": "Right-click: Group in the tree > Arrange > Align > Match a reference part", "entries": [
+    ["arrange.match-parallel","Faces parallel"],
+    ["arrange.match-opposite","Faces opposite"],
+    ["arrange.match-stack","Stacked"]
+  ] },
+  { "at": "Right-click: Group in the tree > Arrange > Align", "entries": [
+    ["arrange.face-down","Lay a face on the platform"],
+    ["arrange.lay-flat-auto","Lay flat automatically"]
+  ] },
+  { "at": "Right-click: Group in the tree > Arrange", "entries": [
+    ["arrange.place-on-platform","Put on platform","Ctrl+Down"],
+    ["arrange.centre-on-platform","Centre on platform"]
+  ] },
+  { "at": "Right-click: Loose piece", "entries": [
+    ["loose.show","Show piece"],
+    ["loose.repair","Repair part"],
+    ["loose.remove","Remove piece"],
+    ["loose.dismiss","Dismiss"]
   ] },
   { "at": "Right-click: Part repair", "entries": [
     ["repair-ctx.add-triangle","Add this triangle to selection"],

@@ -1,13 +1,18 @@
-// Repair mode › Apply repair: how the repaired working copy goes into the parts list. The three choices are the
-// designed ones, Remove old part first and picked; src/repair/session.ts makes the choice one main undo step "Repair".
+// Repair mode › Apply repair: one window with what the repair changed, the warning when there is one, the pieces that
+// came loose, and how the working copy goes into the parts list. The three choices are the designed ones, Remove old
+// part first and picked; src/repair/session.ts makes the choice one main undo step "Repair".
 import { useEffect, useId, useMemo, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { Dialog } from "../../dialogs/Dialog";
+import { formatCount } from "../../info";
+import { pieceText } from "../../loose/carry";
 import { useStore } from "../../store";
+import { hasColours } from "../../texture/paint";
 import { badgeText, checkFromStatus } from "../badges";
-import { applyRepair, repairedPartName, workingCopyChanged } from "../session";
+import { togglePiece } from "../pieces";
+import { applyRepair, failedChecks, lastCheck, repairedPartName, workingCopyChanged } from "../session";
 import { useRepair } from "../store";
-import type { ApplyMode, RepairStatus } from "../types";
+import type { ApplyMode, LoosePiece, RepairSession, RepairStatus } from "../types";
 import "./dialogs.css";
 
 export interface ApplyChoice {
@@ -30,10 +35,32 @@ export function applyWarning(status: RepairStatus | null): string | null {
   return status ? badgeText(checkFromStatus(status)) : null;
 }
 
+/**
+ * What the repair did, in one or two lines, and what to look at before applying. The shape check of the last script or
+ * Wrap has both; a warning of an earlier one stands too, since a later edit does not clear it.
+ */
+export function applySummary(current: Pick<RepairSession, "mesh" | "initialMesh" | "past" | "status">): { changes: string[]; warnings: string[] } {
+  const warnings = [...new Set(failedChecks(current).map((s) => s.summary[0]))];
+  const needs = applyWarning(current.status);
+  if (needs) warnings.push(needs);
+  const changes = (lastCheck(current)?.summary ?? []).filter((line) => !warnings.includes(line)).slice(0, 2);
+  if (changes.length === 0) {
+    const [was, is] = [current.initialMesh, current.mesh].map((m) => m.indices.length / 3);
+    changes.push(was === is ? `The part still has ${formatCount(is)} triangles.` : `The part went from ${formatCount(was)} to ${formatCount(is)} triangles.`);
+  }
+  return { changes, warnings };
+}
+
 /** Apply: closes the dialog, then applies the repair (which leaves repair mode, or says with a toast why not). */
 export function confirmApply(mode: ApplyMode, onClose: () => void): void {
   onClose();
   applyRepair(mode);
+}
+
+/** Show piece: closes the dialog and shows loose piece `index`; the repair and the list stay as they are. */
+export function lookAtPiece(index: number, onClose: () => void): void {
+  onClose();
+  if (useRepair.getState().shownPiece !== index) togglePiece(index);
 }
 
 export function ApplyRepairDialog({ onClose }: { onClose(): void }) {
@@ -52,7 +79,9 @@ export function ApplyRepairDialog({ onClose }: { onClose(): void }) {
     <ApplyRepairForm
       partName={repairedPartName(session, parts)}
       changed={changed}
-      warning={applyWarning(session.status)}
+      {...applySummary(session)}
+      coloured={!!parts.find((p) => p.id === session.partId && hasColours(p))}
+      loose={session.shape?.loose ?? []}
       onClose={onClose}
     />
   );
@@ -62,17 +91,55 @@ export interface ApplyRepairFormProps {
   partName: string;
   /** False when the working copy is still the part as it was: applying then changes nothing. */
   changed: boolean;
-  /** What the working copy still needs (applyWarning), or null. */
-  warning: string | null;
+  /** What the repair changed, one or two lines. */
+  changes: string[];
+  /** What to look at before applying. */
+  warnings: string[];
+  loose: readonly LoosePiece[];
+  /** The part has colours or pictures from its file, which the repaired one will not have. */
+  coloured?: boolean;
   onClose(): void;
 }
 
-export function ApplyRepairForm({ partName, changed, warning, onClose }: ApplyRepairFormProps) {
+export function ApplyRepairForm({ partName, changed, changes, warnings, loose, coloured, onClose }: ApplyRepairFormProps) {
   const [mode, setMode] = useState<ApplyMode>("remove");
   const group = useId();
 
   return (
     <Dialog title="Apply repair" onClose={onClose} onOk={() => confirmApply(mode, onClose)} okLabel="Apply">
+      {changed ? (
+        <div className="rp-apply-changes">
+          {changes.map((line) => (
+            <p key={line} className="dlg-note">
+              {line}
+            </p>
+          ))}
+          {warnings.map((line) => (
+            <p key={line} className="rp-warning">
+              <TriangleAlert size={13} aria-hidden="true" />
+              {line}
+            </p>
+          ))}
+        </div>
+      ) : (
+        <p className="dlg-note">Nothing was changed, so the part stays as it was.</p>
+      )}
+      {changed && coloured && <p className="dlg-note">The repaired part will not have the colours and pictures of its file.</p>}
+      {changed && loose.length > 0 && (
+        <>
+          <ul className="rp-apply-pieces" aria-label="Loose pieces">
+            {loose.map((piece, i) => (
+              <li key={i}>
+                <span>{pieceText(piece)}</span>
+                <button type="button" className="clip-btn" title="Close this window and show the piece. The repair stays open." onClick={() => lookAtPiece(i, onClose)}>
+                  Show piece
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="dlg-note">Loose pieces stay listed under the part in the parts tree.</p>
+        </>
+      )}
       <div className="dlg-choices" role="radiogroup" aria-label="Apply repair">
         {applyChoices(partName).map((c) => (
           <label key={c.mode} className="dlg-check">
@@ -84,13 +151,6 @@ export function ApplyRepairForm({ partName, changed, warning, onClose }: ApplyRe
           </label>
         ))}
       </div>
-      {!changed && <p className="dlg-note">Nothing was changed, so the part stays as it was.</p>}
-      {changed && warning && (
-        <p className="rp-warning">
-          <TriangleAlert size={13} aria-hidden="true" />
-          {warning}
-        </p>
-      )}
     </Dialog>
   );
 }

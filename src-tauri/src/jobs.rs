@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 
 use crate::arrange::pack::Rotation;
 use crate::bundle::{self, Blob, BlobRef, Bundle, Extra, InMesh, OutMesh};
+use crate::formats::paint::{self, Look, Paint, Picture};
 use crate::formats::{self, ExportFormat, NamedMesh, display_name};
 use crate::measure;
 use crate::mesh::{
@@ -35,6 +36,7 @@ mod analysis;
 mod arrange;
 mod hollow;
 mod modify;
+mod solids;
 pub use analysis::{ANALYSIS_PROGRESS, AnalysisProgress, analyze_part};
 pub use arrange::{
     ARRANGE_PROGRESS, ArrangeProgress, PRESETS_FILE, arrange, load_preset_file, load_presets,
@@ -44,6 +46,7 @@ pub use hollow::{
     HOLLOW_PROGRESS, HollowCache, HollowProgress, hollow_apply, hollow_holes, hollow_preview,
 };
 pub use modify::{MODIFY_PROGRESS, ModifyProgress, modify_run};
+pub use solids::{SHAPE_PROGRESS, ShapeProgress, lighten, shape_run};
 
 /// `import_mesh`: reads, welds and measures a file; returns the bundle described in src/io/ipc.ts.
 pub fn import_mesh(path: &Path, merge: bool, progress: &mut Progress) -> Result<Vec<u8>, String> {
@@ -68,6 +71,7 @@ pub fn import_mesh_with(
     meta.insert("splittable".into(), json!(imported.splittable));
     meta.insert("warnings".into(), json!(imported.warnings));
     meta.insert("unit".into(), json!(imported.unit));
+    meta.insert("pictures".into(), pictures_out(&imported.pictures));
     let packed: Vec<Option<Vec<u32>>> = imported
         .parts
         .iter()
@@ -100,9 +104,14 @@ pub fn import_mesh_with(
         .collect();
     let extra: Vec<Extra> = packed
         .iter()
-        .map(|c| match c {
-            Some(c) => vec![("colors", BlobRef::U32(c))],
-            None => Vec::new(),
+        .zip(&imported.parts)
+        .map(|(c, part)| {
+            let mut out: Extra = Vec::new();
+            if let Some(c) = c {
+                out.push(("colors", BlobRef::U32(c)));
+            }
+            out.extend(paint_out(&part.paint));
+            out
         })
         .collect();
     Ok(bundle::encode_with_extra(&meta, &meshes, &extra))
@@ -111,6 +120,26 @@ pub fn import_mesh_with(
 /// `open_project`: reads a project 3MF with its parts' display fields and the platform size.
 pub fn open_project(path: &Path, progress: &mut Progress) -> Result<Vec<u8>, String> {
     open_project_with_sources(path, progress).map(|(bytes, _)| bytes)
+}
+
+/// Pictures as the window takes them: {name, type, data (base64)}.
+fn pictures_out(pictures: &[Picture]) -> Value {
+    let one = |p: &Picture| {
+        let kind = paint::kind(&p.bytes).unwrap_or_default();
+        json!({"name": p.name, "type": kind, "data": paint::to_base64(&p.bytes)})
+    };
+    json!(pictures.iter().map(one).collect::<Vec<_>>())
+}
+
+/// `extra.uv` and `extra.picture` of a part with pictures.
+fn paint_out(paint: &Option<Paint>) -> Extra<'_> {
+    match paint {
+        Some(p) => vec![
+            ("uv", BlobRef::F32(&p.uv)),
+            ("picture", BlobRef::U32(&p.picture)),
+        ],
+        None => Vec::new(),
+    }
 }
 
 /// `open_project`, also returning the files the parts were imported from (as the project saved
@@ -128,6 +157,7 @@ pub fn open_project_with_sources(
     let analyses = analyze_all(project.parts.iter().map(|p| &p.mesh), progress);
     let mut meta = Map::new();
     meta.insert("platform".into(), json!(project.platform));
+    meta.insert("extras".into(), json!(project.extras));
     meta.insert("warnings".into(), json!(project.warnings));
     let meshes: Vec<OutMesh> = project
         .parts
@@ -167,11 +197,16 @@ pub fn open_project_with_sources(
             if let Some(source) = &part.source {
                 info.insert("source".into(), json!(source));
             }
+            if let Some(extras) = &part.extras {
+                info.insert("extras".into(), json!(extras));
+            }
             info.insert("stats".into(), json!(analysis.stats));
             out_mesh(info, &part.mesh, analysis)
         })
         .collect();
-    Ok((bundle::encode(&meta, &meshes), sources))
+    meta.insert("pictures".into(), pictures_out(&project.pictures));
+    let extras: Vec<Extra> = project.parts.iter().map(|p| paint_out(&p.paint)).collect();
+    Ok((bundle::encode_with_extra(&meta, &meshes, &extras), sources))
 }
 
 fn out_mesh<'a>(info: Map<String, Value>, mesh: &'a Mesh, analysis: &'a Analysis) -> OutMesh<'a> {
@@ -214,8 +249,17 @@ fn export_format(meta: &Map<String, Value>, file: &str) -> Result<ExportFormat, 
         .ok_or_else(|| format!("Could not write \"{file}\": the export format is unknown."))
 }
 
-/// `export_mesh`: bakes each part's matrix into its vertices and writes one file.
-pub fn export_mesh(bundle: Bundle) -> Result<(), String> {
+/// True when anything has the name `path`, a folder or a broken link too: writing would replace it.
+/// The system answers the way it compares names, so case and short names are its own.
+fn is_there(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
+}
+
+/// `export_mesh`: bakes each part's matrix into its vertices and writes one file. The system's
+/// dialog asked before it gave the name of a file that is there, but knows nothing of the files
+/// colours go to beside it (formats::companion_names): unless the meta says `replace`, it writes
+/// nothing while any of those is there and returns their names, so the window can ask.
+pub fn export_mesh(bundle: Bundle) -> Result<Vec<String>, String> {
     let path = path_field(&bundle.meta)?;
     let file = display_name(&path);
     let format = export_format(&bundle.meta, &file)?;
@@ -229,19 +273,79 @@ pub fn export_mesh(bundle: Bundle) -> Result<(), String> {
         .zip(&baked)
         .map(|((name, _, _), mesh)| NamedMesh { name, mesh })
         .collect();
-    formats::export_file(&path, format, &named)
+    let looks: Vec<Option<Look>> = (bundle.meshes.iter().zip(&parts))
+        .map(|(m, (_, matrix, _))| look_from(m, matrix))
+        .collect();
+    let pictures = pictures_from(&bundle);
+    if !replaces(&bundle.meta) {
+        let mut existing = formats::companion_names(&path, format, &named, &looks, &pictures);
+        existing.retain(|name| is_there(&path.with_file_name(name)));
+        if !existing.is_empty() {
+            return Ok(existing);
+        }
+    }
+    formats::export_painted(&path, format, &named, &looks, &pictures)?;
+    Ok(Vec::new())
 }
 
-/// `EachResult` in src/io/ipc.ts: the files `export_each` wrote, or, when it wrote none, the files
-/// that are already there.
+/// The window asked, and the files that are there may be replaced.
+fn replaces(meta: &Map<String, Value>) -> bool {
+    meta.get("replace").and_then(Value::as_bool) == Some(true)
+}
+
+/// A part's colours and pictures on the way out: `extra.colors` (0xRRGGBB per triangle), and with them `extra.uv` and
+/// `extra.picture`, as the import gives them.
+fn look_from(m: &InMesh, matrix: &Matrix) -> Option<Look> {
+    let Some(Blob::U32(colors)) = m.extra("colors") else {
+        return None;
+    };
+    let colors = colors
+        .iter()
+        .map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8])
+        .collect();
+    let paint = match (m.extra("uv"), m.extra("picture")) {
+        (Some(Blob::F32(uv)), Some(Blob::U32(picture))) => Some(Paint {
+            uv: uv.clone(),
+            picture: picture.clone(),
+        }),
+        _ => None,
+    };
+    // `bake` turns the triangles of a mirrored part round.
+    let turned = crate::mesh::linear_determinant(matrix) < 0.0;
+    Some(Look {
+        colors,
+        paint: paint.map(|p| if turned { p.turned() } else { p }),
+    })
+}
+
+/// The meta's `pictures`: {name, data (base64)} each.
+fn pictures_from(bundle: &Bundle) -> Vec<Picture> {
+    let list = bundle.meta.get("pictures").and_then(Value::as_array);
+    list.into_iter()
+        .flatten()
+        .map(|p| {
+            let text = |key: &str| p.get(key).and_then(Value::as_str).unwrap_or_default();
+            Picture {
+                name: text("name").to_string(),
+                bytes: paint::from_base64(text("data")).unwrap_or_default(),
+            }
+        })
+        .collect()
+}
+
+/// `EachResult` in src/io/ipc.ts: the files `export_each` wrote (each part's own, not those its
+/// colours are in), or, when it wrote none, the files that are already there.
 #[derive(Debug, Default, Serialize)]
 pub struct EachResult {
     pub written: Vec<String>,
     pub existing: Vec<String>,
+    /// Cancelled before the last file: `written` names those that were done.
+    pub stopped: bool,
 }
 
 /// `export_each`: one file per part in the folder of `path` (the file picked in the Export dialog),
-/// each named after its part (formats::part_file_names) with its matrix baked in. Unless the meta
+/// each named after its part (formats::part_file_names) with its matrix baked in, and beside it the
+/// files its colours go to (formats::companion_names), for which all of this holds too. Unless the meta
 /// says `replace`, it writes nothing while any of those files is already there and lists them
 /// instead, so the window can ask first. A part never writes over a file this export wrote for
 /// another part, even through another name the system answers to (a short 8.3 name on Windows).
@@ -249,27 +353,38 @@ pub struct EachResult {
 /// files. With `shells` in the meta, each shell of a part (`ops::shells::split_shells`: pieces not
 /// joined to the rest) gets a file of its own, "<part> - shell 1" and so on, where it sits; a part
 /// of one shell keeps its own name.
-pub fn export_each(bundle: Bundle) -> Result<EachResult, String> {
+pub fn export_each(
+    bundle: Bundle,
+    cancel: &AtomicBool,
+    report: &mut dyn FnMut(f64),
+) -> Result<EachResult, String> {
     let path = path_field(&bundle.meta)?;
     let file = display_name(&path);
     let format = export_format(&bundle.meta, &file)?;
-    let replace = bundle.meta.get("replace").and_then(Value::as_bool) == Some(true);
+    let replace = replaces(&bundle.meta);
     let by_shell = bundle.meta.get("shells").and_then(Value::as_bool) == Some(true);
     let folder = path
         .parent()
         .filter(|f| !f.as_os_str().is_empty())
         .ok_or_else(|| format!("Could not export next to \"{file}\": it names no folder."))?;
     let parts = parts_from(&bundle, &file)?;
-    let split: Vec<(String, Matrix, std::borrow::Cow<Mesh>)> = parts
+    // A shell on its own has no colours: which triangles it took is not kept.
+    let split: Vec<(String, Matrix, std::borrow::Cow<Mesh>, Option<Look>)> = parts
         .into_iter()
-        .flat_map(|(name, matrix, mesh)| {
+        .zip(&bundle.meshes)
+        .flat_map(|((name, matrix, mesh), sent)| {
             let shells = if by_shell {
                 ops::shells::split_shells(mesh)
             } else {
                 Vec::new()
             };
             if shells.len() <= 1 {
-                vec![(name, matrix, std::borrow::Cow::Borrowed(mesh))]
+                vec![(
+                    name,
+                    matrix,
+                    std::borrow::Cow::Borrowed(mesh),
+                    look_from(sent, &matrix),
+                )]
             } else {
                 shells
                     .into_iter()
@@ -279,6 +394,7 @@ pub fn export_each(bundle: Bundle) -> Result<EachResult, String> {
                             format!("{name} - shell {}", k + 1),
                             matrix,
                             std::borrow::Cow::Owned(shell),
+                            None,
                         )
                     })
                     .collect()
@@ -286,51 +402,92 @@ pub fn export_each(bundle: Bundle) -> Result<EachResult, String> {
         })
         .collect();
     let parts = split;
+    let pictures = pictures_from(&bundle);
     let ext = format.extension();
-    let names = formats::part_file_names(parts.iter().map(|(name, _, _)| name.as_str()), ext);
-    // Anything by that name counts, a folder or a broken link too: the write would replace it. The
-    // system answers the way it compares names, so case and short names are its own.
-    let there = |name: &str| std::fs::symlink_metadata(folder.join(name)).is_ok();
-    let existing: Vec<String> = names.iter().filter(|name| there(name)).cloned().collect();
+    let names = formats::part_file_names(parts.iter().map(|(name, ..)| name.as_str()), ext);
+    let there = |name: &str| is_there(&folder.join(name));
+    // The files of part `i` as `file`: it, and those its colours go to.
+    let files_of = |i: usize, file: &str| -> Vec<String> {
+        let (name, _, mesh, look) = &parts[i];
+        let part = [NamedMesh { name, mesh }];
+        let look = std::slice::from_ref(look);
+        let mut files = vec![file.to_string()];
+        files.extend(formats::companion_names(
+            Path::new(file),
+            format,
+            &part,
+            look,
+            &pictures,
+        ));
+        files
+    };
+    let planned: Vec<Vec<String>> = (names.iter().enumerate())
+        .map(|(i, name)| files_of(i, name))
+        .collect();
+    let mut existing: Vec<String> = planned.concat();
+    existing.retain(|name| there(name));
     if !replace && !existing.is_empty() {
         return Ok(EachResult {
-            written: Vec::new(),
             existing,
+            ..EachResult::default()
         });
     }
     // Every name planned, in any letter case, as part_file_names counts them.
-    let mut taken: HashSet<String> = names.iter().map(|name| name.to_lowercase()).collect();
+    let mut taken: HashSet<String> = (planned.iter().flatten())
+        .map(|name| name.to_lowercase())
+        .collect();
     let mut written = Vec::with_capacity(names.len());
     // The files written so far, as the system names them (long names, the case on disk).
     let mut ours: Vec<PathBuf> = Vec::new();
-    for ((name, matrix, mesh), planned) in parts.iter().zip(names) {
+    let count = names.len();
+    for (i, ((name, matrix, mesh, look), mut files)) in parts.iter().zip(planned).enumerate() {
+        // Between files, so none is left half written.
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(EachResult {
+                written,
+                stopped: true,
+                ..EachResult::default()
+            });
+        }
+        report(i as f64 / count as f64);
         // A name can reach a file written a moment ago for another part, through another name the
         // system also answers to, such as a short 8.3 name ("GUN-ST~1.STL" for "gun -
         // stand.stl"). A file that was not there before may also have been made meanwhile. Neither
         // is written over: the part takes the next free name. Only files that were there before
         // are replaced, and only when the window asked (`replace`).
-        let lands_on_ours =
-            || std::fs::canonicalize(folder.join(&planned)).is_ok_and(|file| ours.contains(&file));
-        let file = if there(&planned) && (!existing.contains(&planned) || lands_on_ours()) {
-            let stem = planned.strip_suffix(&format!(".{ext}")).unwrap_or(&planned);
-            let free = (2..)
-                .map(|n| format!("{stem} ({n}).{ext}"))
-                .find(|f| !taken.contains(&f.to_lowercase()) && !there(f))
-                .expect("a free name");
-            taken.insert(free.to_lowercase());
-            free
-        } else {
-            planned
+        // The files of its colours go with it, whichever of them is in the way.
+        let lands_on_ours = |name: &String| {
+            std::fs::canonicalize(folder.join(name)).is_ok_and(|file| ours.contains(&file))
         };
-        let target = folder.join(&file);
+        let in_the_way =
+            |name: &String| there(name) && (!existing.contains(name) || lands_on_ours(name));
+        if files.iter().any(in_the_way) {
+            let planned = &files[0];
+            let stem = planned.strip_suffix(&format!(".{ext}")).unwrap_or(planned);
+            files = (2..)
+                .map(|n| files_of(i, &format!("{stem} ({n}).{ext}")))
+                .find(|files| {
+                    (files.iter()).all(|f| !taken.contains(&f.to_lowercase()) && !there(f))
+                })
+                .expect("a free name");
+            taken.extend(files.iter().map(|f| f.to_lowercase()));
+        }
+        let target = folder.join(&files[0]);
         let baked = bake(mesh, matrix);
-        formats::export_file(&target, format, &[NamedMesh { name, mesh: &baked }])?;
-        ours.extend(std::fs::canonicalize(&target));
-        written.push(file);
+        let part = [NamedMesh { name, mesh: &baked }];
+        formats::export_painted(
+            &target,
+            format,
+            &part,
+            std::slice::from_ref(look),
+            &pictures,
+        )?;
+        ours.extend((files.iter()).filter_map(|f| std::fs::canonicalize(folder.join(f)).ok()));
+        written.push(files.swap_remove(0));
     }
     Ok(EachResult {
         written,
-        existing: Vec::new(),
+        ..EachResult::default()
     })
 }
 
@@ -402,10 +559,27 @@ pub fn save_project_to(path: &Path, bundle: &Bundle) -> Result<(), String> {
             analyses: m.info.get("analyses").and_then(Value::as_str),
             colors: m.info.get("colors").and_then(Value::as_str),
             source: m.info.get("source").and_then(Value::as_str),
+            extras: m.info.get("extras").and_then(Value::as_str),
             mesh,
         })
         .collect();
-    project::save_file(&path, platform, &out)
+    let extras = bundle.meta.get("extras").and_then(Value::as_str);
+    project::save_file(&path, platform, extras, &out)
+}
+
+/// `find_pieces`: meta {pieces: LoosePiece[] (src/repair/types.ts)} and one mesh, a part's; each piece
+/// where it is in that mesh now, or null when it is gone or joined.
+pub fn find_pieces(bundle: Bundle) -> Result<Vec<Option<shape::Loose>>, String> {
+    let damaged = || "Could not check the loose pieces: the request is damaged.".to_string();
+    let wanted: Vec<shape::Wanted> = (bundle.meta.get("pieces"))
+        .and_then(|p| serde_json::from_value(p.clone()).ok())
+        .ok_or_else(damaged)?;
+    let [part] = &bundle.meshes[..] else {
+        return Err(damaged());
+    };
+    part.mesh.check().map_err(|_| damaged())?;
+    let never = AtomicBool::new(false);
+    shape::find_loose(&part.mesh, &wanted, &mut Control::new(&never, |_| {})).map_err(run_error)
 }
 
 /// `mesh_stats`: measures each mesh in order.
@@ -476,6 +650,17 @@ fn checked_part(m: &InMesh, n: usize) -> Result<(String, Matrix), String> {
 /// Every mesh of an operation's bundle in world space: checked, then its matrix baked in.
 /// `action` starts the error sentence, such as "Could not split the part".
 fn world_meshes(bundle: Bundle, action: &str, join: bool) -> Result<Vec<Mesh>, String> {
+    world_meshes_with(bundle, action, |_, baked| {
+        join.then(|| join_coincident(baked)).flatten()
+    })
+}
+
+/// The parts in world space; `join` gets a part and what its matrix made of it, and may join vertices of that.
+fn world_meshes_with(
+    bundle: Bundle,
+    action: &str,
+    join: impl Fn(&Mesh, &Mesh) -> Option<Mesh>,
+) -> Result<Vec<Mesh>, String> {
     bundle
         .meshes
         .into_iter()
@@ -488,23 +673,27 @@ fn world_meshes(bundle: Bundle, action: &str, join: bool) -> Result<Vec<Mesh>, S
                 return Ok(m.mesh);
             }
             let baked = bake(&m.mesh, &matrix);
-            Ok(match join.then(|| join_coincident(&baked)).flatten() {
-                Some(joined) => joined,
-                None => baked,
-            })
+            Ok(join(&m.mesh, &baked).unwrap_or(baked))
         })
         .collect()
 }
 
 /// `split_shells`: meta out {"counts": [shells per input]}; meshes out: the shells of every input
 /// with two or more, in input order then shell order (largest first), info {"source": i, "stats"}
-/// plus problem edges. An input with one shell returns none.
+/// plus problem edges. An input with one shell returns none. With {"keepCavities": true} a cavity stays with the
+/// shell round it (`ops::shells::split_bodies`).
 pub fn split_shells(bundle: Bundle) -> Result<Vec<u8>, String> {
+    let keep_cavities = bundle.meta.get("keepCavities").and_then(Value::as_bool);
     let meshes = world_meshes(bundle, "Could not split the part", false)?;
     let mut counts = Vec::with_capacity(meshes.len());
     let mut results = Vec::new();
+    let keep_cavities = keep_cavities == Some(true);
     for (i, mesh) in meshes.iter().enumerate() {
-        let found = ops::shells::split_shells(mesh);
+        let found = if keep_cavities {
+            ops::shells::split_bodies(mesh)
+        } else {
+            ops::shells::split_shells(mesh)
+        };
         counts.push(found.len());
         if found.len() >= 2 {
             results.extend(found.into_iter().map(|m| (source_info(i), m)));
@@ -1912,9 +2101,14 @@ pub fn shell_estimate(
 /// `export_text`: writes `text` (UTF-8) to `path`, a file the user picked in a save dialog: the
 /// platform statistics' Export to CSV. The grant is checked by the command.
 pub fn export_text(path: &Path, text: &str) -> Result<(), String> {
+    export_bytes(path, text.as_bytes())
+}
+
+/// Writes a whole file the user picked, or leaves what was there.
+pub fn export_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let file = display_name(path);
     formats::write_atomic(path, |mut w| {
-        w.write_all(text.as_bytes())?;
+        w.write_all(bytes)?;
         Ok(w)
     })
     .map_err(|e| format!("Could not write \"{file}\": {}.", formats::write_error(&e)))

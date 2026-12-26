@@ -1,11 +1,17 @@
 //! Mesh operations behind Split shells, Merge parts, Cut and Generate shell. They work on world-space
 //! meshes (the jobs bake each part's matrix first) and never touch Tauri types.
 
+pub mod base_plate;
 pub(crate) mod collapse;
 pub mod cut;
+pub mod free_cut;
 pub mod hollow;
+pub mod lighten;
+pub mod perforation;
+pub mod pins;
 pub mod shell;
 pub mod shells;
+pub mod solid;
 
 use crate::mesh::Mesh;
 

@@ -1,0 +1,52 @@
+.pl-list {
+  margin: 8px 0;
+  padding: 0;
+  max-height: 260px;
+  overflow: auto;
+  list-style: none;
+}
+
+.pl-list li {
+  display: grid;
+  grid-template-columns: auto 1fr 64px auto;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+}
+
+.pl-count {
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  text-align: right;
+}
+
+.pl-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pl-move {
+  margin-top: 12px;
+}
+
+.pl-bar {
+  display: flex;
+  gap: 6px;
+  padding: 8px 8px 0;
+}
+
+.pl-bar .dlg-btn {
+  flex: none;
+  min-width: 0;
+  padding: 0 8px;
+}
+
+.pl-list .dlg-btn {
+  min-width: 0;
+}
+
+.pl-bar select {
+  flex: 1 1 auto;
+  min-width: 0;
+}

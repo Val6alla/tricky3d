@@ -2,6 +2,7 @@ import { useBoolean } from "../boolean/store";
 import { BOOLEAN_TOOLS, EDIT_TOOLS, REPAIR_TOOLS, VIEW_TOOLS, measureStatus } from "../features";
 import { labelStatus } from "../label/session";
 import { useLabel } from "../label/store";
+import { SHOWING_LOOSE, useLoose } from "../loose/pieces";
 import { useMeasure } from "../measure/store";
 import { formatCount } from "../info";
 import { useRepair } from "../repair/store";
@@ -39,6 +40,11 @@ function TaskStatus({ tasks }: { tasks: Task[] }) {
           {percent}%
         </span>
       )}
+      {first.cancel && (
+        <button type="button" className="statusbar-cancel" onClick={first.cancel}>
+          Cancel
+        </button>
+      )}
       {tasks.length > 1 && <span className="statusbar-task-more">+{tasks.length - 1} more</span>}
     </span>
   );
@@ -49,6 +55,9 @@ function TaskStatus({ tasks }: { tasks: Task[] }) {
  * mode the tool is the repair select tool and the count is of the working copy's triangles; in Boolean operations the
  * tool is the mode's.
  */
+/** What the bar says: about the button under the pointer, else how to leave a loose piece on show, else the tool's hint. */
+export const statusHint = (hover: string | null, showingLoose: boolean, tool: string): string => hover ?? (showingLoose ? SHOWING_LOOSE : tool);
+
 export function StatusBar() {
   const platform = useStore((s) => s.platform);
   const partTool = useStore((s) => s.tool);
@@ -69,7 +78,8 @@ export function StatusBar() {
   const labelTool = labelStatus();
   const tasks = useUi((s) => s.tasks);
   const tool = viewTool ? VIEW_TOOLS[viewTool] : labelTool ? labelTool : measureTool ? measureTool : editTool ? EDIT_TOOLS[editTool] : repairTool ? REPAIR_TOOLS[repairTool] : booleanTool ? BOOLEAN_TOOLS[booleanTool] : partTool;
-  const hint = hoverHint ?? tool.hint;
+  const showingLoose = useLoose((l) => l.shown !== null);
+  const hint = statusHint(hoverHint, showingLoose && !viewTool, tool.hint);
 
   return (
     <footer className="statusbar">

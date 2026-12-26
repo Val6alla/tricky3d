@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use common::*;
 use serde_json::{Map, Value, json};
+use std::sync::atomic::AtomicBool;
 use tricky3d_lib::bundle::{Bundle, OutMesh, decode, encode};
 use tricky3d_lib::formats::threemf::{self, ModelOut, ObjectOut};
 use tricky3d_lib::formats::{ExportFormat, NamedMesh, export_file, import_file};
@@ -445,12 +446,14 @@ fn save_project_as_before(path: &Path, parts: &[Part]) {
             mesh: &p.mesh,
             transform: Some(p.matrix),
             metadata: Vec::new(),
+            look: None,
         })
         .collect();
     let model = ModelOut {
         namespaces: &[],
         metadata: Vec::new(),
         objects,
+        pictures: &[],
     };
     let file = std::fs::File::create(path).unwrap();
     threemf::write(file, &model).unwrap();
@@ -472,10 +475,11 @@ fn save_project(path: &Path, parts: &[Part]) {
             analyses: None,
             colors: None,
             source: Some("C:\\models\\gun.obj"),
+            extras: None,
             mesh: &p.mesh,
         })
         .collect();
-    project::save_file(path, PLATFORM, &out).unwrap();
+    project::save_file(path, PLATFORM, None, &out).unwrap();
 }
 
 /// The bug as it was: the 3MF that Save wrote placed each part by its build item's transform. A
@@ -682,7 +686,8 @@ fn export_each(path: &Path, format: &str, parts: &[&Part], replace: bool) -> job
     meta.insert("path".into(), json!(path.to_string_lossy()));
     meta.insert("format".into(), json!(format));
     meta.insert("replace".into(), json!(replace));
-    jobs::export_each(bundle(meta, parts)).unwrap_or_else(|e| panic!("{format}: {e}"))
+    jobs::export_each(bundle(meta, parts), &AtomicBool::new(false), &mut |_| {})
+        .unwrap_or_else(|e| panic!("{format}: {e}"))
 }
 
 /// One file per part: each named after its part in the folder picked (the name picked is not
@@ -772,7 +777,7 @@ fn one_file_per_shell_writes_each_loose_piece_where_it_was() {
     meta.insert("format".into(), json!("stl-binary"));
     meta.insert("replace".into(), json!(false));
     meta.insert("shells".into(), json!(true));
-    let done = jobs::export_each(bundle(meta, &all)).unwrap();
+    let done = jobs::export_each(bundle(meta, &all), &AtomicBool::new(false), &mut |_| {}).unwrap();
     assert_eq!(
         done.written,
         ["pair - shell 1.stl", "pair - shell 2.stl", "single.stl"]
@@ -915,4 +920,56 @@ fn one_file_per_part_never_writes_over_its_own_file_through_a_short_name() {
     for (name, part) in done.written.iter().zip([stand, &twin]) {
         assert_same_triangles(&reimported(&again.join(name)), &on_platform(&[part]), name);
     }
+}
+
+/// A kit of 300 parts, one file each: every one comes back where it sat, and Cancel stops between two files.
+#[test]
+fn a_kit_of_300_parts_exports_one_file_each_and_can_be_stopped() {
+    let dir = temp_dir("export-each-kit");
+    let parts: Vec<Part> = (0..300)
+        .map(|i| Part {
+            name: format!("K7 {:03}", i + 1),
+            mesh: torus(24, 12, 4.0, 1.0),
+            matrix: trs(
+                [(i % 20) as f64 * 11.0, (i / 20) as f64 * 11.0, 5.0],
+                i as f64,
+                0.0,
+                [1.0, 1.0, 1.0],
+            ),
+        })
+        .collect();
+    let all: Vec<&Part> = parts.iter().collect();
+    let started = std::time::Instant::now();
+    let done = export_each(&dir.join("picked.stl"), "stl-binary", &all, false);
+    println!(
+        "300 parts exported one file each in {:?}",
+        started.elapsed()
+    );
+    assert_eq!(done.written.len(), 300);
+    assert!(!done.stopped);
+    for i in [0, 137, 299] {
+        assert_same_triangles(
+            &reimported(&dir.join(&done.written[i])),
+            &on_platform(&[&parts[i]]),
+            &done.written[i],
+        );
+    }
+
+    let other = temp_dir("export-each-stopped");
+    let cancel = AtomicBool::new(false);
+    let mut meta = Map::new();
+    meta.insert(
+        "path".into(),
+        json!(other.join("picked.stl").to_string_lossy()),
+    );
+    meta.insert("format".into(), json!("stl-binary"));
+    let stopped = jobs::export_each(bundle(meta, &all), &cancel, &mut |f| {
+        if f >= 0.1 {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    })
+    .unwrap();
+    assert!(stopped.stopped);
+    assert_eq!(stopped.written.len(), 31);
+    assert_eq!(std::fs::read_dir(&*other).unwrap().count(), 31);
 }

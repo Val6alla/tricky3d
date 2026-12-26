@@ -1,22 +1,34 @@
 import { useMemo, useState, type KeyboardEvent } from "react";
-import { activate, blockedReason, effectiveStatus, type Feature } from "../features";
+import { activate, effectiveStatus, missingFor, type Feature } from "../features";
 import { findCommands } from "../menus/places";
 import { useStore } from "../store";
+import { toast } from "../ui";
 import { Dialog } from "./Dialog";
 import "./findCommand.css";
 
-/** Help › Find a command (S): type a few letters, see each match with where it lives, and run it. */
-export function FindCommandDialog({ onClose }: { onClose(): void }) {
-  const hideSoon = useStore((s) => s.hideSoon);
-  const [query, setQuery] = useState("");
-  const [at, setAt] = useState(0);
-  const found = useMemo(() => findCommands(query, hideSoon), [query, hideSoon]);
-
-  function run(f: Feature) {
-    // Closed first: the command may open a dialog of its own.
-    onClose();
-    activate(f);
+/** Closes the window and runs the command, or says what it still needs and leaves the window open. */
+export function runFound(f: Feature, onClose: () => void): void {
+  const missing = missingFor(f);
+  if (missing) {
+    toast(`${f.label}: ${missing.charAt(0).toLowerCase()}${missing.slice(1).replace(/\.$/, "")}.`);
+    return;
   }
+  // Closed first: the command may open a dialog of its own.
+  onClose();
+  activate(f);
+}
+
+/**
+ * Help › Find a command (S): type a few letters, see each match with where it lives, and run it. One that needs a
+ * selected part or an open mode first is greyed out with the reason beside it, and running it anyway keeps the window.
+ */
+export function FindCommandDialog({ onClose, start = "" }: { onClose(): void; start?: string }) {
+  const hideSoon = useStore((s) => s.hideSoon);
+  const [query, setQuery] = useState(start);
+  const [at, setAt] = useState(0);
+  // Opened over whatever was selected; missingFor counts it.
+  const selected = useStore((s) => s.selection.length);
+  const found = useMemo(() => findCommands(query, hideSoon), [query, hideSoon]);
 
   function onKeyDown(e: KeyboardEvent) {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -27,7 +39,7 @@ export function FindCommandDialog({ onClose }: { onClose(): void }) {
   }
 
   return (
-    <Dialog title="Find a command" onClose={onClose} onOk={() => found[at] && run(found[at].feature)} okLabel="Run" okDisabled={!found[at]} className="dlg-find">
+    <Dialog title="Find a command" onClose={onClose} onOk={() => found[at] && runFound(found[at].feature, onClose)} okLabel="Run" okDisabled={!found[at]} className="dlg-find">
       <input
         className="dlg-input"
         type="text"
@@ -50,16 +62,17 @@ export function FindCommandDialog({ onClose }: { onClose(): void }) {
         {found.map(({ feature: f, path }, i) => {
           const Icon = f.icon;
           const soon = effectiveStatus(f) === "soon";
+          const missing = missingFor(f, selected);
           return (
             <div
               key={f.id + path.join()}
               id={`find-command-${i}`}
               role="option"
               aria-selected={i === at}
-              aria-disabled={blockedReason(f) !== null || undefined}
-              className={`find-row${i === at ? " is-active" : ""}`}
+              aria-disabled={missing !== null || undefined}
+              className={`find-row${i === at ? " is-active" : ""}${missing ? " is-blocked" : ""}`}
               onPointerMove={() => setAt(i)}
-              onClick={() => run(f)}
+              onClick={() => runFound(f, onClose)}
             >
               <Icon size={16} aria-hidden />
               <span className="find-name">
@@ -67,6 +80,7 @@ export function FindCommandDialog({ onClose }: { onClose(): void }) {
                 {soon && <span className="soon-pill">Soon</span>}
                 <span className="find-path">{path.join(" › ")}</span>
               </span>
+              {missing && <span className="find-missing">{missing.replace(/\.$/, "")}</span>}
               {f.shortcut && <kbd className="find-key">{f.shortcut}</kbd>}
             </div>
           );

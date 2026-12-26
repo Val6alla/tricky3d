@@ -159,9 +159,10 @@ fn every_primitive_and_one_item_of_each_category_saves_reopens_and_needs_no_repa
             analyses: None,
             colors: None,
             source: None,
+            extras: None,
             mesh: &mesh,
         };
-        project::save_file(&file, [200.0; 3], &[part]).unwrap();
+        project::save_file(&file, [200.0; 3], None, &[part]).unwrap();
         let reopened = project::open_file(&file, &mut Progress::silent()).unwrap();
         assert_eq!(reopened.parts.len(), 1);
         assert_eq!(reopened.parts[0].name, primitive.label);

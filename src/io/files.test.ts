@@ -695,13 +695,13 @@ describe("exportParts", () => {
   const context = (options: ExportOptions = binaryOneFile) => ({ options, projectName: "Plate", lastFolder: String.raw`E:\Last\ `.trim() });
 
   /** A fake export whose dialogs answer as given; `existing` names files that are there until a write replaces them. */
-  function fakeEnv(answers: { options?: ExportOptions | null; pick?: (format: ExportPick["format"]) => ExportPick | null; replace?: boolean; existing?: string[] }) {
+  function fakeEnv(answers: { options?: ExportOptions | null; pick?: (format: ExportPick["format"]) => ExportPick | null; replace?: boolean; existing?: string[]; beside?: string[] }) {
     const existing = new Set(answers.existing ?? []);
     const env = {
       askOptions: vi.fn(async (_count: number, last: ExportOptions) => (answers.options === undefined ? last : answers.options)),
       remember: vi.fn(),
       pick: vi.fn(async (request: Parameters<ExportEnv["pick"]>[0]) => (answers.pick ? answers.pick(request.format) : { path: request.defaultPath, format: request.format })),
-      writeOne: vi.fn(async () => undefined),
+      writeOne: vi.fn(async (_path: string, _format: string, replace: boolean): Promise<string[]> => (replace ? [] : (answers.beside ?? []))),
       writeEach: vi.fn(async (_path: string, _format: string, replace: boolean, parts: Part[]): Promise<EachResult> => {
         const files = parts.map((p) => `${p.name}.stl`);
         const there = files.filter((f) => existing.has(f));
@@ -726,7 +726,7 @@ describe("exportParts", () => {
       defaultPath: String.raw`D:\Models\gun.stl`,
       fallbackFolder: String.raw`E:\Last\ `.trim(),
     });
-    expect(env.writeOne).toHaveBeenCalledWith(String.raw`D:\Models\gun.stl`, "stl-ascii", expect.any(Array));
+    expect(env.writeOne).toHaveBeenCalledWith(String.raw`D:\Models\gun.stl`, "stl-ascii", false, expect.any(Array));
     expect(done).toEqual({ folder, files: ["gun.stl"] });
   });
 
@@ -735,12 +735,12 @@ describe("exportParts", () => {
     const plain = fakeEnv({});
     await exportParts(parts, context(), plain);
     expect(plain.pick.mock.calls[0][0]).toMatchObject({ format: "stl", defaultPath: String.raw`D:\Models\gun.stl` });
-    expect(plain.writeOne).toHaveBeenCalledWith(String.raw`D:\Models\gun.stl`, "stl-binary", parts);
+    expect(plain.writeOne).toHaveBeenCalledWith(String.raw`D:\Models\gun.stl`, "stl-binary", false, parts);
 
     const obj = fakeEnv({ options: { ...binaryOneFile, type: "obj" } });
     await exportParts(parts, context(), obj);
     expect(obj.pick.mock.calls[0][0]).toMatchObject({ format: "obj", defaultPath: String.raw`D:\Models\gun.obj` });
-    expect(obj.writeOne).toHaveBeenCalledWith(String.raw`D:\Models\gun.obj`, "obj", parts);
+    expect(obj.writeOne).toHaveBeenCalledWith(String.raw`D:\Models\gun.obj`, "obj", false, parts);
     expect(obj.remember).toHaveBeenCalledWith({ ...binaryOneFile, type: "obj" });
   });
 
@@ -749,7 +749,7 @@ describe("exportParts", () => {
       const env = fakeEnv({ options: { ...binaryOneFile, type }, pick: (format) => ({ path: "/out/gun.ply", format }) });
       await exportParts([part("gun")], context(), env);
       expect(env.pick.mock.calls[0][0].format).toBe(type);
-      expect(env.writeOne).toHaveBeenCalledWith("/out/gun.ply", "ply", expect.any(Array));
+      expect(env.writeOne).toHaveBeenCalledWith("/out/gun.ply", "ply", false, expect.any(Array));
     }
   });
 
@@ -757,7 +757,7 @@ describe("exportParts", () => {
     const library = fakeEnv({ pick: () => ({ path: String.raw`E:\Last\Gear wheel`, format: "ply" }) });
     await exportParts([part("Gear wheel")], context(), library);
     expect(library.pick.mock.calls[0][0]).toMatchObject({ format: "stl", defaultPath: String.raw`E:\Last\Gear wheel.stl` });
-    expect(library.writeOne).toHaveBeenCalledWith(String.raw`E:\Last\Gear wheel.ply`, "ply", expect.any(Array));
+    expect(library.writeOne).toHaveBeenCalledWith(String.raw`E:\Last\Gear wheel.ply`, "ply", false, expect.any(Array));
   });
 
   it("stops without writing when the options or the dialog are cancelled", async () => {
@@ -776,7 +776,7 @@ describe("exportParts", () => {
     const one = fakeEnv({});
     await exportParts(parts, context(), one);
     expect(one.askOptions).toHaveBeenCalledWith(2, binaryOneFile, 2);
-    expect(one.writeOne).toHaveBeenCalledWith(String.raw`D:\Models\gun.stl`, "stl-binary", parts);
+    expect(one.writeOne).toHaveBeenCalledWith(String.raw`D:\Models\gun.stl`, "stl-binary", false, parts);
     const single = fakeEnv({});
     await exportParts([parts[0]], context({ type: "stl", stl: "binary", parts: "per-part" }), single);
     expect(single.pick.mock.calls[0][0].each).toBe(false);
@@ -821,6 +821,21 @@ describe("exportParts", () => {
     const accepted = fakeEnv({ pick, existing: ["stand.stl"], replace: true });
     expect(await exportParts(parts, context(options), accepted)).toEqual({ folder: "/out/", files: ["barrel.stl", "stand.stl"] });
     expect(accepted.writeEach.mock.calls.map((call) => call[2])).toEqual([false, true]);
+  });
+
+  it("asks before it replaces the files an OBJ's colours go to", async () => {
+    const options: ExportOptions = { ...binaryOneFile, type: "obj" };
+    const beside = ["deck.mtl", "deck_1.png"];
+    const parts = [part("deck", "/m/deck.stl")];
+
+    const declined = fakeEnv({ options, beside, replace: false });
+    expect(await exportParts(parts, context(), declined)).toBeNull();
+    expect(declined.askReplace).toHaveBeenCalledWith(beside, "/m/");
+    expect(declined.writeOne.mock.calls.map((call) => call[2])).toEqual([false]);
+
+    const accepted = fakeEnv({ options, beside, replace: true });
+    expect(await exportParts(parts, context(), accepted)).toEqual({ folder: "/m/", files: ["deck.obj"] });
+    expect(accepted.writeOne.mock.calls.map((call) => call[2])).toEqual([false, true]);
   });
 
   it("passes a writer's error on", async () => {

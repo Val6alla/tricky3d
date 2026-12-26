@@ -145,6 +145,32 @@ pub fn join_coincident(mesh: &Mesh) -> Option<Mesh> {
     })
 }
 
+/// `join_coincident` for `baked`, made from `mesh` by a matrix, but vertices that shared a position in
+/// `mesh` already stay apart: they belong to pieces that touch there.
+pub fn join_moved(mesh: &Mesh, baked: &Mesh) -> Option<Mesh> {
+    if join_coincident(mesh).is_none() {
+        return join_coincident(baked);
+    }
+    let bits = |m: &Mesh, v: usize| [0, 1, 2].map(|k| (m.positions[3 * v + k] + 0.0).to_bits());
+    let mut met = std::collections::HashMap::new();
+    let mut first = std::collections::HashMap::new();
+    let mut joined = false;
+    let id: Vec<u32> = (0..mesh.vertex_count())
+        .map(|v| {
+            // The how-manieth vertex at its position it was; only those of one rank are joined.
+            let rank = met.entry(bits(mesh, v)).or_insert(0u32);
+            let to = *first.entry((bits(baked, v), *rank)).or_insert(v as u32);
+            *rank += 1;
+            joined |= to != v as u32;
+            to
+        })
+        .collect();
+    joined.then(|| {
+        let indices = baked.indices.iter().map(|&v| id[v as usize]).collect();
+        crate::ops::compact(&baked.positions, indices)
+    })
+}
+
 // ---------------------------------------------------------------------------------------------
 // Welding
 
@@ -720,6 +746,24 @@ mod tests {
             vec![far, 0.0, 0.0, far, 1.0, 0.0, far, 0.0, 1.0]
         );
         assert_eq!(joined.indices, vec![0, 1, 2, 0, 2, 1, 0, 0, 1]);
+    }
+
+    #[test]
+    fn pieces_that_touch_stay_apart_when_the_part_moves() {
+        let a = make_box([0.0; 3], [1.0; 3]);
+        let two = crate::ops::concat(&[&a, &make_box([1.0, 1.0, 0.0], [2.0, 2.0, 1.0])]).unwrap();
+        let mut m = IDENTITY;
+        m[12] = 100.5;
+        assert_eq!(join_moved(&two, &bake(&two, &m)), None);
+        // Points the move put onto one position are joined, those that touched are not: the f32 step
+        // is 2 at 2^24.
+        m[12] = 16_777_216.0;
+        let moved = join_moved(&two, &bake(&two, &m)).unwrap();
+        assert!(moved.vertex_count() < 16);
+        assert_eq!(
+            join_moved(&a, &bake(&a, &m)),
+            join_coincident(&bake(&a, &m))
+        );
     }
 
     #[test]

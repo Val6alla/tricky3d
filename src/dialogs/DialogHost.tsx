@@ -11,6 +11,17 @@ function onDemand<P extends object>(load: () => Promise<ComponentType<P>>) {
 
 const PlatformDialog = onDemand(() => import("./PlatformDialog").then((m) => m.PlatformDialog));
 const RenameDialog = onDemand(() => import("./RenameDialog").then((m) => m.RenameDialog));
+const GroupDialog = onDemand(() => import("../order/OrderDialogs").then((m) => m.GroupDialog));
+const RenamePatternDialog = onDemand(() => import("../order/OrderDialogs").then((m) => m.RenamePatternDialog));
+const SelectByPropertyDialog = onDemand(() => import("../order/OrderDialogs").then((m) => m.SelectByPropertyDialog));
+const DisplayColourDialog = onDemand(() => import("../order/OrderDialogs").then((m) => m.DisplayColourDialog));
+const ExportManyDialog = onDemand(() => import("../order/OrderDialogs").then((m) => m.ExportManyDialog));
+const ReportDialog = onDemand(() => import("../report/ReportDialogs").then((m) => m.ReportDialog));
+const LayersDialog = onDemand(() => import("../report/ReportDialogs").then((m) => m.LayersDialog));
+const PlatesDialog = onDemand(() => import("../plates/PlateDialogs").then((m) => m.PlatesDialog));
+const ZoneDialog = onDemand(() => import("../plates/PlateDialogs").then((m) => m.ZoneDialog));
+const PerforationDialog = onDemand(() => import("../shape/SolidDialogs").then((m) => m.PerforationDialog));
+const BasePlateDialog = onDemand(() => import("../shape/SolidDialogs").then((m) => m.BasePlateDialog));
 const SettingsDialog = onDemand(() => import("./SettingsDialog").then((m) => m.SettingsDialog));
 const AboutDialog = onDemand(() => import("./AboutDialog").then((m) => m.AboutDialog));
 const FormatsDialog = onDemand(() => import("./FormatsDialog").then((m) => m.FormatsDialog));
@@ -59,6 +70,26 @@ function OpenDialog({ dialog }: { dialog: Exclude<Dialog, null> }) {
     case "rename":
       // Keyed so opening it for another part starts from that part's name.
       return <RenameDialog key={dialog.partId} partId={dialog.partId} onClose={close} />;
+    case "group":
+      return <GroupDialog key={dialog.rename} rename={dialog.rename} onClose={close} />;
+    case "rename-pattern":
+      return <RenamePatternDialog onClose={close} />;
+    case "plates":
+      return <PlatesDialog onClose={close} />;
+    case "zone":
+      return <ZoneDialog onClose={close} />;
+    case "report":
+      return <ReportDialog onClose={close} />;
+    case "layers":
+      return <LayersDialog onClose={close} />;
+    case "perforation":
+      return <PerforationDialog onClose={close} />;
+    case "base-plate":
+      return <BasePlateDialog onClose={close} />;
+    case "select-by-property":
+      return <SelectByPropertyDialog onClose={close} />;
+    case "display-colour":
+      return <DisplayColourDialog onClose={close} />;
     case "settings":
       return <SettingsDialog onClose={close} />;
     case "about":
@@ -100,6 +131,8 @@ function OpenDialog({ dialog }: { dialog: Exclude<Dialog, null> }) {
       return <SplitManyDialog count={dialog.count} partName={dialog.partName} resolve={dialog.resolve} onClose={close} />;
     case "export-options":
       return <ExportOptionsDialog count={dialog.count} shells={dialog.shells} options={dialog.options} resolve={dialog.resolve} onClose={close} />;
+    case "export-many":
+      return <ExportManyDialog parts={dialog.parts} options={dialog.options} resolve={dialog.resolve} onClose={close} />;
     case "import-options":
       return <ImportOptionsDialog onClose={close} />;
     case "repair-choose-part":

@@ -6,7 +6,8 @@ use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::Path;
 
-use super::{Loaded, NamedMesh, read_all, read_error};
+use super::paint::settle;
+use super::{DEFAULT_COLOR, Loaded, NamedMesh, read_all, read_error};
 use crate::mesh::{Mesh, Welder, fmt_count, triangle_normal};
 use crate::progress::{Progress, Stage};
 
@@ -106,10 +107,13 @@ pub fn read_path(path: &Path, progress: &mut Progress) -> Result<Loaded, String>
     let mut head = [0u8; 84];
     let got = read_up_to(&mut file, &mut head).map_err(|e| read_error(&e))?;
     let mut warnings = Vec::new();
+    let mut colors = None;
     let mesh = match detect(&head[..got], size) {
         Kind::Binary(n) => {
             file.seek(SeekFrom::Start(0)).map_err(|e| read_error(&e))?;
-            read_binary(file, n, progress)?
+            let mesh = read_binary(file, n, progress)?;
+            colors = read_colors(path, &head, n);
+            mesh
         }
         Kind::OneShort(n) => {
             file.seek(SeekFrom::Start(0)).map_err(|e| read_error(&e))?;
@@ -136,7 +140,40 @@ pub fn read_path(path: &Path, progress: &mut Progress) -> Result<Loaded, String>
     };
     let mut loaded = Loaded::single(mesh);
     loaded.warnings = warnings;
+    if let Some(colors) = colors {
+        (loaded.objects[0].color, loaded.objects[0].colors) = settle(colors);
+    }
     Ok(loaded)
+}
+
+/// The colours in the two spare bytes of each triangle, 5 bits a channel, when a colour STL holds them. There are two
+/// ways to write them: with "COLOR=" and r, g, b, a in the header, a triangle's own colour starts at red in the low
+/// bits and a set top bit means the header's; without, it starts at blue and a set top bit means there is one.
+fn read_colors(path: &Path, head: &[u8; 84], count: u32) -> Option<Vec<[u8; 3]>> {
+    let whole = head[..80]
+        .windows(6)
+        .position(|w| w == b"COLOR=")
+        .and_then(|at| head[..80].get(at + 6..at + 9))
+        .map(|c| [c[0], c[1], c[2]]);
+    let mut file = BufReader::with_capacity(1 << 20, File::open(path).ok()?);
+    file.seek(SeekFrom::Start(84)).ok()?;
+    let mut record = [0u8; 50];
+    let mut colors = Vec::with_capacity(count as usize);
+    let mut any = whole.is_some();
+    for _ in 0..count {
+        file.read_exact(&mut record).ok()?;
+        let bits = u16::from_le_bytes([record[48], record[49]]);
+        let part = |shift: u16| (u32::from(bits >> shift & 31) * 255 / 31) as u8;
+        let own = bits & 0x8000 != 0;
+        colors.push(match (whole, own) {
+            (Some(whole), true) => whole,
+            (Some(_), false) => [part(0), part(5), part(10)],
+            (None, true) => [part(10), part(5), part(0)],
+            (None, false) => DEFAULT_COLOR,
+        });
+        any |= own;
+    }
+    any.then_some(colors)
 }
 
 fn ends_early(expected: u32, found: u64) -> String {

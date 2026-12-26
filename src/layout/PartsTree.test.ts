@@ -5,7 +5,8 @@ import { IDENTITY, makeBox } from "../mesh";
 import { primeCheck } from "../repair/badges";
 import type { RepairCheck } from "../repair/types";
 import type { Part } from "../store";
-import { PartRow, RepairRow, rowCount, rowsInRange, visibleRange, type PartRowProps } from "./PartsTree";
+import { settlePieces } from "../loose/carry";
+import { LooseGroupRow, LooseRow, PartRow, RepairRow, rowCount, rowsInRange, visibleRange, type PartRowProps } from "./PartsTree";
 
 describe("visibleRange", () => {
   it("draws every row of a short list", () => {
@@ -40,6 +41,34 @@ describe("measurement rows in the windowed list", () => {
     expect(kinds(rowsInRange(3, 1, 3, 6, [0, 2, 1]))).toEqual(["M1.0", "M1.1", "2"]);
     // No measurements: the same rows as before.
     expect(rowsInRange(10, 3, 2, 6, [0, 0, 0])).toEqual(rowsInRange(10, 3, 2, 6));
+  });
+});
+
+describe("loose pieces in the tree", () => {
+  const kinds = (rows: { kind: string; index: number; measure?: number }[]) => rows.map((r) => `${r.kind}${r.index}${r.measure === undefined ? "" : `.${r.measure}`}`);
+  const piece = { volume: 240, bounds: [[0, 0, 0], [3, 4, 20]] as [[number, number, number], [number, number, number]], triangle: 3 };
+  const loose = [piece];
+  const part: Part = { id: "p1", name: "Hull", mesh: makeBox([9, 9, 9]), matrix: [...IDENTITY], visible: true, transparent: false, locked: false, color: "#888888", loose };
+  const none = () => {};
+
+  it("hang under the part with a Loose pieces row, before its analyses and measurements", () => {
+    expect(rowCount(2, -1, [1, 0], null, [1, 0], [2, 0])).toBe(2 + 1 + 2 + 3);
+    expect(kinds(rowsInRange(2, -1, 0, 8, [1, 0], null, [1, 0], [2, 0]))).toEqual(["part0", "loose0", "piece0.0", "piece0.1", "analyses0", "analysis0.0", "measurement0.0", "part1"]);
+  });
+
+  it("show their count and size, and a mark on the part's row, also while it is folded", () => {
+    const row = (folded: boolean) =>
+      renderToStaticMarkup(
+        createElement(PartRow, { part, position: 1, count: 1, selected: false, repairing: false, editing: false, tabbable: true, folded, onFold: none, onFocus: none, onStartRename: none, onEndRename: none }),
+      );
+    // Not found in the mesh yet: nothing to show.
+    expect(row(true)).not.toContain("loose piece");
+    settlePieces(loose, part.mesh, loose);
+    expect(row(true)).toContain('aria-label="1 loose piece"');
+    expect(row(true)).toContain('aria-expanded="false"');
+    expect(row(false)).toContain('aria-expanded="true"');
+    expect(renderToStaticMarkup(createElement(LooseGroupRow, { part, tabbable: true, onFocus: none }))).toMatch(/Loose pieces<\/span><span class="ptree-count"[^>]*>1</);
+    expect(renderToStaticMarkup(createElement(LooseRow, { part, piece, index: 0, selected: true, tabbable: true, onFocus: none }))).toContain("3.00 × 4.00 × 20.00 mm, 240.00 mm³");
   });
 });
 

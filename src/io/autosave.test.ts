@@ -16,7 +16,7 @@ describe("autosave", () => {
     s.addParts([{ name: "a", mesh: makeBox([10, 10, 10]) }]);
     const changed = useStore.getState();
     expect(autosaveDue(changed, null)).toBe(true);
-    expect(autosaveDue(changed, { parts: changed.parts, platform: changed.platform })).toBe(false);
+    expect(autosaveDue(changed, { parts: changed.parts, platform: changed.platform, plates: changed.plates })).toBe(false);
     // Saved: the user's file holds it all.
     changed.markSaved("/p/a.3mf", "a");
     expect(autosaveDue(useStore.getState(), null)).toBe(false);

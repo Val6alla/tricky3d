@@ -68,7 +68,8 @@ pub(crate) fn from_scene(
     mut warnings: Vec<String>,
     progress: &mut Progress,
 ) -> Result<Loaded, String> {
-    let objects = scene::collect(roots, scale, &mut warnings);
+    let mut pictures = Vec::new();
+    let objects = scene::collect(roots, scale, &mut warnings, &mut pictures);
     let count = objects.len();
     let mut out = Vec::with_capacity(count);
     for (k, o) in objects.into_iter().enumerate() {
@@ -79,10 +80,15 @@ pub(crate) fn from_scene(
             mesh,
             color: o.color,
             colors: o.colors,
+            paint: o.paint,
         });
         progress.report(Stage::Weld, (k + 1) as f64 / count.max(1) as f64);
     }
     Ok(Loaded {
+        pictures: pictures
+            .into_iter()
+            .map(super::paint::Found::Named)
+            .collect(),
         object_count: out.len(),
         splittable: out.len() > 1,
         objects: out,
