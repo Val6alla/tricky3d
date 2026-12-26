@@ -19,7 +19,7 @@ use crate::repair::exact::{self, P3, add, cross, dot, length, scale, sub};
 use crate::repair::levelset::segment_hit;
 use crate::repair::split_edges::split_non_manifold;
 use crate::repair::wrap::{join, mend_on_grid, root};
-use crate::repair::{Control, RepairError, RepairResult, tritri};
+use crate::repair::{Control, RepairError, RepairResult, status, tritri};
 
 /// A direction square to `n` and to the vector returned with it: `u × v = n`, for a unit `n`. Along
 /// the world's axes where `n` is, so square pins in a level cut stand square to the platform.
@@ -252,7 +252,13 @@ impl Solid {
     }
 
     pub fn inside(&self, p: P3) -> bool {
-        winding(&self.points, &self.tris, &self.tree, p, self.reach) > 0
+        self.depth(p) > 0
+    }
+
+    /// How many times the surface goes round `p`: 0 outside, more than 1 where the part overlaps
+    /// itself.
+    fn depth(&self, p: P3) -> i32 {
+        winding(&self.points, &self.tris, &self.tree, p, self.reach)
     }
 }
 
@@ -261,6 +267,31 @@ impl Solid {
 pub(crate) struct Cut {
     pub mesh: Mesh,
     pub first_new: usize,
+    /// What each triangle from `first_new` on is a piece of.
+    pieces: Vec<Piece>,
+}
+
+/// The flat triangle, of the part or a tool, that a triangle of a cut's result is a piece of.
+#[derive(Clone, Copy)]
+struct Piece {
+    /// Its number among the triangles that took part; `Piece::PATCH` for one that mending made.
+    of: u32,
+    of_part: bool,
+    corners: [P3; 3],
+    /// Its unit normal, the way the piece faces.
+    facing: P3,
+    /// More than one where the part overlaps itself.
+    times: u32,
+}
+
+impl Piece {
+    const PATCH: Piece = Piece {
+        of: u32::MAX,
+        of_part: false,
+        corners: [[0.0; 3]; 3],
+        facing: [0.0; 3],
+        times: 0,
+    };
 }
 
 /// The faces in patches that lie on one side of the other solid each: joined through every edge that
@@ -318,20 +349,7 @@ pub(crate) fn cut(
     whole: bool,
     control: &mut Control,
 ) -> RepairResult<Result<Cut, String>> {
-    let boxes: Vec<Aabb> = tools
-        .iter()
-        .filter_map(crate::mesh::bounds)
-        .map(|b| {
-            [
-                [0, 1, 2].map(|k| b[0][k] as f64 - 0.01),
-                [0, 1, 2].map(|k| b[1][k] as f64 + 0.01),
-            ]
-        })
-        .collect();
-    let mut near = vec![false; part.triangle_count()];
-    for b in &boxes {
-        part_solid.tree.query(b, |t| near[t as usize] = true);
-    }
+    let near = near_tools(part_solid, tools);
     let patch: Vec<u32> = (0..part.triangle_count() as u32)
         .filter(|&t| near[t as usize])
         .collect();
@@ -377,7 +395,11 @@ pub(crate) fn cut(
     let part_of: Vec<Option<u32>> = (0..local.vertex_count())
         .map(|i| at_place.get(&bits(&local.positions[3 * i..])).copied())
         .collect();
-    let arr = match arrangement::build(&local, &mut control.sub(0.0, 0.7))? {
+    let arr = match arrangement::build_between(
+        &local,
+        Some(patch_triangles as u32),
+        &mut control.sub(0.0, 0.7),
+    )? {
         Ok(arr) => arr,
         Err(why) => {
             return Ok(Err(format!(
@@ -392,16 +414,25 @@ pub(crate) fn cut(
     // Which faces stay: the part's pieces outside the tools (inside, for an intersection), and the
     // tools' pieces inside the part.
     let of_part = |f: usize| (arr.source[f] as usize) < patch_triangles;
-    let mut kept = vec![false; arr.faces.len()];
-    for (at, faces) in one_sided(&arr, &of_part) {
-        control.check()?;
-        let keep = if of_part(faces[0] as usize) {
-            tool_solid.inside(at) == (keep == Keep::Intersection)
-        } else {
-            part_solid.inside(at) == (keep != Keep::Union)
-        };
+    // How often each face is taken, turned round when negative. A part may cross itself, and is
+    // then taken as often there as its surface goes round the place: that way every edge of the
+    // result has as many triangles running one way as the other, whatever the part does elsewhere.
+    let mut taken = vec![0i32; arr.faces.len()];
+    let labels: Vec<(i32, Vec<u32>)> = one_sided(&arr, &of_part)
+        .into_par_iter()
+        .map(|(at, faces)| {
+            let times = if of_part(faces[0] as usize) {
+                i32::from(tool_solid.inside(at) == (keep == Keep::Intersection))
+            } else {
+                let deep = part_solid.depth(at);
+                if keep == Keep::Union { 1 - deep } else { deep }
+            };
+            (times, faces)
+        })
+        .collect();
+    for (times, faces) in labels {
         for f in faces {
-            kept[f as usize] = keep;
+            taken[f as usize] = times;
         }
     }
     control.check()?;
@@ -421,43 +452,169 @@ pub(crate) fn cut(
         }
     }
     let first_new = out_indices.len() / 3;
+    let mut pieces: Vec<Piece> = Vec::new();
     let mut id_of: Vec<u32> = vec![u32::MAX; arr.point_count()];
-    let mut map = |id: u32, out_positions: &mut Vec<f32>| -> u32 {
-        if whole
-            && (id as usize) < arr.vertex_count
-            && let Some(v) = part_of[id as usize]
-        {
-            return v;
+    let mut part_id: HashMap<u32, u32> = HashMap::new();
+    let mut made_points: Vec<u32> = Vec::new();
+    let mut map = |id: u32, f: usize, out_positions: &mut Vec<f32>| -> u32 {
+        let first = part_of.get(id as usize).copied().flatten();
+        if let Some(first) = first {
+            // Pieces that touch have points of their own at one position: a piece of the part's triangle
+            // keeps those of that triangle.
+            let own = of_part(f).then(|| {
+                let at = arr.position(id);
+                let t = 3 * patch[arr.source[f] as usize] as usize;
+                (part.indices[t..t + 3].iter().copied())
+                    .find(|&v| bits(&part.positions[3 * v as usize..]) == bits(&at))
+            });
+            let v = own.flatten().unwrap_or(first);
+            return if whole {
+                v
+            } else {
+                *part_id.entry(v).or_insert_with(|| {
+                    out_positions.extend(arr.position(id));
+                    (out_positions.len() / 3 - 1) as u32
+                })
+            };
         }
         if id_of[id as usize] == u32::MAX {
             id_of[id as usize] = (out_positions.len() / 3) as u32;
+            made_points.push(id_of[id as usize]);
             out_positions.extend(arr.position(id));
         }
         id_of[id as usize]
     };
     for (f, face) in arr.faces.iter().enumerate() {
-        if !kept[f] {
+        let copies = taken[f].unsigned_abs() * if of_part(f) { arr.coverage[f] } else { 1 };
+        if copies == 0 {
             continue;
         }
-        let t = face.map(|id| map(id, &mut out_positions));
-        out_indices.extend(t);
-    }
-    let mut mesh = super::compact(&out_positions, out_indices);
-    // New points close enough to round to the same position are one point; the slivers between them
-    // go (only new triangles can be such slivers).
-    if let Some(joined) = crate::mesh::join_coincident(&mesh) {
-        let tris = joined.indices.as_chunks::<3>().0;
-        let mut indices = Vec::with_capacity(joined.indices.len());
-        for (k, t) in tris.iter().enumerate() {
-            if k < first_new || (t[0] != t[1] && t[1] != t[2] && t[0] != t[2]) {
-                indices.extend_from_slice(t);
+        let mut t = face.map(|id| map(id, f, &mut out_positions));
+        if taken[f] < 0 {
+            t.swap(1, 2);
+        }
+        let corners = exact::corners(&local, arr.source[f]);
+        let n = exact::normal(corners[0], corners[1], corners[2]);
+        let turn = if taken[f] < 0 { -1.0 } else { 1.0 };
+        let piece = Piece {
+            of: arr.source[f],
+            of_part: of_part(f),
+            corners,
+            facing: scale(n, turn / length(n).max(f64::MIN_POSITIVE)),
+            times: copies,
+        };
+        // A wall where the part overlaps itself is there once for each time. Triangles over the same
+        // corners would be taken for doubles by a later repair and go, so the others are cut in
+        // three round their middle.
+        let mut middle = None;
+        if copies > 1 {
+            let [a, b, c] = face.map(|id| arr.pt(id).p);
+            let longest = length(sub(b, a))
+                .max(length(sub(c, b)))
+                .max(length(sub(a, c)));
+            if length(cross(sub(b, a), sub(c, a))) > 10.0 * THIN * longest {
+                middle = Some([0, 1, 2].map(|k| ((a[k] + b[k] + c[k]) / 3.0) as f32));
             }
         }
-        mesh = super::compact(&joined.positions, indices);
+        for copy in 0..copies {
+            let mut put = |t: [u32; 3]| {
+                out_indices.extend(t);
+                pieces.push(piece);
+            };
+            match middle {
+                // Each further copy with a middle of its own.
+                Some(m) if copy > 0 => {
+                    let at = (out_positions.len() / 3) as u32;
+                    let m = [0, 1, 2].map(|k| {
+                        let c = out_positions[3 * t[(copy as usize - 1) % 3] as usize + k];
+                        m[k] + (c - m[k]) * (0.1 * (copy - 1) as f32)
+                    });
+                    out_positions.extend(m);
+                    for k in 0..3 {
+                        put([t[k], t[(k + 1) % 3], at]);
+                    }
+                }
+                _ => put(t),
+            }
+        }
     }
-    mesh = touching_apart(mesh, &mut control.sub(0.95, 1.0))?;
+    // New points close enough to round to the same position are one point; the slivers between them
+    // go (only new triangles can be such slivers).
+    join_made(&out_positions, &mut out_indices, first_new, &made_points);
+    let tris = out_indices.as_chunks::<3>().0;
+    let sound = |t: &[u32; 3]| t[0] != t[1] && t[1] != t[2] && t[0] != t[2];
+    let mut indices = tris[..first_new].as_flattened().to_vec();
+    let mut kept = Vec::with_capacity(pieces.len());
+    for (t, &piece) in tris[first_new..].iter().zip(&pieces) {
+        if sound(t) {
+            indices.extend(t);
+            kept.push(piece);
+        }
+    }
+    let mesh = super::compact(&out_positions, indices);
+    let pieces = kept;
+    let mut made = Cut {
+        mesh,
+        first_new,
+        pieces,
+    };
+    for _ in 0..SEAM_ROUNDS {
+        if !made.part_seams() {
+            break;
+        }
+    }
+    made.part_layers(&mut control.sub(0.95, 1.0))?;
+    made.drop_specks();
     control.progress(1.0);
-    Ok(Ok(Cut { mesh, first_new }))
+    Ok(Ok(made))
+}
+
+/// Joins the points a cut made (`made`) with each other and with the points of the new triangles (from
+/// `first_new` on) at the same position. The part's own points stay apart where its pieces touch, as
+/// Extended repair leaves them: joined and parted again they can end up paired another way, far from the
+/// cut, with specks that face inwards. Only where that leaves an edge without its partner all points at its
+/// ends are joined.
+fn join_made(positions: &[f32], indices: &mut [u32], first_new: usize, made: &[u32]) {
+    let place = |v: u32| [0, 1, 2].map(|k| (positions[3 * v as usize + k] + 0.0).to_bits());
+    let count = positions.len() / 3;
+    let mut is_made = vec![false; count];
+    for &v in made {
+        is_made[v as usize] = true;
+    }
+    let mut at: HashMap<[u32; 3], u32> = HashMap::new();
+    for own in [true, false] {
+        for v in &mut indices[3 * first_new..] {
+            if is_made[*v as usize] != own {
+                let first = *at.entry(place(*v)).or_insert(*v);
+                if !own {
+                    *v = first;
+                }
+            }
+        }
+    }
+    let mut fresh = vec![false; count];
+    for &v in &indices[3 * first_new..] {
+        fresh[v as usize] = true;
+    }
+    let mut net: HashMap<(u32, u32), i32> = HashMap::new();
+    for t in indices.as_chunks::<3>().0 {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            if a != b && fresh[a as usize] && fresh[b as usize] {
+                *net.entry((a.min(b), a.max(b))).or_default() += if a < b { 1 } else { -1 };
+            }
+        }
+    }
+    let open: HashMap<[u32; 3], u32> = (net.into_iter())
+        .filter(|x| x.1 != 0)
+        .flat_map(|((a, b), _)| [a, b])
+        .map(|v| (place(v), at[&place(v)]))
+        .collect();
+    if !open.is_empty() {
+        for v in indices {
+            *v = open.get(&place(*v)).copied().unwrap_or(*v);
+        }
+    }
 }
 
 /// Pieces that only touch each other, joined there because their points lie at one position, each with
@@ -472,22 +629,430 @@ fn touching_apart(mesh: Mesh, control: &mut Control) -> RepairResult<Mesh> {
 /// mm: the step of the grid that crossings beside a cut are mended on. A point moves by a few steps at
 /// most.
 const MEND_STEP: f64 = 1e-4;
+/// mm: thinner than this is a sliver that rounding can turn over.
+const THIN: f64 = 1e-4;
+
+/// How often seams are parted at most: a triangle has three edges, and what is parted can end on
+/// another seam.
+const SEAM_ROUNDS: usize = 6;
+/// The most an inside-out speck may measure to be left out of a cut, in mm³ (`Cut::drop_specks`).
+const SPECK: f64 = 1e-4;
+
+/// True when `x` lies in the plane of `y` as far as f32 tells, facing the same way: two layers of the
+/// part on each other, whose pieces rounding can make cross.
+fn lie_together(x: &[P3; 3], y: &[P3; 3]) -> bool {
+    let unit = |t: &[P3; 3]| {
+        let n = exact::normal(t[0], t[1], t[2]);
+        scale(n, 1.0 / length(n).max(f64::MIN_POSITIVE))
+    };
+    let (m, n) = (unit(x), unit(y));
+    let size = (x.iter().chain(y).flatten()).fold(1.0f64, |m, v| m.max(v.abs()));
+    let reach = 4.0 * size * f64::from(f32::EPSILON);
+    dot(m, n) > 0.999 && (x.iter()).all(|&p| dot(sub(p, y[0]), n).abs() < reach)
+}
+
+/// The sides at an edge: the triangle, the corner the side starts at, and whether it runs from the edge's
+/// lower point to the higher.
+type Sides = Vec<(u32, usize, bool)>;
+/// An edge that more than two triangles share, with its sides.
+type Crowded = ((u32, u32), Sides);
+
+impl Cut {
+    /// What `t` is a piece of; None for a triangle of the part that took no part in the cut.
+    fn piece(&self, t: u32) -> Option<&Piece> {
+        (t as usize)
+            .checked_sub(self.first_new)
+            .map(|k| &self.pieces[k])
+    }
+
+    /// The pairs of triangles that cross because of the cut: at least one is new, and it is not the
+    /// part's own surface that crossed itself there before, nor a wall that is there more than once.
+    fn new_crossings(&self, control: &mut Control) -> RepairResult<Vec<(u32, u32)>> {
+        let mut pairs = tritri::intersecting_pairs(&self.mesh, control)?;
+        let part = |t: u32| match self.piece(t) {
+            Some(p) => p.of_part.then_some(p.corners),
+            None => Some(exact::corners(&self.mesh, t)),
+        };
+        pairs.retain(|&(a, b)| match (self.piece(a), self.piece(b)) {
+            (None, None) => false,
+            (Some(x), Some(y)) if x.of == y.of => x.times < 2,
+            _ => match (part(a), part(b)) {
+                (Some(x), Some(y)) => !tritri::intersect(&x, &y) && !lie_together(&x, &y),
+                _ => true,
+            },
+        });
+        Ok(pairs)
+    }
+
+    /// What is wrong with it, "" when nothing is, and the new crossings.
+    fn faults(&self, control: &mut Control) -> RepairResult<(String, Vec<(u32, u32)>)> {
+        let status = status::analyze(&self.mesh, &mut control.sub(0.0, 0.3))?.status;
+        let pairs = self.new_crossings(&mut control.sub(0.3, 1.0))?;
+        let what = [
+            (!status.closed).then_some("not closed"),
+            (!status.oriented).then_some("not oriented"),
+            (!pairs.is_empty()).then_some("with crossing triangles"),
+        ];
+        let what: Vec<&str> = what.into_iter().flatten().collect();
+        Ok((what.join(" and "), pairs))
+    }
+
+    /// Where two layers of the part lie on each other, the tools' surface has the points of both along
+    /// their common line, and each layer only its own. An edge without its partner is parted at the
+    /// points on it that belong to other such edges. False when there was nothing to part.
+    fn part_seams(&mut self) -> bool {
+        let first = self.first_new;
+        let (old, new) = self.mesh.indices.as_chunks::<3>().0.split_at(first);
+        let mut fresh = vec![false; self.mesh.vertex_count()];
+        for &v in new.as_flattened() {
+            fresh[v as usize] = true;
+        }
+        // Per edge, how many more triangles run along it one way than the other.
+        let mut net: HashMap<(u32, u32), i32> = HashMap::new();
+        for t in old.iter().chain(new) {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                if fresh[a as usize] && fresh[b as usize] {
+                    *net.entry((a.min(b), a.max(b))).or_default() += if a < b { 1 } else { -1 };
+                }
+            }
+        }
+        net.retain(|_, n| *n != 0);
+        let mut ends: Vec<u32> = net.keys().flat_map(|&(a, b)| [a, b]).collect();
+        ends.sort_unstable();
+        ends.dedup();
+        // The points on each such edge, in order.
+        let on = |a: u32, b: u32| -> Vec<u32> {
+            let (p, q) = (exact::vertex(&self.mesh, a), exact::vertex(&self.mesh, b));
+            let d = sub(q, p);
+            let size = p.iter().chain(&q).fold(1.0f64, |m, x| m.max(x.abs()));
+            let reach = 4.0 * size * f64::from(f32::EPSILON);
+            let mut found: Vec<(f64, u32)> = ends
+                .iter()
+                .filter(|&&v| v != a && v != b)
+                .filter_map(|&v| {
+                    let x = sub(exact::vertex(&self.mesh, v), p);
+                    let at = dot(x, d) / dot(d, d);
+                    let off = length(sub(x, scale(d, at)));
+                    (at > 0.0 && at < 1.0 && off < reach).then_some((at, v))
+                })
+                .collect();
+            found.sort_by(|x, y| x.0.total_cmp(&y.0));
+            found.into_iter().map(|x| x.1).collect()
+        };
+        let parts: HashMap<(u32, u32), Vec<u32>> = (net.keys())
+            .map(|&(a, b)| ((a, b), on(a, b)))
+            .filter(|x| !x.1.is_empty())
+            .collect();
+        if parts.is_empty() {
+            return false;
+        }
+        let mut indices = old.as_flattened().to_vec();
+        let mut pieces = Vec::with_capacity(self.pieces.len());
+        let mut changed = false;
+        for (t, &piece) in new.iter().zip(&self.pieces) {
+            // One edge at a time; the next round does the others.
+            let edge = (0..3).find(|&k| {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                let key = (a.min(b), a.max(b));
+                net.get(&key).is_some_and(|&n| (n > 0) == (a < b)) && parts.contains_key(&key)
+            });
+            let Some(k) = edge else {
+                indices.extend(t);
+                pieces.push(piece);
+                continue;
+            };
+            changed = true;
+            let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+            let mut along = parts[&(a.min(b), a.max(b))].clone();
+            // A sliver with all three corners on the edge goes: its other two edges are the parted one.
+            if along.contains(&c) {
+                continue;
+            }
+            if a > b {
+                along.reverse();
+            }
+            let mut from = a;
+            for to in along.into_iter().chain([b]) {
+                indices.extend([from, to, c]);
+                pieces.push(piece);
+                from = to;
+            }
+        }
+        self.mesh.indices = indices;
+        self.pieces = pieces;
+        changed
+    }
+
+    /// Leaves out the specks that a cut parts from the rest and that face inward. Where the part folds over
+    /// itself its surface can go round a place the wrong way, and a wall there bounds no material. So does
+    /// one thinner than rounding, turned over by it.
+    fn drop_specks(&mut self) {
+        let (old, new) = (self.mesh.indices.as_chunks::<3>().0).split_at(self.first_new);
+        let mut shell: Vec<u32> = (0..self.mesh.vertex_count() as u32).collect();
+        fn root(shell: &mut [u32], mut v: u32) -> u32 {
+            while shell[v as usize] != v {
+                shell[v as usize] = shell[shell[v as usize] as usize];
+                v = shell[v as usize];
+            }
+            v
+        }
+        for t in new {
+            for v in &t[1..] {
+                let (a, b) = (root(&mut shell, t[0]), root(&mut shell, *v));
+                shell[a.max(b) as usize] = a.min(b);
+            }
+        }
+        // Per shell: six times its volume, measured from its own first point, and whether the cut made a
+        // wall of it.
+        let mut found: HashMap<u32, (P3, f64, bool)> = HashMap::new();
+        for (t, piece) in new.iter().zip(&self.pieces) {
+            let [a, b, c] = t.map(|v| exact::vertex(&self.mesh, v));
+            let of = (found.entry(root(&mut shell, t[0]))).or_insert((a, 0.0, false));
+            of.1 += dot(sub(a, of.0), cross(sub(b, of.0), sub(c, of.0)));
+            of.2 |= !piece.of_part;
+        }
+        for v in old.as_flattened() {
+            found.remove(&root(&mut shell, *v));
+        }
+        found.retain(|_, x| x.2 && x.1 <= 0.0 && x.1 > -6.0 * SPECK);
+        if found.is_empty() {
+            return;
+        }
+        let keep: Vec<bool> = (new.iter())
+            .map(|t| !found.contains_key(&root(&mut shell, t[0])))
+            .collect();
+        let kept = new.iter().zip(&keep).filter(|x| *x.1).flat_map(|x| *x.0);
+        let indices = old.as_flattened().iter().copied().chain(kept).collect();
+        let mut at = keep.iter();
+        self.pieces.retain(|_| *at.next().unwrap());
+        self.mesh = super::compact(&self.mesh.positions, indices);
+    }
+
+    /// Every edge between two points of the new triangles, with its sides.
+    fn sides(&self, mesh: &Mesh) -> HashMap<(u32, u32), Sides> {
+        let tris = mesh.indices.as_chunks::<3>().0;
+        let mut fresh = vec![false; mesh.vertex_count()];
+        for &v in tris[self.first_new..].as_flattened() {
+            fresh[v as usize] = true;
+        }
+        let mut on: HashMap<(u32, u32), Sides> = HashMap::new();
+        for (t, c) in tris.iter().enumerate() {
+            for k in 0..3 {
+                let (a, b) = (c[k], c[(k + 1) % 3]);
+                if fresh[a as usize] && fresh[b as usize] {
+                    (on.entry((a.min(b), a.max(b))).or_default()).push((t as u32, k, a < b));
+                }
+            }
+        }
+        on
+    }
+
+    /// Layers that only touch, parted (`touching_apart`). Where more than two meet along an edge and share
+    /// both its ends, that leaves the edge open: there each two of them get a middle of their own first.
+    fn part_layers(&mut self, control: &mut Control) -> RepairResult<()> {
+        let place = |m: &Mesh, e: &(u32, u32)| {
+            let bits =
+                |v: u32| [0, 1, 2].map(|k| (m.positions[3 * v as usize + k] + 0.0).to_bits());
+            let (a, b) = (bits(e.0), bits(e.1));
+            (a.min(b), a.max(b))
+        };
+        for _ in 0..SEAM_ROUNDS {
+            let apart = touching_apart(self.mesh.clone(), control)?;
+            let open: HashSet<_> = (self.sides(&apart).iter())
+                .filter(|x| x.1.len() == 1)
+                .map(|x| place(&apart, x.0))
+                .collect();
+            let mut crowded: Vec<_> = self.sides(&self.mesh).into_iter().collect();
+            crowded.retain(|(e, sides)| {
+                sides.len() > 2
+                    && sides.iter().all(|s| s.0 as usize >= self.first_new)
+                    && open.contains(&place(&self.mesh, e))
+            });
+            if crowded.is_empty() {
+                self.mesh = apart;
+                return Ok(());
+            }
+            crowded.sort_unstable();
+            self.part_pairs(&crowded);
+        }
+        self.mesh = touching_apart(std::mem::take(&mut self.mesh), control)?;
+        Ok(())
+    }
+
+    /// Parts each edge in its middle, once for every two of its triangles that belong together: those that
+    /// run along it in opposite directions, the nearest round it first, so that no two pairs cross. A
+    /// triangle is parted along one edge at a time.
+    fn part_pairs(&mut self, edges: &[Crowded]) {
+        let mut middle: HashMap<u32, (usize, u32)> = HashMap::new();
+        for ((a, b), sides) in edges {
+            if sides.iter().any(|s| middle.contains_key(&s.0)) {
+                continue;
+            }
+            let (p, q) = (exact::vertex(&self.mesh, *a), exact::vertex(&self.mesh, *b));
+            let axis = sub(q, p);
+            let (u, v) = basis(scale(axis, 1.0 / length(axis).max(f64::MIN_POSITIVE)));
+            let mut round: Vec<(f64, u32, usize, bool)> = (sides.iter())
+                .map(|&(t, k, up)| {
+                    let c = self.mesh.indices[3 * t as usize + (k + 2) % 3];
+                    let d = sub(exact::vertex(&self.mesh, c), p);
+                    (dot(d, v).atan2(dot(d, u)), t, k, up)
+                })
+                .collect();
+            round.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+            let at = [0, 1, 2].map(|k| ((p[k] + q[k]) / 2.0) as f32);
+            let mut waiting: Vec<(u32, usize, bool)> = Vec::new();
+            for (_, t, k, up) in round {
+                match waiting.last() {
+                    Some(&(other, j, down)) if down != up => {
+                        waiting.pop();
+                        let id = self.mesh.vertex_count() as u32;
+                        self.mesh.positions.extend(at);
+                        middle.insert(t, (k, id));
+                        middle.insert(other, (j, id));
+                    }
+                    _ => waiting.push((t, k, up)),
+                }
+            }
+        }
+        let first = self.first_new;
+        let (old, new) = self.mesh.indices.as_chunks::<3>().0.split_at(first);
+        let mut indices = old.as_flattened().to_vec();
+        let mut pieces = Vec::with_capacity(self.pieces.len());
+        for (i, (t, &piece)) in new.iter().zip(&self.pieces).enumerate() {
+            match middle.get(&((first + i) as u32)) {
+                Some(&(k, m)) => {
+                    let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+                    indices.extend([a, m, c, m, b, c]);
+                    pieces.extend([piece; 2]);
+                }
+                None => {
+                    indices.extend(t);
+                    pieces.push(piece);
+                }
+            }
+        }
+        self.mesh.indices = indices;
+        self.pieces = pieces;
+    }
+
+    /// Rounding the cut's points to f32 can turn a sliver between three points in a line over, so that
+    /// it folds onto its neighbour. Within one flat piece the shared edge is drawn between the other
+    /// two corners instead: no point moves, so the surface and the volume stay.
+    fn redraw_folds(&mut self) {
+        let first = self.first_new;
+        let mut tris: Vec<[u32; 3]> = self.mesh.indices.as_chunks::<3>().0.to_vec();
+        let point = |v: u32| exact::vertex(&self.mesh, v);
+        // Height over the longest side as the flat piece sees it: negative when turned over.
+        let height = |t: [u32; 3], n: P3| {
+            let [a, b, c] = t.map(point);
+            let longest = length(sub(b, a))
+                .max(length(sub(c, b)))
+                .max(length(sub(a, c)));
+            dot(cross(sub(b, a), sub(c, a)), n) / longest.max(f64::MIN_POSITIVE)
+        };
+        let mut fresh = vec![false; self.mesh.vertex_count()];
+        for t in &tris[first..] {
+            for &v in t {
+                fresh[v as usize] = true;
+            }
+        }
+        // The triangle on each edge, by direction; u32::MAX where several are.
+        let mut on: HashMap<(u32, u32), u32> = HashMap::new();
+        for (t, c) in tris.iter().enumerate() {
+            for k in 0..3 {
+                let (a, b) = (c[k], c[(k + 1) % 3]);
+                if fresh[a as usize] && fresh[b as usize] {
+                    on.entry((a, b))
+                        .and_modify(|x| *x = u32::MAX)
+                        .or_insert(t as u32);
+                }
+            }
+        }
+        let mut todo: Vec<(f64, u32)> = (first..tris.len())
+            .map(|t| (height(tris[t], self.pieces[t - first].facing), t as u32))
+            .filter(|x| x.0 < THIN)
+            .collect();
+        todo.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        let mut queue: std::collections::VecDeque<u32> = todo.into_iter().map(|x| x.1).collect();
+        let mut left = 20 * queue.len();
+        while let Some(t) = queue.pop_front() {
+            if left == 0 {
+                break;
+            }
+            left -= 1;
+            let n = self.pieces[t as usize - first].facing;
+            let old = height(tris[t as usize], n);
+            if old >= THIN {
+                continue;
+            }
+            // The redrawing that leaves the thinner of the two highest.
+            let mut best: Option<(f64, u32, [u32; 3], [u32; 3])> = None;
+            for k in 0..3 {
+                let c = tris[t as usize];
+                let (a, b, x) = (c[k], c[(k + 1) % 3], c[(k + 2) % 3]);
+                let Some(&u) = on.get(&(b, a)) else { continue };
+                if u == u32::MAX || (u as usize) < first {
+                    continue;
+                }
+                if dot(self.pieces[u as usize - first].facing, n) < 1.0 - 1e-12 {
+                    continue;
+                }
+                let Some(&y) = tris[u as usize].iter().find(|&&v| v != a && v != b) else {
+                    continue;
+                };
+                if y == x || on.contains_key(&(x, y)) || on.contains_key(&(y, x)) {
+                    continue;
+                }
+                let (p, q) = ([a, y, x], [y, b, x]);
+                let new = height(p, n).min(height(q, n));
+                if new > old.min(height(tris[u as usize], n)) && best.is_none_or(|b| new > b.0) {
+                    best = Some((new, u, p, q));
+                }
+            }
+            let Some((_, u, p, q)) = best else { continue };
+            for w in [t, u] {
+                let c = tris[w as usize];
+                for k in 0..3 {
+                    on.remove(&(c[k], c[(k + 1) % 3]));
+                }
+            }
+            for (w, c) in [(t, p), (u, q)] {
+                tris[w as usize] = c;
+                for k in 0..3 {
+                    on.insert((c[k], c[(k + 1) % 3]), w);
+                }
+                queue.push_back(w);
+            }
+        }
+        self.mesh.indices = tris.into_flattened();
+    }
+}
 
 /// The cut with the crossings mended that rounding its points to f32 made: slivers beside the cut,
 /// thinner than f32 can tell apart, that cross each other. Only the triangles there change; those of
 /// the part among them count as new.
-fn mend_rounding(made: &Cut, control: &mut Control) -> RepairResult<Cut> {
+fn mend_rounding(made: &Cut, pairs: &[(u32, u32)], control: &mut Control) -> RepairResult<Cut> {
     let first = made.first_new as u32;
-    let mut pairs = tritri::intersecting_pairs(&made.mesh, &mut control.sub(0.0, 0.3))?;
-    pairs.retain(|&(a, b)| a >= first || b >= first);
-    let (mesh, origin, _) =
-        mend_on_grid(&made.mesh, &pairs, MEND_STEP, &mut control.sub(0.3, 1.0))?;
+    let (mesh, origin, _) = mend_on_grid(&made.mesh, pairs, MEND_STEP, control)?;
     let same = |t: usize| {
         origin[t] < first
             && exact::corners(&mesh, t as u32) == exact::corners(&made.mesh, origin[t])
     };
     let (old, new): (Vec<usize>, Vec<usize>) = (0..mesh.triangle_count()).partition(|&t| same(t));
     let first_new = old.len();
+    // A face mending left as an old triangle's plane counts as a piece of that triangle.
+    let pieces = (new.iter())
+        .map(|&t| match origin[t] {
+            o if (o as usize) >= made.mesh.triangle_count() => Piece::PATCH,
+            o => made.piece(o).copied().unwrap_or_else(|| Piece {
+                of: u32::MAX - 1 - o,
+                of_part: true,
+                corners: exact::corners(&made.mesh, o),
+                ..Piece::PATCH
+            }),
+        })
+        .collect();
     let indices = old
         .into_iter()
         .chain(new)
@@ -496,6 +1061,7 @@ fn mend_rounding(made: &Cut, control: &mut Control) -> RepairResult<Cut> {
     Ok(Cut {
         mesh: super::compact(&mesh.positions, indices),
         first_new,
+        pieces,
     })
 }
 
@@ -623,6 +1189,35 @@ fn grow_together(
         .map_err(RepairError::Failed)
 }
 
+/// The triangles of `part` that the boxes round `tools` reach.
+fn near_tools(part: &Solid, tools: &[Mesh]) -> Vec<bool> {
+    let mut near = vec![false; part.tris.len()];
+    for b in tools.iter().filter_map(crate::mesh::bounds) {
+        let b = [
+            b[0].map(|x| f64::from(x) - 0.01),
+            b[1].map(|x| f64::from(x) + 0.01),
+        ];
+        part.tree.query(&b, |t| near[t as usize] = true);
+    }
+    near
+}
+
+/// True when triangles of the part that take part in a cut by `tools` cross each other.
+fn crosses_itself(
+    part: &Mesh,
+    part_solid: &Solid,
+    tools: &[Mesh],
+    control: &mut Control,
+) -> RepairResult<bool> {
+    let near = near_tools(part_solid, tools);
+    let tris = part.indices.as_chunks::<3>().0;
+    let indices = (tris.iter().zip(&near)).filter(|x| *x.1).flat_map(|x| *x.0);
+    let near = super::compact(&part.positions, indices.collect());
+    // Pieces that only touch do not cross: their points are joined first.
+    let near = crate::mesh::join_coincident(&near).unwrap_or(near);
+    Ok(!tritri::intersecting_pairs(&near, control)?.is_empty())
+}
+
 /// One cut, checked: closed, oriented and free of new crossings, or what is wrong with it.
 fn try_body(
     part: &Mesh,
@@ -632,7 +1227,7 @@ fn try_body(
     whole: bool,
     control: &mut Control,
 ) -> RepairResult<Result<Mesh, String>> {
-    let made = match cut(
+    let mut made = match cut(
         part,
         part_solid,
         tools,
@@ -647,27 +1242,30 @@ fn try_body(
     if made.mesh.triangle_count() == 0 {
         return Ok(Ok(made.mesh));
     }
-    let mut checked = super::shell::verify(&made.mesh, made.first_new, &mut control.sub(0.7, 0.8))?;
-    if checked.closed && checked.oriented && checked.new_crossings == 0 {
+    let (mut what, mut pairs) = made.faults(&mut control.sub(0.7, 0.75))?;
+    if what == "with crossing triangles" {
+        made.redraw_folds();
+        (what, pairs) = made.faults(&mut control.sub(0.75, 0.8))?;
+    }
+    // Such a crossing comes from rounding alone and is no deeper than that. In a part that crosses itself
+    // there anyway it does no harm, and mending would move points of the part.
+    if what.is_empty()
+        || what == "with crossing triangles"
+            && crosses_itself(part, part_solid, tools, &mut control.sub(0.8, 0.8))?
+    {
         return Ok(Ok(made.mesh));
     }
-    if checked.closed && checked.oriented {
-        let mut mended = mend_rounding(&made, &mut control.sub(0.8, 0.9))?;
-        mended.mesh = touching_apart(mended.mesh, &mut control.sub(0.9, 0.9))?;
-        checked = super::shell::verify(&mended.mesh, mended.first_new, &mut control.sub(0.9, 1.0))?;
-        if checked.closed && checked.oriented && checked.new_crossings == 0 {
-            return Ok(Ok(mended.mesh));
-        }
+    if what != "with crossing triangles" {
+        return Ok(Err(what));
     }
-    Ok(Err([
-        (!checked.closed).then_some("not closed"),
-        (!checked.oriented).then_some("not oriented"),
-        (checked.new_crossings > 0).then_some("with crossing triangles"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" and ")))
+    let mut mended = mend_rounding(&made, &pairs, &mut control.sub(0.8, 0.9))?;
+    mended.mesh = touching_apart(mended.mesh, &mut control.sub(0.9, 0.9))?;
+    let (what, _) = mended.faults(&mut control.sub(0.9, 1.0))?;
+    Ok(if what.is_empty() {
+        Ok(mended.mesh)
+    } else {
+        Err(what)
+    })
 }
 
 /// Tries a cut up to three times, the tools turned a little about their axes each time, until its

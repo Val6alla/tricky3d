@@ -302,7 +302,10 @@ pub fn cut(
                 // Nothing may be lost or made up: with no gap the pieces are the part.
                 let v = |m: &Mesh| super::signed_volume(m);
                 let whole = v(part);
-                if gap == 0.0 && (v(&outside) + v(&inside) - whole).abs() > 1e-5 * whole.abs() {
+                // Measured by the smaller piece, or a small cut in a big part could go wrong unseen.
+                let least = v(&outside).abs().min(v(&inside).abs());
+                let off = (v(&outside) + v(&inside) - whole).abs();
+                if gap == 0.0 && off > 1e-3 * least + 1e-8 * whole.abs() {
                     last = "not the whole part".into();
                     continue;
                 }

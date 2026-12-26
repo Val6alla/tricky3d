@@ -236,9 +236,10 @@ fn bodies_beside_the_cut_stay_as_they_were() {
     assert_eq!(stats(&made.outside).shells, 3);
 }
 
-/// A part whose own surface crosses itself is refused with the true reason.
+/// A part whose own surface crosses itself is cut like any other, there too: its pieces overlap themselves
+/// where it did, and a repair afterwards makes the same of them as of the part.
 #[test]
-fn a_surface_that_crosses_itself_says_so() {
+fn a_surface_that_crosses_itself_is_cut() {
     // A bar whose end is bent back through its middle: one shell.
     let ring = [
         [0.0, 0.0],
@@ -269,21 +270,44 @@ fn a_surface_that_crosses_itself_says_so() {
         indices.extend([i, j, j + n, i, j + n, i + n].map(|v| v as u32));
     }
     let part = Mesh { positions, indices };
-    assert!(closed_volume(&part, "bar") > 0.0);
-    let cut_at = |x: f64, y: f64| {
-        why(silent(|c| {
-            free_cut::cut(&part, &down(circle(3.0), x, y), c)
+    let whole = closed_volume(&part, "bar");
+    let united = closed_volume(&repaired(&part, defaults::EXTENDED_ID), "bar, repaired");
+    // Across the crossing, within the overlap, beside it and away from it.
+    // The second cut runs over the edge of the first.
+    for (radius, [x, y], next) in [
+        (3.0, [12.0, 2.0], [9.0, 2.2]),
+        (1.0, [12.1, 2.1], [13.1, 2.3]),
+        (3.0, [24.0, 2.0], [21.0, 2.2]),
+        (3.0, [28.0, 12.0], [28.0, 9.0]),
+    ] {
+        let at = format!("{x}, {y}");
+        let made = why(silent(|c| {
+            free_cut::cut(&part, &down(circle(radius), x, y), c)
         }))
-    };
-    let said = cut_at(12.0, 2.0).unwrap_err();
-    assert!(
-        said.contains("crosses itself") && said.contains("Extended repair"),
-        "{said}"
-    );
-    assert!(!said.contains("Move the outline"), "{said}");
-    // Its triangles there reach into the crossing: the same reason. Away from them it can be cut.
-    assert!(cut_at(24.0, 2.0).unwrap_err().contains("crosses itself"));
-    assert!(cut_at(28.0, 12.0).unwrap().is_some());
+        .unwrap()
+        .unwrap();
+        let sum = closed_volume(&made.outside, &at) + closed_volume(&made.inside, &at);
+        assert!((sum - whole).abs() < 1e-3, "{at}: {sum} of {whole}");
+        let sum = [&made.outside, &made.inside]
+            .map(|m| closed_volume(&repaired(m, defaults::EXTENDED_ID), &at))
+            .iter()
+            .sum::<f64>();
+        assert!(
+            (sum - united).abs() < 0.1,
+            "{at}, repaired: {sum} of {united}"
+        );
+        let outside = closed_volume(&made.outside, &at);
+        let again = why(silent(|c| {
+            free_cut::cut(&made.outside, &down(circle(1.3), next[0], next[1]), c)
+        }))
+        .unwrap()
+        .unwrap();
+        let sum = closed_volume(&again.outside, &at) + closed_volume(&again.inside, &at);
+        assert!(
+            (sum - outside).abs() < 1e-3,
+            "{at}, again: {sum} of {outside}"
+        );
+    }
 }
 
 /// `cargo test --profile quick --test touching_bodies -- --ignored --nocapture`.

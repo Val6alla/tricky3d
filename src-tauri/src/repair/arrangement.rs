@@ -3003,6 +3003,16 @@ fn par_by_cost<T: Send>(
 /// with area, and no two over the same corners facing the same way. Ok(Err(why)) when it could
 /// not be built.
 pub fn build(mesh: &Mesh, control: &mut Control) -> RepairResult<Result<Arrangement, Failure>> {
+    build_between(mesh, None, control)
+}
+
+/// `build`, but with `first`, only where a triangle before `first` meets one from `first` on: what
+/// crosses, touches or overlaps on one side alone stays as it is.
+pub fn build_between(
+    mesh: &Mesh,
+    first: Option<u32>,
+    control: &mut Control,
+) -> RepairResult<Result<Arrangement, Failure>> {
     let clock = Instant::now();
     let input = Input::new(mesh);
     let count = input.tris.len();
@@ -3011,6 +3021,9 @@ pub fn build(mesh: &Mesh, control: &mut Control) -> RepairResult<Result<Arrangem
     // 1. Contacts.
     let pairs = Bvh::new(&bvh::triangle_boxes(mesh)).self_pairs_parallel(|a, b| {
         if cancel.load(Atomic::Relaxed) {
+            return false;
+        }
+        if first.is_some_and(|f| (a < f) == (b < f)) {
             return false;
         }
         let mut found = Vec::new();
