@@ -443,7 +443,7 @@ impl Views {
     }
 
     /// What the whole surface fills of the view from `at`.
-    fn from(&self, at: P3) -> f64 {
+    pub fn from(&self, at: P3) -> f64 {
         let mut sum = 0.0;
         let mut stack = vec![0];
         while let Some(i) = stack.pop() {
