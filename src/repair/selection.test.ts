@@ -22,6 +22,7 @@ import {
   triangleShells,
   trianglesOfShell,
 } from "./selection";
+import { wallClock } from "../testLimits";
 
 const mesh = (positions: number[], indices: number[]): MeshData => ({ positions: new Float32Array(positions), indices: new Uint32Array(indices) });
 
@@ -436,6 +437,6 @@ describe("a million triangles", () => {
     expect(shell.out.length).toBe(n);
     expect(shells.out.count).toBe(1);
     expect(info.out.area).toBeCloseTo(n / 4, 3);
-    for (const t of [adjacency, shells, whole, flat, shell, expand, shrink, info, ids]) expect(t.ms).toBeLessThan(2000);
+    for (const t of [adjacency, shells, whole, flat, shell, expand, shrink, info, ids]) expect(t.ms).toBeLessThan(wallClock(2000));
   });
 });

@@ -154,9 +154,10 @@ fn a_moved_part_is_labelled_where_it_stands_and_reopens_unchanged() {
         analyses: None,
         colors: None,
         source: None,
+        extras: None,
         mesh: labelled,
     };
-    project::save_file(&file, [200.0; 3], &[part]).unwrap();
+    project::save_file(&file, [200.0; 3], None, &[part]).unwrap();
     let reopened = project::open_file(&file, &mut Progress::silent()).unwrap();
     assert_eq!(reopened.parts.len(), 1);
     assert_same_shape(&reopened.parts[0].mesh, labelled, "reopened");

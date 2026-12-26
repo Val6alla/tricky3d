@@ -16,7 +16,7 @@ export interface ExportOptionsDialogProps {
   onClose(): void;
 }
 
-const TYPE_NAMES: Record<ExportType, string> = { stl: "STL", "3mf": "3MF", obj: "OBJ", ply: "PLY", amf: "AMF", off: "OFF", wrl: "VRML", x3d: "X3D", "3ds": "3DS", gts: "GTS" };
+export const TYPE_NAMES: Record<ExportType, string> = { stl: "STL", "3mf": "3MF", obj: "OBJ", ply: "PLY", amf: "AMF", off: "OFF", wrl: "VRML", x3d: "X3D", "3ds": "3DS", gts: "GTS" };
 
 function Choice({ name, checked, label, help, onPick }: { name: string; checked: boolean; label: string; help: string; onPick(): void }) {
   return (

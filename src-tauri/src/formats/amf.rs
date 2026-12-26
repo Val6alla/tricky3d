@@ -208,6 +208,7 @@ fn parse(text: &str, budget: &mut Budget, progress: &mut Progress) -> Result<Loa
         progress.report(Stage::Weld, (n + 1) as f64 / object_count as f64);
     }
     Ok(Loaded {
+        pictures: Vec::new(),
         objects: out,
         object_count,
         splittable: object_count > 1,

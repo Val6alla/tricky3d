@@ -1,6 +1,7 @@
 //! Split shells into parts: connected components of a triangle mesh.
 
 use super::signed_volume;
+use super::solid::Solid;
 use crate::mesh::Mesh;
 use crate::repair::topology::{Edges, Link, components};
 
@@ -61,9 +62,68 @@ pub fn split_shells(mesh: &Mesh) -> Vec<Mesh> {
     sized.into_iter().map(|(_, m)| m).collect()
 }
 
+/// The shells of a mesh as things to print: `split_shells`, but a cavity (a shell facing inwards) stays with the
+/// smallest shell it lies in, so a hollow part comes out hollow.
+pub fn split_bodies(mesh: &Mesh) -> Vec<Mesh> {
+    let (mut bodies, cavities): (Vec<Mesh>, Vec<Mesh>) = split_shells(mesh)
+        .into_iter()
+        .partition(|m| signed_volume(m) >= 0.0);
+    if cavities.is_empty() {
+        return bodies;
+    }
+    // The walls to look inside, before any cavity joins them. Largest first, so the search runs from the end.
+    let walls: Vec<([f64; 6], Solid)> = bodies.iter().map(|b| (box_of(b), Solid::new(b))).collect();
+    let mut alone = Vec::new();
+    for cavity in cavities {
+        let inner = box_of(&cavity);
+        let p = [0, 1, 2].map(|k| f64::from(cavity.positions[k]));
+        let home = walls.iter().rposition(|(outer, solid)| {
+            (0..3).all(|k| outer[k] <= inner[k] && inner[k + 3] <= outer[k + 3]) && solid.inside(p)
+        });
+        match home.and_then(|i| super::concat(&[&bodies[i], &cavity]).ok().map(|m| (i, m))) {
+            Some((i, joined)) => bodies[i] = joined,
+            None => alone.push(cavity),
+        }
+    }
+    bodies.extend(alone);
+    bodies
+}
+
+/// The box round a mesh: its lowest corner, then its highest.
+fn box_of(mesh: &Mesh) -> [f64; 6] {
+    let mut out = [f64::INFINITY; 6];
+    out[3..].fill(f64::NEG_INFINITY);
+    for p in mesh.positions.as_chunks::<3>().0 {
+        for k in 0..3 {
+            out[k] = out[k].min(f64::from(p[k]));
+            out[k + 3] = out[k + 3].max(f64::from(p[k]));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cavity_stays_with_the_shell_round_it() {
+        let turned = |mut m: Mesh| {
+            for t in m.indices.as_chunks_mut::<3>().0 {
+                t.swap(1, 2);
+            }
+            m
+        };
+        let outer = make_box([0.0; 3], [10.0; 3]);
+        let cavity = turned(make_box([0.5; 3], [9.5; 3]));
+        let loose = make_box([4.0; 3], [5.0; 3]); // Rattles about inside the cavity.
+        let beside = make_box([20.0; 3], [22.0; 3]);
+        let stray = turned(make_box([30.0; 3], [31.0; 3]));
+        let all = concat(&[&cavity, &loose, &outer, &stray, &beside]).unwrap();
+        let hollow = concat(&[&outer, &cavity]).unwrap();
+        assert_eq!(split_bodies(&all), vec![hollow, beside, loose, stray]);
+    }
+
     use crate::mesh::{make_box, stats};
     use crate::ops::concat;
 

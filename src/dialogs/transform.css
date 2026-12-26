@@ -182,6 +182,18 @@
   grid-template-columns: 72px repeat(3, minmax(0, 1fr));
 }
 
+/* A list takes a line of its own, and the panel gives it what room it can: at the narrowest width its
+   longest value reads in full with 40 px to spare, since macOS draws lists wider. */
+.tool-panel .an-body {
+  padding-inline: 6px;
+  scrollbar-width: thin;
+}
+
+.tool-panel .tf-row > select {
+  grid-column: 1 / -1;
+  padding-inline: 4px;
+}
+
 .tool-panel .tf-inline {
   flex-wrap: wrap;
 }

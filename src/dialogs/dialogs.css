@@ -484,3 +484,11 @@
   align-items: center;
   gap: 12px;
 }
+
+/* Buttons that start picking or drawing in the view. */
+.fc-shapes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}

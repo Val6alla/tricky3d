@@ -147,3 +147,73 @@ pub fn ply_big_endian(mesh: &Mesh) -> Vec<u8> {
     }
     out
 }
+
+/// A closed ellipsoid with the half axes `half`, its poles on x: `rings` × `segments`, facing out.
+pub fn ellipsoid(half: [f64; 3], rings: usize, segments: usize) -> Mesh {
+    let mut positions = vec![half[0] as f32, 0.0, 0.0];
+    for i in 1..rings {
+        let (s, c) = (std::f64::consts::PI * i as f64 / rings as f64).sin_cos();
+        for j in 0..segments {
+            let (sj, cj) = (std::f64::consts::TAU * j as f64 / segments as f64).sin_cos();
+            positions.extend([half[0] * c, half[1] * s * cj, half[2] * s * sj].map(|x| x as f32));
+        }
+    }
+    positions.extend([-half[0] as f32, 0.0, 0.0]);
+    let last = (positions.len() / 3 - 1) as u32;
+    let id = |i: usize, j: usize| (1 + (i - 1) * segments + j % segments) as u32;
+    let mut indices = Vec::new();
+    for j in 0..segments {
+        indices.extend([0, id(1, j), id(1, j + 1)]);
+        for i in 1..rings - 1 {
+            let (a, b, c, d) = (id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j + 1));
+            indices.extend([a, b, c, a, c, d]);
+        }
+        indices.extend([last, id(rings - 1, j + 1), id(rings - 1, j)]);
+    }
+    Mesh { positions, indices }
+}
+
+/// A hollow curved hull, 120 × 30 × 24 mm, its cavity `wall` mm smaller along every half axis.
+pub fn hull(rings: usize, segments: usize, wall: f64) -> Mesh {
+    let half = [60.0, 15.0, 12.0];
+    let mut cavity = ellipsoid(half.map(|x| x - wall), rings, segments);
+    for t in cavity.indices.as_chunks_mut::<3>().0 {
+        t.swap(1, 2);
+    }
+    tricky3d_lib::ops::concat(&[&ellipsoid(half, rings, segments), &cavity]).unwrap()
+}
+
+/// The mesh turned inside out.
+pub fn inside_out(mut mesh: Mesh) -> Mesh {
+    for t in mesh.indices.as_chunks_mut::<3>().0 {
+        t.swap(1, 2);
+    }
+    mesh
+}
+
+/// What one of the built-in repairs (`defaults::SIMPLE_ID` and so on) makes of `mesh`.
+pub fn repaired(mesh: &Mesh, script: &str) -> Mesh {
+    use tricky3d_lib::repair::{defaults, run_script, scripts};
+    let script = defaults::builtin_scripts()
+        .into_iter()
+        .find(|s| s.id == script)
+        .unwrap();
+    let actions: Vec<_> = (script.actions.iter())
+        .map(|s| {
+            let label = defaults::label_of(s.action).to_string();
+            (scripts::parse_action(s).unwrap(), label)
+        })
+        .collect();
+    let never = std::sync::atomic::AtomicBool::new(false);
+    run_script(&actions, mesh, &[], &never, |_, _| {}, |_, _| {}, |_, _| {})
+        .unwrap()
+        .mesh
+}
+
+/// Two posts on the deck of `hull` with one upright edge in common, reaching into its wall.
+pub fn posts() -> [Mesh; 2] {
+    [
+        make_box([10.0, 0.0, 10.9], [12.0, 2.0, 17.0]),
+        make_box([12.0, 2.0, 10.9], [14.0, 4.0, 17.0]),
+    ]
+}

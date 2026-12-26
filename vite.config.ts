@@ -8,6 +8,9 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(() => ({
   plugins: [react()],
 
+  // Vitest's own limit per test, five times as long on CI like the limits in the tests (src/testLimits.ts).
+  test: { testTimeout: process.env.CI ? 25_000 : 5_000 },
+
   // The manifold-3d worker (src/ops/manifold.worker.ts) is an ES module worker: manifold.js uses
   // top-level await and import.meta.url, which the default "iife" worker format cannot bundle.
   worker: { format: "es" as const },

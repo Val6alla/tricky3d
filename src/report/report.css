@@ -1,0 +1,100 @@
+/* Generate report and Slice analysis. Colours come from theme.css. */
+
+.dlg.dlg-layers {
+  width: 700px;
+}
+
+.layers-ask {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.layers-facts {
+  display: flex;
+  gap: 32px;
+  margin: 0;
+}
+
+.layers-facts dt {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.layers-facts dd {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.layers-facts dd.layers-where {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+
+.layers-chart {
+  margin: 0;
+}
+
+.layers-chart figcaption {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.layers-chart svg {
+  display: block;
+  width: 100%;
+  touch-action: none;
+}
+
+.layers-chart svg:focus-visible {
+  outline: 2px solid var(--focus-ring);
+}
+
+.layers-chart text {
+  fill: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.layers-grid,
+.layers-base {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.layers-base {
+  stroke: var(--border-strong);
+}
+
+.layers-area {
+  fill: var(--accent);
+  fill-opacity: 0.1;
+}
+
+.layers-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.layers-cross {
+  stroke: var(--text-muted);
+  stroke-width: 1;
+}
+
+.layers-dot {
+  fill: var(--accent);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+.layers-read {
+  min-height: 1.4em;
+  margin: 4px 0 0;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}

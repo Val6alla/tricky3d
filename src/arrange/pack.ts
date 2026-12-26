@@ -5,7 +5,7 @@ import { presetsWith, presetsWithout, type PresetMap, type PresetValues } from "
 import { loadSetting, saveSetting, useStore, type Part } from "../store";
 import { parseField, transformTargets } from "../transformTools";
 import { toast, useUi } from "../ui";
-import { arrangeJob, refusedNow } from "./session";
+import { arrangeJob, inTheWay, refusedNow } from "./session";
 
 export type PackMethod = "bounding-box" | "scanline2d" | "scanline3d" | "monte-carlo";
 
@@ -188,7 +188,7 @@ export function checkPack(f: PackFields, platformHeight: number): PackCheck {
 
 /** The parts a pack moves (shown, unlocked; only the selected ones if asked) and the ones that stay. */
 export function packTargets(parts: Part[], selection: string[], onlySelected: boolean): { targets: Part[]; others: Part[] } {
-  const chosen = onlySelected ? transformTargets({ parts, selection }).parts : parts.filter((p) => p.visible && !p.locked);
+  const chosen = onlySelected ? transformTargets({ parts, selection }).parts.filter((p) => !p.zone) : parts.filter((p) => p.visible && !p.locked && !p.zone);
   const ids = new Set(chosen.map((p) => p.id));
   return { targets: chosen, others: parts.filter((p) => !ids.has(p.id)) };
 }
@@ -197,7 +197,7 @@ export function packTargets(parts: Part[], selection: string[], onlySelected: bo
 export function openPack(method?: PackMethod): void {
   if (refusedNow("Packing")) return;
   const s = useStore.getState();
-  if (!s.parts.some((p) => p.visible && !p.locked)) {
+  if (!s.parts.some((p) => p.visible && !p.locked && !p.zone)) {
     toast(s.parts.length ? "Every part is locked or hidden: there is nothing to pack." : "There are no parts to pack.");
     return;
   }
@@ -218,7 +218,7 @@ export async function runPack(fields: PackFields): Promise<{ packed: number; asi
     return null;
   }
   if (refusedNow("Packing")) return null;
-  const { targets, others } = packTargets(s.parts, s.selection, fields.onlySelected);
+  const { targets, others } = packTargets(inTheWay(s), s.selection, fields.onlySelected);
   if (targets.length === 0) {
     toast(fields.onlySelected ? "Select the shown, unlocked parts to pack first." : "There are no shown, unlocked parts to pack.");
     return null;

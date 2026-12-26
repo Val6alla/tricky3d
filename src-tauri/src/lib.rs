@@ -19,6 +19,7 @@ pub mod progress;
 pub mod project;
 pub mod recent;
 pub mod repair;
+pub mod report;
 mod save_dialog;
 pub mod stats;
 #[doc(hidden)]
@@ -110,6 +111,7 @@ pub fn run() {
             commands::export_each,
             commands::save_project,
             commands::mesh_stats,
+            commands::find_pieces,
             commands::split_shells,
             commands::merge_meshes,
             commands::cut_meshes,
@@ -162,6 +164,10 @@ pub fn run() {
             commands::hollow_holes,
             commands::hollow_apply,
             commands::hollow_close,
+            commands::shape_run,
+            commands::export_report,
+            commands::export_picture,
+            commands::lighten,
         ])
         .setup(|app| {
             // This run's autosave session, before the window asks whether the last one crashed.

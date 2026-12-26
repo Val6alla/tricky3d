@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 use super::{CANCELLED, PROGRESS_INTERVAL, RepairJobs, checked_part, field, run_error};
 use crate::analysis::compare::{CompareSettings, Surface, compare};
 use crate::analysis::gravity::centre_of_gravity;
+use crate::analysis::layers::layer_areas;
 use crate::analysis::lift::{Solid, interlock, removability};
 use crate::analysis::shadow::{union_area, upward};
 use crate::analysis::skin::{MAX_ANGLE, SkinSettings, skins};
@@ -96,6 +97,7 @@ struct Placed {
 /// - "support": SupportSettings; "skin": SkinSettings; "wall": WallSettings;
 /// - "compare": CompareSettings, with two parts, the reference first;
 /// - "removability": none; "interlock": none, with two parts or more;
+/// - "layers": {height} (mm), with one part or more: parts that are not closed are left out and named;
 /// - "collisions": {minDistance} (mm), with every part to check: pairs as indices.
 ///
 /// Cancel (`repair_cancel` with the job) fails it with CANCELLED.
@@ -267,6 +269,36 @@ pub fn analyze_part(
                 removability(&part.mesh, &world, min_distance, &mut control).map_err(run_error)?;
             drawing.classes = Some(classes.iter().map(|&c| c as u32).collect());
             json!(found)
+        }
+        "layers" => {
+            let height = meta
+                .get("settings")
+                .and_then(|s| s.get("height"))
+                .and_then(Value::as_f64)
+                .filter(|h| (0.001..=10.0).contains(h))
+                .ok_or_else(damaged)?;
+            let mut left_out = Vec::new();
+            let mut worlds = Vec::new();
+            for (i, p) in parts.iter().enumerate() {
+                let share = 0.5 / parts.len() as f64;
+                let mut control = control.sub(i as f64 * share, (i + 1) as f64 * share);
+                let detail = status::analyze(&p.mesh, &mut control).map_err(run_error)?;
+                match unsound(&detail.status) {
+                    Some(why) => left_out.push(format!("\"{}\" {why}", p.name)),
+                    None => worlds.push(World::new(&p.mesh, &p.matrix)),
+                }
+            }
+            if worlds.is_empty() {
+                return Err(format!(
+                    "Slice analysis needs closed, sound meshes: {}. Repair first.",
+                    left_out
+                        .first()
+                        .map_or("there are no parts", String::as_str)
+                ));
+            }
+            let found =
+                layer_areas(&worlds, height, &mut control.sub(0.5, 1.0)).map_err(run_error)?;
+            json!({ "layers": found, "leftOut": left_out })
         }
         "interlock" => {
             if parts.len() < 2 {

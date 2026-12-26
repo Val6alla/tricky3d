@@ -35,11 +35,12 @@ You can also watch the running app from outside and list its connections while y
 | --- | --- |
 | Workspace: ribbon, parts list, 3D view, standard views, wireframe, rulers | Ready |
 | Import and export (see [Supported formats](#supported-formats)), including drag and drop | Ready |
-| Projects: save and open all parts with their positions as a 3MF file | Ready |
+| Projects: save and open all parts with their positions as a 3MF file; recent files; autosave and recovery after a crash | Ready |
 | Move, rotate and scale with the gizmo or typed values; place and centre parts on the platform | Ready |
 | Clip planes along X, Y, Z or any direction | Ready |
 | Information panel: size, volume, area, triangles, shells, open edges | Ready |
-| Split shells into parts, merge parts, cut parts along a plane with or without closing the cut | Ready |
+| Split shells into parts, merge parts, cut parts along a plane with or without closing the cut, with pins and holes that fit with the clearance you set | Ready |
+| Free cut: along a polygon, rectangle or circle drawn in the view, straight through or to a depth | Ready |
 | Boolean union, difference and intersection, with a preview | Ready |
 | Undo and redo, copy and paste | Ready |
 | Repair: status and damage warnings, close holes, stitch open edges, fix flipped triangles, remove self-intersections and degenerate triangles, wrap the part surface | Ready |
@@ -50,14 +51,55 @@ You can also watch the running app from outside and list its connections while y
 | Platform statistics: a sortable table of every part, the platform's packing density, export to CSV | Ready |
 | Measuring: distances, angles, radii, positions and wall thickness between points, edges, circles, spheres and surfaces, saved with the project | Ready |
 | Labels: text, a picture, numbered or listed copies, and breakaway tags, raised from or sunk into a part's surface, in a built-in font or one installed on your computer | Ready |
-| Bridging a gap between two open edges | Coming soon |
-| Overhang, skin, centre of gravity and other analysis | Coming soon |
-| Mirror, hollow, simplify, smooth and remesh | Coming soon |
-| Auto-arrange, packing and copies | Coming soon |
-| Recent files and autosave | Coming soon |
-| Screenshots and reports | Coming soon |
+| Analysis: overhangs, skin, wall thickness, centre of gravity, mesh comparison, collisions, and area by height with a chart | Ready |
+| Mirror, shear, simplify, smooth and remesh | Ready |
+| Hollow with drain holes; perforation with round, square or hexagonal holes; base plates | Ready |
+| Order in a big kit: groups, rename by pattern, select by property, part colours | Ready |
+| Many files at once: split a file into its parts while importing, export one file per part with names from a pattern | Ready |
+| Fit parts to each other: turn a face parallel or opposite to another part's face, or stack them | Ready |
+| Copies and packing: bounding box, 2D and 3D scanline, and Monte Carlo | Ready |
+| Auto-arrange over as many platforms as the parts need, several platforms in one project, and no-build zones that packing keeps clear | Ready |
+| Level of detail: draw big parts with fewer triangles while tools, measures and exports use them all | Ready |
+| Colours and pictures from the file, shown or hidden, and kept in projects and in formats that store them | Ready |
+| Screenshots, PDF and web page reports | Ready |
+| Bridging a gap between two open edges, groove joints for cuts, printing a screenshot, gravity and true shape packing | Coming soon |
+| Supports, slicing and lattices | Coming soon |
 
-Buttons for features that aren't ready yet carry a "Soon" badge. To hide them, turn on **Hide unavailable features** in File › Settings.
+Buttons for features that aren't ready yet carry a "Soon" badge. To hide them, turn on **Hide unavailable features** in Settings › Settings….
+
+### Shortcuts
+
+On a Mac, press Cmd where the table says Ctrl, except for Ctrl+H, Ctrl+M and Ctrl+Q, which are Control there too. Press S to find any other command by name.
+
+| Shortcut | Command |
+| --- | --- |
+| Ctrl+N | New project |
+| Ctrl+O | Open project… |
+| Ctrl+S | Save project (.3mf) |
+| Ctrl+Shift+E | Export… |
+| Ctrl+Z | Undo |
+| Ctrl+Y | Redo |
+| Ctrl+A | Select all parts |
+| Ctrl+I | Invert selection |
+| Ctrl+C | Copy |
+| Ctrl+V | Paste |
+| Del | Remove |
+| F2 | Rename |
+| Ctrl+D | Same position |
+| Ctrl+Shift+M | Move |
+| Ctrl+Shift+R | Rotate |
+| Ctrl+Shift+S | Scale |
+| Ctrl+Shift+O | Orient |
+| Ctrl+Down | Put on platform |
+| Ctrl+T | Manipulate mesh |
+| Ctrl+K | Collision detection |
+| F5 | Platform statistics |
+| Ctrl+H | Hide selected parts |
+| Ctrl+Shift+H | Show selected parts |
+| F | Selected |
+| F1 | Area |
+| H | Isometric |
+| S | Find a command… |
 
 ## Known limitations
 
@@ -82,7 +124,7 @@ STL, OBJ, PLY and OFF files have no units, so tricky3D reads them as millimetres
 | AMF | Plain or zipped, with units | One object per part, in mm |
 | OFF | Text; polygons are split into triangles | Text, all selected parts in one mesh |
 
-Export (Ctrl+E) writes each part where it sits on the platform. It asks whether STL should be binary or ASCII, and, for several parts, whether they go into one file or into one file per part, each named after its part.
+File › Export… (Ctrl+Shift+E, or Cmd+Shift+E on a Mac) writes each part where it sits on the platform. It asks whether STL should be binary or ASCII, and, for several parts, whether they go into one file or into one file per part, each named after its part.
 
 tricky3D saves projects as 3MF files, which other 3MF programs can open too.
 

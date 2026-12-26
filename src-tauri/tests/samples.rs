@@ -84,6 +84,7 @@ fn write_samples() {
     let small = make_small_cube();
     let multi = threemf::ModelOut {
         namespaces: &[],
+        pictures: &[],
         metadata: vec![("Application", threemf::application())],
         objects: vec![
             threemf::ObjectOut {
@@ -91,18 +92,21 @@ fn write_samples() {
                 mesh: &cube,
                 transform: Some(trs([-40.0, 0.0, 0.0], 0.0, 0.0, [1.0; 3])),
                 metadata: vec![],
+                look: None,
             },
             threemf::ObjectOut {
                 name: "Torus",
                 mesh: &ring,
                 transform: Some(trs([20.0, 0.0, 0.0], 0.0, 0.0, [1.0; 3])),
                 metadata: vec![],
+                look: None,
             },
             threemf::ObjectOut {
                 name: "Turned block",
                 mesh: &small,
                 transform: Some(trs([0.0, 50.0, 0.0], 30.0, 0.0, [2.0, 1.0, 1.0])),
                 metadata: vec![],
+                look: None,
             },
         ],
     };

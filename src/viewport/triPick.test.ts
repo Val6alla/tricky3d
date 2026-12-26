@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { MeshData, Vec3 } from "../store";
 import { buildTriangleBvh, clearTriangleBvh, pickTriangle, raycastTriangles, rayTriangle, triangleBvh, type TriangleBvh } from "./triPick";
+import { wallClock } from "../testLimits";
 
 /** Node's environment, for the on-demand timing and real-model tests below. */
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
@@ -419,7 +420,7 @@ describe.skipIf(!env.TRICKY3D_TIMING)("timing", () => {
     for (let i = 0; i < 1000; i++) raycastTriangles(bvh, [r() * 707, r() * 707, 50], [r() - 0.5, r() - 0.5, -1]);
     const perPick = (performance.now() - pickStart) / 1000;
     console.log(`grid of ${m.indices.length / 3} triangles: build ${built.toFixed(0)} ms, pick ${perPick.toFixed(3)} ms`);
-    expect(built).toBeLessThan(2000);
+    expect(built).toBeLessThan(wallClock(2000));
   });
 });
 

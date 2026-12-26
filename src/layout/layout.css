@@ -230,6 +230,34 @@
   background: var(--surface-3);
 }
 
+/* Loose pieces: the mark on the part's row, and the rows' icons in the colour the view draws the piece in. */
+.ptree-loose {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--vp-cut-current);
+}
+
+.ptree-loose-row .ptree-repair-icon {
+  color: var(--vp-cut-current);
+}
+
+/* The arrow that folds a part's own rows away, in the row's indent. */
+.ptree-fold {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 20px;
+  margin-left: -16px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
 /* "Part repair": the working copy, one level under the part being repaired. The icon sits under the part's colour
    swatch and the label lines up with the part name (22 + 20 + 6 + 10 + 6 = 45 + 13 + 6 px). */
 .ptree-repair {
@@ -671,4 +699,21 @@
   .ptree-collision.is-clear {
     color: #6fd08a;
   }
+}
+
+.statusbar-cancel {
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* "(10%)" before a part's name: drawn with fewer triangles. */
+.ptree-lod {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 11px;
 }

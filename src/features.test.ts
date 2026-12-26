@@ -913,7 +913,7 @@ describe("Home copy and paste", () => {
 
   it("toasts when nothing is selected or the clipboard is empty, and keeps the clipboard", () => {
     runFeature("context.copy");
-    expect(lastToast()).toBe("Select a part to repair.");
+    expect(lastToast()).toBe("Select a part first.");
     addPart();
     runFeature("context.copy");
     s().clearSelection();
@@ -1409,7 +1409,7 @@ describe("Export and Save project", () => {
     expect(ids(CONTEXT_MENUS.part.entries())).toContain("file.export-menu");
     const rows = childrenOf("file.export-menu");
     expect(rows).toContain(feature("file.export"));
-    expect(rows.filter((f) => f.status === "soon").map((f) => f.label)).toEqual(["as Colour STL", "as compressed mesh", "as BINVOX", "as Formlabs", "as Slice", "Add to part library", "Export many parts at once"]);
+    expect(rows.filter((f) => f.status === "soon").map((f) => f.label)).toEqual(["as Colour STL", "as compressed mesh", "as BINVOX", "as Formlabs", "as Slice", "Add to part library"]);
   });
 
   it("open the options on the type of the row that was picked", async () => {
@@ -1437,7 +1437,7 @@ describe("Export and Save project", () => {
     s().setExportOptions({ type: "stl", stl: "binary", parts: "one-file" });
     s().addParts([{ name: "gun", mesh: makeBox([20, 20, 20]), source: String.raw`D:\Models\gun.stl` }], "Import gun.stl");
     io.pickExportFile.mockResolvedValue({ path: String.raw`D:\Models\gun.stl`, format: "stl" });
-    io.exportMeshes.mockResolvedValue(undefined);
+    io.exportMeshes.mockResolvedValue([]);
 
     runFeature("modify.export");
     const first = await answerOptions({ type: "stl", stl: "ascii", parts: "one-file" });
