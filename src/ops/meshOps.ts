@@ -217,7 +217,7 @@ export function planCut(inputs: readonly Part[], sides: readonly (CutSides | nul
   return plan;
 }
 
-/** Decision 8: warn when capping was asked for and a crossed part went to the Rust clipper because it is not closed. */
+/** Decision 8: warn when capping was asked for and a crossed part kept the Rust clipper's flawed pieces because it is not closed. */
 export function cutNeedsWarning(cap: boolean, fellBack: readonly boolean[], sides: readonly (CutSides | null)[]): boolean {
   return cap && fellBack.some((f, i) => f && sides[i] !== null);
 }
@@ -452,9 +452,10 @@ function openCutTool(tool: "cut" | "free-cut"): void {
 }
 
 /**
- * Cuts each part in two along the plane. With capping, manifold-3d tries first (closed solids in, closed solids out);
- * a part it rejects as not closed, and every part when capping is off, goes to the Rust clipper. Returns, per input,
- * its sides (null when the plane does not cross it) and whether it went to Rust.
+ * Cuts each part in two along the plane with the Rust clipper, which fills both sides of a cut with the same triangles:
+ * repair can then join the two again. With capping, manifold-3d cuts the parts Rust left flaws in, and Rust's pieces
+ * stay for those it rejects as not closed. Returns, per input, its sides (null when the plane does not cross it) and
+ * whether it fell back to such flawed pieces.
  */
 async function cutSides(
   parts: readonly Part[],
@@ -462,32 +463,24 @@ async function cutSides(
   cap: boolean,
   gap: number,
 ): Promise<{ sides: (CutSides | null)[]; fellBack: boolean[] }> {
-  const sides: (CutSides | null)[] = parts.map(() => null);
-  const fellBack = parts.map(() => !cap);
-  if (cap) {
-    const outcomes = await fromWorker(Promise.all(parts.map((p) => manifoldSplit({ mesh: p.mesh, matrix: p.matrix }, plane, gap))));
-    // Only crossed parts are measured; a part with an empty side stays as it is anyway.
-    const crossed: { i: number; below: MeshData; above: MeshData }[] = [];
-    outcomes.forEach((o, i) => {
-      if (o.kind === "invalid") fellBack[i] = true;
-      else if (o.below && o.above) crossed.push({ i, below: o.below, above: o.above });
-    });
-    if (crossed.length) {
-      const measured = await measure(crossed.flatMap((c) => [c.below, c.above]));
-      crossed.forEach((c, k) => {
-        sides[c.i] = { below: measured[2 * k], above: measured[2 * k + 1] };
-      });
-    }
-  }
-  const rust = parts.flatMap((_, i) => (fellBack[i] ? [i] : []));
-  if (rust.length) {
-    const results = await cutMeshes(rust.map((i) => partMesh(parts[i])), plane, cap, gap);
-    rust.forEach((i, k) => {
-      const pieces = results[k]?.pieces ?? [];
-      sides[i] = crossedSides(
-        pieces.find((p) => p.side === "below"),
-        pieces.find((p) => p.side === "above"),
-      );
+  const rust = await cutMeshes(parts.map(partMesh), plane, cap, gap);
+  const sides = rust.map(({ pieces }) => crossedSides(pieces.find((p) => p.side === "below"), pieces.find((p) => p.side === "above")));
+  const fellBack = parts.map(() => false);
+  const flawed = cap ? parts.flatMap((_, i) => (sides[i] && !rust[i].sound ? [i] : [])) : [];
+  if (!flawed.length) return { sides, fellBack };
+  const outcomes = await fromWorker(Promise.all(flawed.map((i) => manifoldSplit({ mesh: parts[i].mesh, matrix: parts[i].matrix }, plane, gap))));
+  // Only crossed parts are measured; a part with an empty side stays as it is anyway.
+  const crossed: { i: number; below: MeshData; above: MeshData }[] = [];
+  outcomes.forEach((o, k) => {
+    const i = flawed[k];
+    if (o.kind === "invalid") fellBack[i] = true;
+    else if (o.below && o.above) crossed.push({ i, below: o.below, above: o.above });
+    else sides[i] = null;
+  });
+  if (crossed.length) {
+    const measured = await measure(crossed.flatMap((c) => [c.below, c.above]));
+    crossed.forEach((c, k) => {
+      sides[c.i] = { below: measured[2 * k], above: measured[2 * k + 1] };
     });
   }
   return { sides, fellBack };

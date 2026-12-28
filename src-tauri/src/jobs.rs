@@ -722,29 +722,35 @@ pub fn merge_meshes(bundle: Bundle) -> Result<Vec<u8>, String> {
 
 /// `cut_meshes`: meta in {"normal": [x, y, z], "offset", "cap": bool, "gap": mm >= 0 (optional)};
 /// the plane is dot(normal, p) = offset, normalised here. Out meta {"openOutline": [bool per
-/// input]}; meshes: for each input the plane crosses, its piece below the plane, then the piece
-/// above (moved gap mm along the normal), info {"source": i, "side": "below" | "above", "stats"}
-/// plus problem edges. An input with all of it on one side returns no pieces: it stays as it is.
+/// input], "sound": [bool per input: capped into two closed solids that together are the part,
+/// `ops::cut::sound`]}; meshes: for each input the plane crosses, its piece below the plane, then
+/// the piece above (moved gap mm along the normal), info {"source": i, "side": "below" | "above",
+/// "stats"} plus problem edges. An input with all of it on one side returns no pieces: it stays as
+/// it is.
 pub fn cut_meshes(bundle: Bundle) -> Result<Vec<u8>, String> {
     const ACTION: &str = "Could not cut the part";
     let (plane, cap, gap) = cut_settings(&bundle.meta)
         .ok_or_else(|| format!("{ACTION}: the cut settings are not valid."))?;
     let meshes = world_meshes(bundle, ACTION, false)?;
     let mut open = Vec::with_capacity(meshes.len());
+    let mut sound = vec![false; meshes.len()];
     let mut results = Vec::new();
+    let mut analyses = Vec::new();
     for (i, mesh) in meshes.iter().enumerate() {
-        let pieces = ops::cut::cut(mesh, &plane, cap);
+        let mut pieces = ops::cut::cut(mesh, &plane, cap);
         open.push(pieces.open_outline);
         // A part the plane does not cross stays as it is, so its one side (the whole part) would
         // only be measured and sent back for nothing.
-        let (Some(below), Some(above)) = (pieces.below, pieces.above) else {
+        let (Some(below), Some(mut above)) = (pieces.below.take(), pieces.above.take()) else {
             continue;
         };
+        if gap > 0.0 {
+            ops::translate(&mut above, plane.normal.map(|v| v * gap));
+        }
+        let measured = analyze_all([&below, &above].into_iter(), &mut Progress::silent());
+        sound[i] = cap && ops::cut::sound(mesh, &pieces, &measured[0].stats, &measured[1].stats);
+        analyses.extend(measured);
         for (side, piece) in [("below", below), ("above", above)] {
-            let mut piece = piece;
-            if side == "above" && gap > 0.0 {
-                ops::translate(&mut piece, plane.normal.map(|v| v * gap));
-            }
             let mut info = source_info(i);
             info.insert("side".into(), json!(side));
             results.push((info, piece));
@@ -752,7 +758,8 @@ pub fn cut_meshes(bundle: Bundle) -> Result<Vec<u8>, String> {
     }
     let mut meta = Map::new();
     meta.insert("openOutline".into(), json!(open));
-    Ok(encode_results(&meta, &results))
+    meta.insert("sound".into(), json!(sound));
+    Ok(encode_measured(&meta, &results, &analyses))
 }
 
 /// The plane, cap flag and gap of a cut request; None when any of them is missing or unusable.
@@ -821,9 +828,18 @@ fn source_info(i: usize) -> Map<String, Value> {
 /// Encodes result meshes with their stats and problem edges added, like import.
 fn encode_results(meta: &Map<String, Value>, results: &[(Map<String, Value>, Mesh)]) -> Vec<u8> {
     let analyses = analyze_all(results.iter().map(|(_, m)| m), &mut Progress::silent());
+    encode_measured(meta, results, &analyses)
+}
+
+/// `encode_results` for meshes already measured.
+fn encode_measured(
+    meta: &Map<String, Value>,
+    results: &[(Map<String, Value>, Mesh)],
+    analyses: &[Analysis],
+) -> Vec<u8> {
     let out: Vec<OutMesh> = results
         .iter()
-        .zip(&analyses)
+        .zip(analyses)
         .map(|((info, mesh), analysis)| {
             let mut info = info.clone();
             info.insert("stats".into(), json!(analysis.stats));

@@ -467,7 +467,7 @@ describe("operations", () => {
         expect(toasts()).toEqual([WAIT_MESSAGE]);
       }
       expect(ipc.splitShells).not.toHaveBeenCalled();
-      expect(manifold.manifoldSplit).not.toHaveBeenCalled();
+      expect(ipc.cutMeshes).not.toHaveBeenCalled();
       expect(useUi.getState().dialog).toBeNull();
     } finally {
       // Ends the running merge even when an expectation failed, so later tests do not find the flag set.
@@ -500,6 +500,7 @@ describe("operations", () => {
     expect(toastKinds()).toEqual(["error"]);
 
     // The worker's errors are sentences too; the flag is clear, so this one runs.
+    ipc.cutMeshes.mockImplementation(async (parts: unknown[]) => parts.map(() => ({ pieces: [piece("below"), piece("above")], openOutline: false, sound: false })));
     manifold.manifoldSplit.mockRejectedValue(new Error("Could not load the geometry engine: out of memory."));
     addPart("b");
     s().select(s().parts.map((p) => p.id));
@@ -519,42 +520,43 @@ describe("operations", () => {
     expect(useUi.getState().tasks).toEqual([]);
   });
 
-  it("cut with capping: manifold first, Rust for the parts it rejects, one warning, one undo step", async () => {
+  /** What the Rust clipper answers for one part. */
+  const rustCut = (sound: boolean, pieces = [piece("below"), piece("above")]) => ({ pieces, openOutline: false, sound });
+
+  it("cut with capping: Rust first, manifold only for flawed pieces, one warning, one undo step", async () => {
     const [a, b, c, d] = ["a", "b", "c", "d"].map((n) => addPart(n));
     s().select([a, b, c, d]);
     const before = s().parts;
     const steps = labels().length;
-    const aBelow = makeBox([1, 1, 1]);
-    const aAbove = makeBox([1, 1, 1]);
+    const bBelow = makeBox([1, 1, 1]);
+    const bAbove = makeBox([1, 1, 1]);
+    // a comes out sound; b does not, but is a solid; the plane misses c; d is not closed.
+    const rust = [rustCut(true), rustCut(false), rustCut(false, []), rustCut(false)];
+    ipc.cutMeshes.mockResolvedValue(rust);
     const outcomes = new Map<MeshData, unknown>([
-      [byId(a).mesh, { kind: "ok", below: aBelow, above: aAbove }],
-      [byId(b).mesh, { kind: "invalid" }],
-      [byId(c).mesh, { kind: "ok", below: makeBox([1, 1, 1]), above: null }],
+      [byId(b).mesh, { kind: "ok", below: bBelow, above: bAbove }],
       [byId(d).mesh, { kind: "invalid" }],
     ]);
     manifold.manifoldSplit.mockImplementation(async (p: { mesh: MeshData }) => outcomes.get(p.mesh));
     ipc.analyzeMeshes.mockImplementation(async (meshes: MeshData[]) => meshes.map(() => ({ stats: stats({ volume: 4000 }), edges: new Float32Array(0) })));
-    const rustPieces = [
-      [piece("below"), piece("above")],
-      [piece("below"), piece("above")],
-    ];
-    ipc.cutMeshes.mockResolvedValue(rustPieces.map((pieces) => ({ pieces, openOutline: true })));
 
     await runCut({ plane: { normal: [0, 0, 2], offset: 20 }, scope: "selected", cap: true, gap: 5 });
 
-    expect(manifold.manifoldSplit).toHaveBeenCalledTimes(4);
-    expect(manifold.manifoldSplit.mock.calls[0].slice(1)).toEqual([Z10, 5]);
-    expect(ipc.analyzeMeshes).toHaveBeenCalledTimes(1);
-    expect(ipc.analyzeMeshes.mock.calls[0][0]).toEqual([aBelow, aAbove]);
+    // Every part goes through the Rust clipper once.
+    expect(ipc.cutMeshes).toHaveBeenCalledTimes(1);
     const [rustParts, plane, cap, gap] = ipc.cutMeshes.mock.calls[0];
-    expect(rustParts.map((p: { name: string }) => p.name)).toEqual(["b", "d"]);
+    expect(rustParts.map((p: { name: string }) => p.name)).toEqual(["a", "b", "c", "d"]);
     expect([plane, cap, gap]).toEqual([Z10, true, 5]);
+    expect(manifold.manifoldSplit.mock.calls.map(([p]) => p.mesh)).toEqual([byIdIn(before, b).mesh, byIdIn(before, d).mesh]);
+    expect(manifold.manifoldSplit.mock.calls[0].slice(1)).toEqual([Z10, 5]);
+    expect(ipc.analyzeMeshes.mock.calls.map(([meshes]) => meshes)).toEqual([[bBelow, bAbove]]);
     // Each part's pieces take its place; the untouched part stays between them.
     expect(names()).toEqual(["a (cut 1)", "a (cut 2)", "b (cut 1)", "b (cut 2)", "c", "d (cut 1)", "d (cut 2)"]);
-    expect(s().parts[0].mesh).toBe(aBelow);
-    expect(s().parts[6].mesh).toBe(rustPieces[1][1].mesh);
+    expect(s().parts[0].mesh).toBe(rust[0].pieces[0].mesh);
+    expect(s().parts[2].mesh).toBe(bBelow);
+    expect(s().parts[6].mesh).toBe(rust[3].pieces[1].mesh);
     expect(byId(c)).toBe(byIdIn(before, c));
-    expect(cachedStats(rustPieces[0][0].mesh)).toBe(rustPieces[0][0].stats);
+    expect(cachedStats(rust[0].pieces[0].mesh)).toBe(rust[0].pieces[0].stats);
     expect(s().selection).toEqual(s().parts.filter((p) => p.id !== c).map((p) => p.id));
     expect(toasts()).toEqual(["Cut into 6 parts", OPEN_CUT_WARNING]);
     expect(labels()).toHaveLength(steps + 1);
@@ -563,12 +565,34 @@ describe("operations", () => {
     expect(s().parts).toBe(before);
   });
 
+  it("cut with capping: manifold's pieces when Rust's are flawed, without a warning", async () => {
+    const a = addPart("a");
+    const [below, above] = [makeBox([1, 1, 1]), makeBox([1, 1, 1])];
+    ipc.cutMeshes.mockResolvedValue([rustCut(false)]);
+    manifold.manifoldSplit.mockResolvedValue({ kind: "ok", below, above });
+    ipc.analyzeMeshes.mockResolvedValue([below, above].map(() => ({ stats: stats(), edges: new Float32Array(0) })));
+    await runCut({ plane: Z10, scope: "selected", cap: true, gap: 0 });
+    expect(s().parts[0].mesh).toBe(below);
+    expect(s().parts[1].mesh).toBe(above);
+    expect(toasts()).toEqual(["Cut into 2 parts"]);
+    expect(ipc.cutMeshes).toHaveBeenCalledTimes(1);
+
+    // Manifold finds nothing on one side: the part stays as it is.
+    s().undo();
+    s().select([a]);
+    manifold.manifoldSplit.mockResolvedValue({ kind: "ok", below, above: null });
+    const before = s().parts;
+    await runCut({ plane: Z10, scope: "selected", cap: true, gap: 0 });
+    expect(s().parts).toBe(before);
+    expect(lastToast()).toBe(noCutMessage("selected"));
+  });
+
   it("cut without capping: Rust for every part, no warning", async () => {
     const [a, b] = ["a", "b"].map((n) => addPart(n));
     s().select([a, b]);
     ipc.cutMeshes.mockResolvedValue([
-      { pieces: [piece("below"), piece("above")], openOutline: false },
-      { pieces: [piece("above")], openOutline: false },
+      { pieces: [piece("below"), piece("above")], openOutline: false, sound: false },
+      { pieces: [piece("above")], openOutline: false, sound: false },
     ]);
     await runCut({ plane: Z10, scope: "selected", cap: false, gap: 0 });
     expect(manifold.manifoldSplit).not.toHaveBeenCalled();
@@ -584,7 +608,7 @@ describe("operations", () => {
     addPart("hidden", { visible: false });
     const c = addPart("c");
     s().select([a]);
-    manifold.manifoldSplit.mockImplementation(async (p: { mesh: MeshData }) => ({ kind: "ok", below: p.mesh, above: null }));
+    ipc.cutMeshes.mockImplementation(async (parts: unknown[]) => parts.map(() => rustCut(false, [])));
     const before = s().parts;
     await runCut({ plane: Z10, scope: "selected", cap: true, gap: 0 });
     expect(toasts()).toEqual([noCutMessage("selected")]);
@@ -593,7 +617,9 @@ describe("operations", () => {
     useUi.setState({ toasts: [] });
     expect(cutTargets("all").map((p) => p.id)).toEqual([a, c]);
     await runCut({ plane: Z10, scope: "all", cap: true, gap: 0 });
-    expect(manifold.manifoldSplit.mock.calls.slice(1).map(([p]) => p.mesh)).toEqual([byId(a).mesh, byId(c).mesh]);
+    expect(ipc.cutMeshes.mock.calls[1][0].map((p: { mesh: MeshData }) => p.mesh)).toEqual([byId(a).mesh, byId(c).mesh]);
+    // Rust says the plane misses them: manifold is not asked again.
+    expect(manifold.manifoldSplit).not.toHaveBeenCalled();
     expect(toasts()).toEqual(["1 hidden part was not cut.", noCutMessage("all")]);
   });
 
@@ -601,7 +627,7 @@ describe("operations", () => {
     addPart("a");
     await runCut({ plane: { normal: [0, 0, 0], offset: 0 }, scope: "selected", cap: true, gap: 0 });
     expect(toastKinds()).toEqual(["error"]);
-    expect(manifold.manifoldSplit).not.toHaveBeenCalled();
+    expect(ipc.cutMeshes).not.toHaveBeenCalled();
   });
 
   it("open the Plane cut panel only when the panel's scope has parts", () => {
