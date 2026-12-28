@@ -1,6 +1,7 @@
-//! Cut by plane for parts manifold-3d cannot cut (open or non-manifold meshes, or Close cut
-//! surfaces off): split the triangles that cross the plane, sort every triangle to a side, and
-//! optionally fill the closed loops of the cut outline.
+//! Cut by plane: split the triangles that cross the plane, sort every triangle to a side, and
+//! optionally fill the closed loops of the cut outline. Both sides get the same cap triangles, so
+//! repair can take the wall out again when the pieces are merged; manifold-3d, which fills each
+//! side its own way, only cuts the closed parts this leaves flaws in (`sound`).
 //!
 //! Watertight by construction: a vertex gets one side for every triangle that uses it, a crossing
 //! edge gets one intersection vertex shared by both of its triangles, and the caps reuse the
@@ -19,7 +20,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 use std::iter::once;
 
 use super::compact;
-use crate::mesh::{Mesh, cross, dot, sub};
+use crate::mesh::{Mesh, MeshStats, cross, dot, sub, volume_and_area};
 
 /// The plane dot(normal, p) == offset.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,6 +39,24 @@ pub struct CutPieces {
     /// Capping was asked for and some cut edge got no cap: an outline chain that does not close
     /// (an open part), or a loop that could not be filled. That hole stays open.
     pub open_outline: bool,
+    /// Capping was asked for and three or more triangles of a piece share an edge in the plane
+    /// that the part had no such edge at.
+    pub crowded: bool,
+}
+
+/// How far the pieces' volumes together may be from the part's, as a share of it.
+const VOLUME_TOLERANCE: f64 = 1e-4;
+
+/// Whether the capped `pieces` of `mesh`, measured as `below` and `above`, are closed solids that
+/// together are the part.
+pub fn sound(mesh: &Mesh, pieces: &CutPieces, below: &MeshStats, above: &MeshStats) -> bool {
+    let whole = volume_and_area(mesh).0;
+    !pieces.open_outline
+        && !pieces.crowded
+        && [below, above]
+            .iter()
+            .all(|s| s.open_edges == 0 && s.volume > 0.0)
+        && (below.volume + above.volume - whole).abs() <= VOLUME_TOLERANCE * whole
 }
 
 /// Two vertex ids: directed as a triangle runs it, or (lower, higher) as a key.
@@ -162,6 +181,7 @@ pub fn cut(mesh: &Mesh, plane: &Plane, cap: bool) -> CutPieces {
     let mut positions = crossings.positions;
 
     let mut open_outline = false;
+    let mut crowded = false;
     if cap {
         let on = |v: u32| v as usize >= count || side[v as usize] == ON;
         let (touching, [below_edges, above_edges]) = cut_edges(&below, &above, on);
@@ -183,6 +203,10 @@ pub fn cut(mesh: &Mesh, plane: &Plane, cap: bool) -> CutPieces {
         below.extend(close(&below_cap, &below_edges, false));
         above.extend(close(above_cap, &above_edges, true));
         open_outline = below_cap.open || above_cap.open;
+        let before = shared_edges(&mesh.indices, on);
+        crowded = [&below, &above]
+            .iter()
+            .any(|piece| !shared_edges(piece, on).is_subset(&before));
     }
 
     let piece = |indices: Vec<u32>| (!indices.is_empty()).then(|| compact(&positions, indices));
@@ -190,7 +214,24 @@ pub fn cut(mesh: &Mesh, plane: &Plane, cap: bool) -> CutPieces {
         below: piece(below),
         above: piece(above),
         open_outline,
+        crowded,
     }
+}
+
+/// The edges in the plane (both ends on it) that three or more triangles share.
+fn shared_edges(triangles: &[u32], on: impl Fn(u32) -> bool) -> IdSet<Edge> {
+    let mut uses: IdMap<Edge, u32> = IdMap::default();
+    for t in triangles.as_chunks::<3>().0 {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            if on(a) && on(b) {
+                *uses.entry(key(a, b)).or_default() += 1;
+            }
+        }
+    }
+    uses.into_iter()
+        .filter_map(|(e, n)| (n > 2).then_some(e))
+        .collect()
 }
 
 /// Intersection vertices, one per crossing edge, appended after the mesh's own vertices.

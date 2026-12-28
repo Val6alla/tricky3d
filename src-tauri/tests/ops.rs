@@ -18,6 +18,7 @@ use tricky3d_lib::ops::cut::{CutPieces, Plane, cut};
 use tricky3d_lib::ops::shells::split_shells;
 use tricky3d_lib::ops::{concat, translate};
 use tricky3d_lib::progress::Progress;
+use tricky3d_lib::repair::{defaults, shape, silent};
 
 // ---------------------------------------------------------------------------------------------
 // Fixtures
@@ -521,6 +522,159 @@ fn cut_planes_through_faces_and_beside_the_part() {
         // ...and the job, which only reports parts the plane crosses, returns nothing for it.
         let (_, outs) = run_cut(&plain(&parts), cut_meta([0.0, 0.0, 1.0], offset, true, 0.0));
         assert!(outs.is_empty(), "z = {offset}: the part is left alone");
+    }
+}
+
+/// A hollow box, and a hollow ship with a post on its deck, each with the planes they are cut along: name, normal,
+/// offset.
+#[allow(clippy::type_complexity)]
+fn hollow_parts() -> Vec<(&'static str, Mesh, Vec<(&'static str, [f64; 3], f64)>)> {
+    let box_ = concat(&[
+        &make_box([0.0; 3], [20.0; 3]),
+        &inside_out(make_box([2.0; 3], [18.0; 3])),
+    ])
+    .unwrap();
+    // 72 segments: rows of points at y = 0 and z = 0; 60 rings: one at x = 0. The post's sides are at x = 10 and 12.
+    let ship = concat(&[&hull(60, 72, 2.0), &posts()[0]]).unwrap();
+    vec![
+        (
+            "box",
+            box_,
+            vec![
+                ("x", [1.0, 0.0, 0.0], 6.3),
+                ("y", [0.0, 1.0, 0.0], 9.1),
+                ("z", [0.0, 0.0, 1.0], 13.7),
+                ("at an angle", [0.4, 0.7, 0.6], 16.0),
+                ("through two rows of corners", [1.0, -1.0, 0.0], 0.0),
+                ("on a face of the hollow", [0.0, 0.0, 1.0], 2.0),
+                ("on the other face of the hollow", [1.0, 0.0, 0.0], 18.0),
+            ],
+        ),
+        (
+            "ship",
+            ship,
+            vec![
+                ("x", [1.0, 0.0, 0.0], 7.013),
+                ("y", [0.0, 1.0, 0.0], 1.37),
+                ("z", [0.0, 0.0, 1.0], -3.21),
+                ("at an angle", [0.8, 0.3, 0.5], 4.4),
+                ("through a ring of points", [1.0, 0.0, 0.0], 0.0),
+                ("through a row of points, y", [0.0, 1.0, 0.0], 0.0),
+                ("through a row of points, z", [0.0, 0.0, 1.0], 0.0),
+                ("on a side of the post", [1.0, 0.0, 0.0], 10.0),
+                ("on the other side of the post", [1.0, 0.0, 0.0], 12.0),
+            ],
+        ),
+    ]
+}
+
+/// Cut as the app does, merged, exported as STL, opened again and put through Extended repair: the hollow stays.
+#[test]
+fn halves_of_a_hollow_part_are_sound_and_merge_back_hollow() {
+    let dir = temp_dir("plane-cut-halves");
+    for (name, part, planes) in hollow_parts() {
+        let whole = stats(&part).volume;
+        // The post's foot in the ship's wall counts once when Extended repair joins the two.
+        let want = stats(&repaired(&part, defaults::EXTENDED_ID)).volume;
+        for (k, (how, normal, offset)) in planes.into_iter().enumerate() {
+            let what = format!("{name} cut {how}");
+            // The offset is along the normal as given: cut_meshes makes both unit length.
+            let (meta, outs) = run_cut(
+                &[(name, &part, IDENTITY)],
+                cut_meta(normal, offset, true, 0.0),
+            );
+            assert_eq!(meta["sound"], json!([true]), "{what}");
+            assert_eq!(outs.len(), 2, "{what}");
+            for out in &outs {
+                assert_eq!(
+                    (out.stat("openEdges"), out.stat("nonManifoldEdges")),
+                    (0.0, 0.0),
+                    "{what}"
+                );
+            }
+            let sum = outs[0].stat("volume") + outs[1].stat("volume");
+            assert_close(sum, whole, 1e-4 * whole, &what);
+
+            let halves = [
+                ("a", &outs[0].mesh, IDENTITY),
+                ("b", &outs[1].mesh, IDENTITY),
+            ];
+            let bytes = jobs::merge_meshes(decode(&request(Map::new(), &halves)).unwrap()).unwrap();
+            let merged = read(&bytes).1.remove(0).mesh;
+            let file = dir.join(format!("{name}-{k}.stl"));
+            let saved = file_bytes(ExportFormat::StlBinary, name, &[(name, &merged)]);
+            std::fs::write(&file, saved).unwrap();
+            let opened = import_file(&file, true, &mut Progress::silent())
+                .unwrap()
+                .parts
+                .remove(0)
+                .mesh;
+            let made = repaired(&opened, defaults::EXTENDED_ID);
+            let volume = stats(&made).volume;
+            let told = silent(|c| shape::check(&opened, &made, c)).unwrap();
+            println!("{what}: {volume:.1} of {want:.1} mm³; {}", told.summary[0]);
+            assert_close(volume, want, 1e-3 * want, &what);
+            assert!(
+                !told.summary.iter().any(|s| s.contains("hollow")),
+                "{what}: {:?}",
+                told.summary
+            );
+        }
+    }
+}
+
+#[test]
+fn a_cut_tells_which_parts_came_out_sound() {
+    let cube = make_box([0.0; 3], [20.0; 3]);
+    let across = |mesh: &Mesh, cap: bool, gap: f64| {
+        let (meta, outs) = run_cut(
+            &[("part", mesh, IDENTITY)],
+            cut_meta([1.0, 0.0, 0.0], 7.0, cap, gap),
+        );
+        (meta["sound"][0].as_bool().unwrap(), outs.len())
+    };
+    assert_eq!(across(&cube, true, 0.0), (true, 2));
+    assert_eq!(across(&cube, true, 5.0), (true, 2));
+    assert_eq!(across(&cube, false, 0.0), (false, 2));
+    assert_eq!(across(&open_box(), true, 0.0), (false, 2));
+    assert_eq!(across(&inside_out(cube.clone()), true, 0.0), (false, 2));
+    // Not crossed: nothing to be sound.
+    let beside = make_box([30.0; 3], [40.0; 3]);
+    assert_eq!(across(&beside, true, 0.0), (false, 0));
+    // A triangle the plane crosses, there three times.
+    let mut tripled = cube.clone();
+    let t: [u32; 3] = cube.indices[..3].try_into().unwrap();
+    tripled.indices.extend([t, t].concat());
+    assert_eq!(across(&tripled, true, 0.0), (false, 2));
+    assert!(cut(&tripled, &plane([1.0, 0.0, 0.0], 7.0), true).crowded);
+
+    // Two cubes welded along one edge, which four triangles share: that is the part's own, not the cut's.
+    let mut welder = Welder::new(0);
+    for cube in [
+        make_box([0.0; 3], [10.0; 3]),
+        make_box([10.0, 10.0, 0.0], [20.0, 20.0, 10.0]),
+    ] {
+        for t in cube.indices.as_chunks::<3>().0 {
+            welder.triangle(cube.vertex(t[0]), cube.vertex(t[1]), cube.vertex(t[2]));
+        }
+    }
+    let pair = welder.finish().unwrap();
+    assert_eq!(stats(&pair).non_manifold_edges, 1);
+    for (normal, offset) in [
+        ([0.0, 0.0, 1.0], 4.0),
+        ([1.0, 0.0, 0.0], 10.0),
+        ([1.0, 0.0, 0.0], 4.0),
+        ([1.0, -1.0, 0.0], 0.0),
+    ] {
+        let (meta, outs) = run_cut(
+            &[("pair", &pair, IDENTITY)],
+            cut_meta(normal, offset, true, 0.0),
+        );
+        assert_eq!(
+            (outs.len(), &meta["sound"]),
+            (2, &json!([true])),
+            "{normal:?}"
+        );
     }
 }
 

@@ -386,20 +386,23 @@ export async function mergeMeshes(parts: PartMesh[]): Promise<AnalyzedMesh> {
 
 /**
  * Cuts each part with the Rust triangle clipper. With `cap` the closed loops of the outline are filled;
- * `openOutline` tells that some loop was open and stays unfilled. `gap` moves the "above" piece along the normal.
+ * `openOutline` tells that some loop was open and stays unfilled; `sound`, that the capped pieces are closed solids that
+ * together are the part. `gap` moves the "above" piece along the normal.
  */
 export async function cutMeshes(
   parts: PartMesh[],
   plane: CutPlane,
   cap: boolean,
   gap: number,
-): Promise<{ pieces: CutPiece[]; openOutline: boolean }[]> {
+): Promise<{ pieces: CutPiece[]; openOutline: boolean; sound: boolean }[]> {
   const meta = { normal: plane.normal, offset: plane.offset, cap, gap };
   const result = opResult(await invoke<ArrayBuffer>("cut_meshes", encodeBundle(meta, partMeshes(parts))));
   const open = result.meta.openOutline as boolean[];
+  const sound = result.meta.sound as boolean[];
   return parts.map((_, i) => ({
     pieces: result.meshes.filter((m) => m.info.source === i).map((m) => ({ ...analyzed(m), side: m.info.side ?? "below" })),
     openOutline: open[i],
+    sound: sound[i],
   }));
 }
 

@@ -182,10 +182,29 @@ jobs:
       - run: npm ci
 
       # Builds the frontend in production mode first (beforeBuildCommand), then the Rust release
-      # build and the installers.
+      # build and the installers. On GitHub's Macs, making the disk image now and then stops with
+      # "hdiutil: couldn't eject ... Resource busy". The app is built by then, so only the packing
+      # runs again: `tauri bundle` compiles nothing.
       - name: Build the installers
         shell: bash
-        run: npm run tauri -- build ${{ matrix.args }}
+        run: |
+          npm run tauri -- build ${{ matrix.args }} && exit 0
+          status=$?
+          app=src-tauri/target/universal-apple-darwin/release/bundle/macos/tricky3D.app
+          if [ "$RUNNER_OS" != macOS ] || [ ! -d "$app" ]; then
+            exit $status
+          fi
+          for try in 1 2 3; do
+            echo "::warning::Making the disk image failed. Packing again in 15 seconds, try $try of 3."
+            # Detach this build's disk images that are still attached, mounted or not.
+            { hdiutil info || true; } |
+              awk '/^image-path/ { ours = /\/src-tauri\/target\// } ours && /^\/dev\/disk[0-9]+[ \t]/ { print $1; ours = 0 }' |
+              while read -r disk; do hdiutil detach "$disk" -force || true; done
+            sleep 15
+            npm run tauri -- bundle ${{ matrix.args }} && exit 0
+            status=$?
+          done
+          exit $status
 
       - name: Attach the installers to the draft release
         if: github.ref_type == 'tag'
