@@ -127,7 +127,9 @@ pub fn check(before: &Mesh, after: &Mesh, control: &mut Control) -> RepairResult
     let single = doubles::remove_doubles(before).0;
     let part = Surface::new(flipped::orient(&single, &mut control.sub(0.0, 0.05))?.0);
     control.check()?;
-    let result = Surface::new(after.clone());
+    // Of copies one counts, before and after.
+    let (once, kept, _) = doubles::remove_doubles(after);
+    let result = Surface::new(once);
     control.progress(0.1);
 
     let mut codes = vec![0u32; after.triangle_count()];
@@ -139,7 +141,7 @@ pub fn check(before: &Mesh, after: &Mesh, control: &mut Control) -> RepairResult
         })
     })?;
     for g in &gains {
-        codes[g.triangle as usize] = if g.kind == Kind::New { 1 } else { 2 };
+        codes[kept[g.triangle as usize] as usize] = if g.kind == Kind::New { 1 } else { 2 };
     }
     let losses = changed(&part, &result, &mut control.sub(0.5, 0.95), |p, n, _| {
         part.touches_air(p, n).then(|| {
@@ -151,14 +153,14 @@ pub fn check(before: &Mesh, after: &Mesh, control: &mut Control) -> RepairResult
         })
     })?;
     for l in losses.iter().filter(|l| l.kind == Kind::Lost) {
-        if let Some(c) = codes.get_mut(l.nearest as usize)
-            && *c == 0
+        if let Some(&t) = kept.get(l.nearest as usize)
+            && codes[t as usize] == 0
         {
-            *c = 3;
+            codes[t as usize] = 3;
         }
     }
 
-    let mut places = places_of(after, &gains);
+    let mut places = places_of(&result.mesh, &gains);
     places.extend(places_of(&part.mesh, &losses));
     places.sort_by(|a, b| {
         (b.kind.unexplained(), b.area)
@@ -172,12 +174,15 @@ pub fn check(before: &Mesh, after: &Mesh, control: &mut Control) -> RepairResult
             .map(|p| p.area)
             .sum()
     };
-    let (was, is) = (mesh::stats(&part.mesh), mesh::stats(after));
+    let (was, is) = (mesh::stats(&part.mesh), mesh::stats(&result.mesh));
     let (lost, new) = (total(Kind::Lost), total(Kind::New));
-    let loose = match is.shells {
+    let mut loose = match is.shells {
         0 | 1 => Vec::new(),
         _ => came_loose(&part, &result, &mut control.sub(0.95, 1.0))?,
     };
+    for l in &mut loose {
+        l.triangle = kept[l.triangle as usize];
+    }
     let hollow = filled_hollow(&single, &result, is.volume, control)?;
     let much = lost > MOST_SHARE * was.area
         || new > MOST_SHARE * is.area

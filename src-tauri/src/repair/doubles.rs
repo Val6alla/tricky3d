@@ -1,7 +1,13 @@
 //! Remove double triangles: delete triangles that repeat another triangle's three corners, in any
-//! order or orientation. The first of each group stays. With a selection, only selected copies go.
+//! order or orientation. The first of each group stays, but nothing of a wall between two solids that
+//! touch. With a selection, only selected copies go.
 
+use std::f64::consts::TAU;
+
+use super::arrangement::par_chunks;
+use super::exact::{add, corners, scale};
 use super::topology::{Edges, NONE, keep_triangles, side_ends};
+use super::winding::Views;
 use super::{Control, Origin, Outcome, RepairResult, silent};
 use crate::mesh::{Mesh, Welder, fmt_count};
 
@@ -9,22 +15,19 @@ use crate::mesh::{Mesh, Welder, fmt_count};
 const CHECK_EVERY: usize = 1 << 16;
 
 /// Deletes every triangle whose three corners repeat an earlier triangle's, in any order or
-/// orientation, so the first of each group stays. Corners are the same when their coordinates are
-/// equal, so copies with vertices of their own count too. With a selection only selected triangles
-/// go: a group with an unselected member keeps its unselected members and loses its selected ones,
-/// and a group selected throughout keeps its first. The remaining triangles keep their order, and
-/// vertices only removed triangles used are dropped.
+/// orientation, so the first of each group stays, or none (`kept_copies`). Corners are the same when
+/// their coordinates are equal, so copies with vertices of their own count too. With a selection only
+/// selected triangles go: a group with an unselected member keeps its unselected members and loses its
+/// selected ones, and a group selected throughout is treated as without a selection. The remaining
+/// triangles keep their order, and vertices only removed triangles used are dropped.
 pub fn run(mesh: &Mesh, selection: &[u32], control: &mut Control) -> RepairResult<Outcome> {
     control.check()?;
     let mut first = first_copies(mesh, control)?;
     keep_closed_flaps(mesh, &mut first);
-    control.progress(0.8);
+    control.progress(0.5);
+    let kept = kept_copies(mesh, &first, &mut control.sub(0.5, 0.9))?;
     let keep: Vec<bool> = match selected_mask(mesh, selection) {
-        None => first
-            .iter()
-            .enumerate()
-            .map(|(t, &f)| f as usize == t)
-            .collect(),
+        None => kept,
         Some(selected) => {
             // Per group, at its first triangle: whether some member is not selected.
             let mut open = vec![false; first.len()];
@@ -40,7 +43,7 @@ pub fn run(mesh: &Mesh, selection: &[u32], control: &mut Control) -> RepairResul
                     if open[f as usize] {
                         !selected[t]
                     } else {
-                        f as usize == t
+                        kept[t]
                     }
                 })
                 .collect()
@@ -101,24 +104,67 @@ fn keep_closed_flaps(mesh: &Mesh, first: &mut [u32]) {
     }
 }
 
-/// The mesh without double triangles (first of each group kept, triangle order kept), its origin
-/// map, and how many went. Corners count as the same when their coordinates are equal.
+/// The mesh without double triangles (first of each group kept, or none as in `kept_copies`, triangle
+/// order kept), its origin map, and how many went. Corners count as the same when their coordinates
+/// are equal.
 pub fn remove_doubles(mesh: &Mesh) -> (Mesh, Vec<u32>, usize) {
     let count = mesh.triangle_count();
     // A silent control never cancels; if it did, nothing would count as a copy.
-    let first = silent(|control| first_copies(mesh, control))
-        .unwrap_or_else(|_| (0..count as u32).collect());
-    let keep: Vec<bool> = first
-        .iter()
-        .enumerate()
-        .map(|(t, &f)| f as usize == t)
-        .collect();
+    let keep = silent(|control| {
+        let first = first_copies(mesh, control)?;
+        kept_copies(mesh, &first, control)
+    })
+    .unwrap_or_else(|_| vec![true; count]);
     let removed = keep.iter().filter(|&&k| !k).count();
     if removed == 0 {
         return (mesh.clone(), (0..count as u32).collect(), 0);
     }
     let (out, origin) = keep_triangles(mesh, &keep);
     (out, origin, removed)
+}
+
+/// Whether each triangle stays: the first of its group, but none of a group that is a wall between two
+/// solids which touch there, as many facing one way as the other with material on both sides. One left
+/// over would be a one-sided wall inside the part. A sheet drawn on both sides has air on both sides,
+/// and a face of the part has it on one: these keep their first.
+fn kept_copies(mesh: &Mesh, first: &[u32], control: &mut Control) -> RepairResult<Vec<bool>> {
+    let mut keep: Vec<bool> = (first.iter().enumerate())
+        .map(|(t, &f)| f as usize == t)
+        .collect();
+    let tris = mesh.indices.as_chunks::<3>().0;
+    let same_way = |t: usize, f: usize| {
+        let [a, b] = [t, f].map(|t| tris[t].map(|v| mesh.vertex(v)));
+        (0..3).any(|k| (0..3).all(|i| a[i] == b[(i + k) % 3]))
+    };
+    // Per group, at its first triangle: how many more face its way than the other.
+    let mut net = vec![0i32; first.len()];
+    for (t, &f) in first.iter().enumerate() {
+        net[f as usize] += if same_way(t, f as usize) { 1 } else { -1 };
+    }
+    let even: Vec<usize> = (0..first.len())
+        .filter(|&t| keep[t] && net[t] == 0)
+        .collect();
+    if even.is_empty() {
+        return Ok(keep);
+    }
+    // These groups cancel out in every view, so the rest of the part is all there is to look at.
+    let rest = (first.iter().enumerate())
+        .filter(|&(_, &f)| net[f as usize] != 0)
+        .map(|(t, _)| corners(mesh, t as u32))
+        .collect();
+    let views = Views::new(rest);
+    let inside = par_chunks(even.len(), control, |i| {
+        let [a, b, c] = corners(mesh, even[i] as u32);
+        let view = views.from(scale(add(a, add(b, c)), 1.0 / 3.0));
+        // The rest is all round a wall (4π), to one side of a face (2π) and nowhere round a sheet in
+        // the air. Another body round the place adds 4π.
+        let halves = (view / TAU).round() as i32;
+        halves > 0 && halves % 2 == 0
+    })?;
+    for (&t, inside) in even.iter().zip(inside) {
+        keep[t] = !inside;
+    }
+    Ok(keep)
 }
 
 /// For each triangle, the first triangle over the same three corners: itself when no earlier one
