@@ -679,6 +679,19 @@ button.rp-expand:hover {
   white-space: nowrap;
 }
 
+/* In a narrow panel the names get a line of their own, above their buttons. */
+@container rp (max-width: 251px) {
+  .rp-picker,
+  .rp-add {
+    flex-wrap: wrap;
+  }
+
+  .rp-picker .clip-select,
+  .rp-add-pick {
+    flex: 1 0 100%;
+  }
+}
+
 .rp-problems {
   margin: 0;
   padding: 0 0 0 16px;

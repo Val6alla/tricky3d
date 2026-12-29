@@ -10,7 +10,7 @@ Download tricky3D from the [Releases page](https://github.com/Val6alla/tricky3d/
 | Windows 10 or 11 | `tricky3D_<version>_x64-setup.exe` |
 | Linux | `tricky3D_<version>_amd64.AppImage`, or `tricky3D_<version>_amd64.deb` on Debian and Ubuntu |
 
-`<version>` is the version number, for example `0.2.0`.
+`<version>` is the version number, for example `0.3.0`.
 
 ## Mac
 
