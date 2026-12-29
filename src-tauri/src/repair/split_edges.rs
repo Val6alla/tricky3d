@@ -130,53 +130,8 @@ pub fn split_non_manifold(
     let edges = Edges::new(mesh);
     control.progress(0.3);
     control.check()?;
-    let mut glue: Vec<u32> = (0..mesh.indices.len() as u32).collect();
-    let mut many = Vec::new();
-    for e in 0..edges.len() as u32 {
-        match *edges.sides(e) {
-            [_] => {}
-            [s, r] => {
-                glue[s as usize] = r;
-                glue[r as usize] = s;
-            }
-            _ => many.push(e),
-        }
-    }
-    let mut fins = Vec::new();
-    for (n, &e) in many.iter().enumerate() {
-        if n % 4096 == 0 {
-            control.check()?;
-        }
-        pair_sides(mesh, &edges, e, None, false, &mut glue, &mut fins);
-    }
-    control.progress(0.4);
-    let (mut vertex_of, mut copies) = split_fans(mesh, &glue, None, control)?;
-    let mut crowded = crowded_edges(&edges, &many, &vertex_of);
-    if !crowded.is_empty() {
-        control.check()?;
-        let solid = solids(mesh, &edges, &glue, &crowded);
-        for (round, void) in [false, true].into_iter().enumerate() {
-            for &e in &crowded {
-                for &s in edges.sides(e) {
-                    glue[s as usize] = s;
-                }
-            }
-            for &e in &crowded {
-                pair_sides(mesh, &edges, e, Some(&solid), void, &mut glue, &mut fins);
-            }
-            control.progress(0.5 + 0.1 * round as f64);
-            (vertex_of, copies) = split_fans(mesh, &glue, None, control)?;
-            // New pairs can join fans anywhere round their vertices, so every edge is checked.
-            crowded = crowded_edges(&edges, &many, &vertex_of);
-            if crowded.is_empty() {
-                break;
-            }
-        }
-        if unglue_crowded(&edges, &crowded, &vertex_of, &mut glue) {
-            control.progress(0.7);
-            (vertex_of, copies) = split_fans(mesh, &glue, None, control)?;
-        }
-    }
+    let many = non_manifold_edges(&edges);
+    let (_, vertex_of, copies) = pair_everywhere(mesh, &edges, &many, None, control)?;
     control.progress(0.9);
     if copies.is_empty() {
         return Ok(Outcome::unchanged(mesh, "No non-manifold edges to split."));
@@ -215,6 +170,87 @@ pub fn split_non_manifold(
         select: None,
         concerns: Vec::new(),
     })
+}
+
+/// The edges with more than two sides.
+fn non_manifold_edges(edges: &Edges) -> Vec<u32> {
+    (0..edges.len() as u32)
+        .filter(|&e| edges.degree(e) > 2)
+        .collect()
+}
+
+/// The side each side stays joined to when every non-manifold edge is split the way
+/// split_non_manifold does it (itself where it stays alone), or None without such edges.
+pub(super) fn paired_sides(mesh: &Mesh, edges: &Edges) -> Option<Vec<u32>> {
+    let many = non_manifold_edges(edges);
+    if many.is_empty() {
+        return None;
+    }
+    // Only the fans round the ends of these edges say which pairs hold.
+    let mut ends = vec![false; mesh.vertex_count()];
+    for &e in &many {
+        for v in edges.ends(e) {
+            ends[v as usize] = true;
+        }
+    }
+    // Only a cancel makes it fail, and nothing cancels this one.
+    super::silent(|c| pair_everywhere(mesh, edges, &many, Some(&ends), c))
+        .ok()
+        .map(|(glue, _, _)| glue)
+}
+
+/// The pairs of split_non_manifold, whose comment says how they are chosen: the side each side is
+/// glued to, then the vertex of each corner and the copied vertices (split_fans, which `only` is
+/// for: it must hold the ends of the edges in `many`).
+fn pair_everywhere(
+    mesh: &Mesh,
+    edges: &Edges,
+    many: &[u32],
+    only: Option<&[bool]>,
+    control: &mut Control,
+) -> RepairResult<(Vec<u32>, Vec<u32>, Vec<u32>)> {
+    let mut glue: Vec<u32> = (0..mesh.indices.len() as u32)
+        .map(|s| match edges.twin(s) {
+            NONE => s,
+            twin => twin,
+        })
+        .collect();
+    let mut fins = Vec::new();
+    for (n, &e) in many.iter().enumerate() {
+        if n % 4096 == 0 {
+            control.check()?;
+        }
+        pair_sides(mesh, edges, e, None, false, &mut glue, &mut fins);
+    }
+    control.progress(0.4);
+    let (mut vertex_of, mut copies) = split_fans(mesh, &glue, only, control)?;
+    let mut crowded = crowded_edges(edges, many, &vertex_of);
+    if !crowded.is_empty() {
+        control.check()?;
+        let solid = solids(mesh, edges, &glue, &crowded);
+        for (round, void) in [false, true].into_iter().enumerate() {
+            for &e in &crowded {
+                for &s in edges.sides(e) {
+                    glue[s as usize] = s;
+                }
+            }
+            for &e in &crowded {
+                pair_sides(mesh, edges, e, Some(&solid), void, &mut glue, &mut fins);
+            }
+            control.progress(0.5 + 0.1 * round as f64);
+            (vertex_of, copies) = split_fans(mesh, &glue, only, control)?;
+            // New pairs can join fans anywhere round their vertices, so every edge is checked.
+            crowded = crowded_edges(edges, many, &vertex_of);
+            if crowded.is_empty() {
+                break;
+            }
+        }
+        if unglue_crowded(edges, &crowded, &vertex_of, &mut glue) {
+            control.progress(0.7);
+            (vertex_of, copies) = split_fans(mesh, &glue, only, control)?;
+        }
+    }
+    Ok((glue, vertex_of, copies))
 }
 
 /// One side of a non-manifold edge, as pair_sides sorts them round the edge.
@@ -400,14 +436,26 @@ fn split_fans(
             control.check()?;
         }
         let (a, b) = side_ends(mesh, s);
+        // A vertex that stays whole needs no fans.
+        let (at_a, at_b) = match only {
+            Some(only) => (only[a as usize], only[b as usize]),
+            None => (true, true),
+        };
+        if !(at_a || at_b) {
+            continue;
+        }
         if a == b {
             join(&mut parent, s, next_corner(s));
             continue;
         }
         let g = glue[s as usize];
         if g != s {
-            join(&mut parent, s, corner_at(mesh, g, a));
-            join(&mut parent, next_corner(s), corner_at(mesh, g, b));
+            if at_a {
+                join(&mut parent, s, corner_at(mesh, g, a));
+            }
+            if at_b {
+                join(&mut parent, next_corner(s), corner_at(mesh, g, b));
+            }
         }
     }
     control.check()?;

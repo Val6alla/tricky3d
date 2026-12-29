@@ -40,6 +40,9 @@ const DIMMED_OPACITY = 0.25;
  */
 const DIMMED_ORDER = 20;
 
+/** How much of the selection colour is added to a selected part that shows the colours of its file. */
+const SELECTED_GLOW = 0.05;
+
 /** No-build zones: see-through red. */
 const ZONE_COLOR = "#d64541";
 
@@ -333,9 +336,11 @@ export function createPartsLayer(theme: VpTheme): PartsLayer {
     view.featureEdges = lines;
   }
 
-  // A part with its own triangle colours shows them as they are (white multiplies by 1), tinted when selected.
+  // A part with its own triangle colours shows them as they are (white multiplies by 1), selected or not: the
+  // selection colour would turn blue into black. Its glow, its brackets and its row in the tree show that it is selected.
   const colorOf = (part: Part) =>
-    state.look.colors.get(part.id) ?? (state.selection.has(part.id) ? state.theme.selected : showsColours(part) ? "#ffffff" : part.color);
+    state.look.colors.get(part.id) ?? (showsColours(part) ? "#ffffff" : state.selection.has(part.id) ? state.theme.selected : part.color);
+  const glows = (part: Part) => state.selection.has(part.id) && showsColours(part) && !state.look.colors.has(part.id);
   /** A part the mode does not draw in its own colours, while it dims the others. */
   const isDimmed = (part: Part) => state.look.dimOthers && !state.look.colors.has(part.id) && !state.look.keep?.has(part.id);
   const isSeeThrough = (part: Part) => part.transparent || !!part.zone || isDimmed(part);
@@ -393,7 +398,11 @@ export function createPartsLayer(theme: VpTheme): PartsLayer {
     const seeThrough = isSeeThrough(part);
     const opacity = dimmed ? DIMMED_OPACITY : TRANSPARENT_OPACITY;
     const fronts = [view.front, ...view.skins];
-    for (const f of fronts) f.material.color.set(color);
+    for (const f of fronts) {
+      f.material.color.set(color);
+      f.material.emissive.set(glows(part) ? state.theme.selected : "#000000");
+      f.material.emissiveIntensity = SELECTED_GLOW;
+    }
     view.wire.material.color.set(color);
     for (const f of fronts) setTransparent(f.material, seeThrough, opacity);
     setTransparent(view.wire.material, seeThrough, opacity);
@@ -580,7 +589,7 @@ const LIGHT = Float32Array.from({ length: 256 }, (_, i) => {
 });
 
 /** The mesh's triangles one by one, each corner coloured with its triangle's r, g, b bytes. */
-function paintedSurface(mesh: MeshData, colors: Uint8Array): BufferGeometry {
+export function paintedSurface(mesh: MeshData, colors: Uint8Array): BufferGeometry {
   const { positions, indices } = mesh;
   const corners = new Float32Array(indices.length * 3);
   const rgb = new Float32Array(indices.length * 3);
@@ -602,7 +611,7 @@ function paintedSurface(mesh: MeshData, colors: Uint8Array): BufferGeometry {
   return geometry;
 }
 
-function setVertexColors(material: MeshStandardMaterial, on: boolean) {
+export function setVertexColors(material: MeshStandardMaterial, on: boolean) {
   if (material.vertexColors === on) return;
   material.vertexColors = on;
   material.needsUpdate = true;

@@ -59,6 +59,7 @@ import {
   addPoint,
   addTriangle,
   batchRepair,
+  bridgeGap,
   closeHolesCurved,
   cutSurfaces,
   damageWarnings,
@@ -180,6 +181,8 @@ export interface Feature {
   submenu?: () => (Feature | "-")[];
   /** One sentence for the tooltip and status bar. */
   hint?: string;
+  /** What else people call it: Find a command searches these after the names. */
+  otherWords?: string;
   /** Display string, e.g. "Ctrl+Z". Shortcuts themselves are bound in src/keyboard.ts. */
   shortcut?: string;
   /** The group's caption, with an arrow that opens this menu, instead of a button (the Edit group). */
@@ -620,7 +623,7 @@ export const REPAIR_TOOLS: Record<SelectTool, Tool> = {
   },
 };
 
-/** The status bar's tool while Move nodes or Cut surfaces holds the viewport's clicks. */
+/** The status bar's tool while Move nodes, Cut surfaces or Bridge a gap holds the viewport's clicks. */
 export const EDIT_TOOLS: Record<EditTool, Tool> = {
   "move-nodes": {
     name: "Repair: Move nodes",
@@ -629,6 +632,10 @@ export const EDIT_TOOLS: Record<EditTool, Tool> = {
   cut: {
     name: "Repair: Cut surfaces",
     hint: `Click points on the surface; the line between them follows it. Execute cut in the panel cuts the surface open along it. ${ORBIT_HINT}`,
+  },
+  bridge: {
+    name: "Repair: Bridge a gap",
+    hint: `Click a lit open edge, then the one across the gap, to join them. Esc drops the first edge, then leaves the tool. ${ORBIT_HINT}`,
   },
 };
 
@@ -846,11 +853,11 @@ const COLLISIONS = cmd("Collision detection", OctagonAlert, openCollisions, COLL
 const INTERLOCK = cmd("Interlocking test", Link2, () => void interlockingTest(), "Test whether the selected parts (or all shown parts) can be lifted out upwards one after another without hitting each other.", MAIN);
 const LIFT_OUT = needs(1, cmd("Check Z-removability", ArrowUpFromLine, analysis("removability"), ANALYSIS_HINTS.removability, MAIN));
 
-const CUT = rebuilds(needs(1, cmd("Plane cut", Scissors, cut, "Cut the selected parts in two along a plane.", MAIN)));
+const CUT = rebuilds(needs(1, cmd("Plane cut", Scissors, cut, "Cut the selected parts in two along a plane.", { ...MAIN, otherWords: "pins groove joint split" })));
 const BOOLEAN = rebuilds(needs(2, cmd("Boolean", SquaresUnite, boolean, "Unite the selected parts, subtract some from the others, or keep what they share.", MAIN)));
-const SPLIT_SHELLS = rebuilds(needs(1, cmd("Split shells into parts", Split, splitShells, "Make each separate shell its own part.", MAIN)));
+const SPLIT_SHELLS = rebuilds(needs(1, cmd("Split shells into parts", Split, splitShells, "Make each separate shell its own part.", { ...MAIN, otherWords: "separate loose parts" })));
 const EXTRACT_SHELLS = needs(1, cmd("Extract shells manually", PackageOpen, () => void extractShellsByHand(), "Open repair with the Shell tool: pick the shells, then Extract parts.", MAIN));
-const MERGE = rebuilds(needs(2, cmd("Merge selected parts", Combine, mergeParts, "Put the selected parts into one part without changing the geometry.", MAIN)));
+const MERGE = rebuilds(needs(2, cmd("Merge selected parts", Combine, mergeParts, "Put the selected parts into one part without changing the geometry.", { ...MAIN, otherWords: "join combine" })));
 const MIRROR = needs(1, cmd("Mirror", ArrowLeftRight, openMirror, "Flip the selected parts across a plane in X, Y or Z.", MAIN));
 const INVERT = rebuilds(needs(1, cmd("Invert", ArrowDownUp, () => void invertParts("invert"), "Turn every triangle of the selected parts the other way.")));
 const INVERT_NEGATIVE = rebuilds(needs(1, cmd("Turn inside-out shells back", IterationCcw, () => void invertParts("invert-negative"), "Turn the closed shells of the selected parts whose volume is negative.")));
@@ -902,9 +909,10 @@ const SHOW_SELECTED = needs(1, cmd("Show selected parts", Eye, () => store().set
 const HIDE_SELECTED = needs(1, cmd("Hide selected parts", EyeOff, () => store().setPartsVisible(store().selection, false), "Hide the selected parts.", { shortcut: "Ctrl+H" }));
 const TRANSPARENT = needs(1, cmd("Make selected parts transparent", Blend, toggleSelectedTransparent, "See through the selected parts, or make them solid again."));
 const HIDE_UNSELECTED = cmd("Hide unselected parts", EyeOff, hideUnselected, "Hide every part that is not selected.");
-const HIGHLIGHT_TRIANGLES = cmd("Highlight triangles", Triangle, flipTriangles3d, "Draw the triangles' edges on the parts, or stop.", { shortcut: mod("G"), isActive: (s) => s.view.shading === "shaded-edges" });
+const HIGHLIGHT_TRIANGLES = cmd("Highlight triangles", Triangle, flipTriangles3d, "Draw the edges of the triangles (polygons) on the parts, or stop.", { otherWords: "polygons wireframe mesh edges", shortcut: mod("G"), isActive: (s) => s.view.shading === "shaded-edges" });
 // Cmd+M minimizes a window on macOS, so the shortcut is Control+M there too.
 const SHOW_TEXTURE = needs(1, cmd("Show texture and colour", Palette, toggleColours, "Draw the selected parts with the colours and pictures of their file, or in their part colour.", {
+  otherWords: "textures colors material picture",
   shortcut: "Ctrl+M",
   isActive: (s) => { const { ids, show } = nextShown(s.parts, s.selection); return ids.length > 0 && !show; },
   unavailable: (s) => (s.selection.length > 0 && nextShown(s.parts, s.selection).ids.length === 0 ? NO_COLOURS : null),
@@ -1198,7 +1206,7 @@ export const FEATURES: Feature[] = [
   ...group("modify", "Split and merge", [
     { id: "modify.cut-menu", label: "Cut", icon: Scissors, status: "ready", ...BIG, hint: "Cut the selected parts." },
     { id: "modify.cut", ...CUT, parent: "modify.cut-menu" },
-    { id: "modify.stencil-cut", label: "Free cut", icon: ScissorsLineDashed, status: "ready", run: openFreeCut, rebuilds: true, parent: "modify.cut-menu", outsideRepair: true, needs: 1, hint: "Draw a polygon, a rectangle or a circle in the view and cut the selected parts along it, straight through or to a depth." },
+    { id: "modify.stencil-cut", label: "Free cut", otherWords: "polygon cut lasso", icon: ScissorsLineDashed, status: "ready", run: openFreeCut, rebuilds: true, parent: "modify.cut-menu", outsideRepair: true, needs: 1, hint: "Draw a polygon, a rectangle or a circle in the view and cut the selected parts along it, straight through or to a depth." },
     { id: "modify.boolean", ...BOOLEAN, ...BIG },
     { id: "modify.edit-shells", label: "Edit shells", icon: Boxes, status: "ready", ...BIG, hint: "Split a part into its shells, or merge parts into one." },
     { id: "modify.split-shells", ...SPLIT_SHELLS, parent: "modify.edit-shells" },
@@ -1578,9 +1586,9 @@ export const FEATURES: Feature[] = [
     { id: "repair-ctx.offset", ...OFFSET, label: "Offset selection" },
   ]),
   ...group("repair-context", "Holes", [
-    { id: "repair-ctx.close-trivial", label: "Close trivial holes", icon: CircleSmall, status: "ready", run: repairAction("close_trivial_holes"), hint: "Fill holes bordered by 3 edges, or by 4 edges that are nearly flat." },
-    { id: "repair-ctx.close-defined", label: "Close defined holes", icon: CircleDashed, status: "ready", run: repairAction("close_defined_holes"), needsTriangles: true, hint: "Fill the holes that border the selected triangles." },
-    { id: "repair-ctx.close-all", label: "Close all holes", icon: CircleDot, status: "ready", run: repairAction("close_all_holes"), hint: "Fill every hole." },
+    { id: "repair-ctx.close-trivial", label: "Close trivial holes", otherWords: "fill", icon: CircleSmall, status: "ready", run: repairAction("close_trivial_holes"), hint: "Fill holes bordered by 3 edges, or by 4 edges that are nearly flat." },
+    { id: "repair-ctx.close-defined", label: "Close defined holes", otherWords: "fill", icon: CircleDashed, status: "ready", run: repairAction("close_defined_holes"), needsTriangles: true, hint: "Fill the holes that border the selected triangles." },
+    { id: "repair-ctx.close-all", label: "Close all holes", otherWords: "fill", icon: CircleDot, status: "ready", run: repairAction("close_all_holes"), hint: "Fill every hole." },
     { id: "repair-ctx.stitch", label: "Stitch triangles", icon: Link, status: "ready", run: repairAction("stitch_triangles"), hint: "Join open edges that lie within 0.010 mm, closing gaps and cracks." },
   ]),
   ...group("repair-context", "Clean up", [
@@ -1608,11 +1616,11 @@ export const FEATURES: Feature[] = [
   ...group("repair-context", "tricky3D", [{ id: "repair-ctx.more", label: "More repairs", icon: Wrench, status: "ready", hint: "Repair tools tricky3D has besides the usual ones." }]),
   ...group("repair-context", "Fill", moreRepairs([
     { id: "repair-ctx.fill-cavities", label: "Fill cavities", icon: Droplet, status: "ready", run: repairAction("fill_cavities"), hint: "Fill the closed hollows inside the part." },
-    { id: "repair-ctx.close-curved", label: "Close holes along the curvature", icon: Spline, status: "ready", run: () => void closeHolesCurved(), hint: "Fill the holes with patches that carry on the curve of the surface round them, flat holes too.", needs: 1 },
+    { id: "repair-ctx.close-curved", label: "Close holes along the curvature", otherWords: "fill", icon: Spline, status: "ready", run: () => void closeHolesCurved(), hint: "Fill the holes with patches that carry on the curve of the surface round them, flat holes too.", needs: 1 },
     { id: "repair-ctx.fill-three-edge", label: "Fill three-edge holes", icon: TriangleRight, status: "ready", run: () => void addTriangle(), hint: "Fill each hole bordered by three edges with one triangle; with none, close the trivial holes.", needs: 1 },
     { id: "repair-ctx.grow-band", label: "Grow a band from a hole edge", icon: CircleFadingPlus, status: "ready", run: () => void offsetHoleEdge(), hint: "Add a band of triangles along an open edge.", needs: 1 },
     { id: "repair-ctx.offset-holes", ...OFFSET_HOLES, label: "Offset hole edges…" },
-    { id: "repair-ctx.bridge-gap", ...soon("Bridge a gap", Bridge) },
+    { id: "repair-ctx.bridge-gap", label: "Bridge a gap", icon: Bridge, status: "ready", run: () => void bridgeGap(), repairActive: editIs("bridge"), hint: "Click two open edges that face each other to join them with a strip of triangles.", needs: 1 },
   ])),
   ...group("repair-context", "Points and shells", moreRepairs([
     { id: "repair-ctx.select-criteria", label: "Select damaged triangles", icon: ListFilter, status: "ready", run: () => void selectByCriteria(), hint: "Select every damaged triangle.", needs: 1 },

@@ -107,7 +107,8 @@ export const badPicturesText = (bad: ReadonlySet<PictureFile>): string =>
 // ---------------------------------------------------------------------------------------------
 // Colours
 
-const hex = (color: string): [number, number, number] => {
+/** The r, g, b bytes of a colour such as "#a9b1bc". */
+export const hexBytes = (color: string): [number, number, number] => {
   const n = parseInt(color.slice(1), 16);
   return Number.isNaN(n) ? [169, 177, 188] : [n >> 16, (n >> 8) & 255, n & 255];
 };
@@ -124,7 +125,7 @@ export function flatColours(part: Pick<Painted, "colors" | "paint" | "color" | "
   const key = colors ?? part.color;
   const hit = flat.get(paint);
   if (hit?.key === key) return hit.colors;
-  const base = hex(part.color);
+  const base = hexBytes(part.color);
   const out = colors ? new Uint8Array(colors) : new Uint8Array(paint.picture.length * 3);
   paint.picture.forEach((k, t) => {
     const pixels = k === NO_PICTURE ? undefined : decoded.get(paint.pictures[k])?.pixels;

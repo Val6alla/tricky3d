@@ -6,6 +6,7 @@ import { hideLoose, keptWhileShown, shownLoose } from "./loose/pieces";
 import { IS_MAC, blockedReason, featureById, runFeature } from "./features";
 import { isMenuOpen } from "./menus/Menu";
 import { dropPending } from "./measure/session";
+import { bridgeEscape, isBridging } from "./repair/bridge";
 import { isRepairing } from "./repair/session";
 import type { Axis } from "./matrix";
 import { useStore, type GizmoMode, type Vec3 } from "./store";
@@ -266,6 +267,12 @@ function onKeyDown(e: KeyboardEvent) {
       selectHole(null);
       return;
     }
+  }
+  // Bridge a gap: Esc drops the edge picked first, then leaves the tool.
+  if (e.key === "Escape" && !isTextEntry(e.target) && isBridging()) {
+    e.preventDefault();
+    bridgeEscape();
+    return;
   }
   const action = shortcutFor(e, IS_MAC, isRepairing());
   if (!action || controlKeepsKey(e, action)) return;

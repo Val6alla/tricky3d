@@ -10,15 +10,15 @@ use std::time::Instant;
 
 use common::*;
 use serde_json::{Map, Value, json};
-use tricky3d_lib::bundle::{OutMesh, decode, encode};
+use tricky3d_lib::bundle::{Bundle, OutMesh, decode, encode};
 use tricky3d_lib::formats::{ExportFormat, NamedMesh, import_file, write_export};
-use tricky3d_lib::jobs;
+use tricky3d_lib::jobs::{self, RepairJobs};
 use tricky3d_lib::mesh::{IDENTITY, Matrix, Mesh, Welder, analyze, bake, bounds, make_box, stats};
-use tricky3d_lib::ops::cut::{CutPieces, Plane, cut};
+use tricky3d_lib::ops::cut::{CutPieces, Plane, cut, cut_with};
 use tricky3d_lib::ops::shells::split_shells;
 use tricky3d_lib::ops::{concat, translate};
 use tricky3d_lib::progress::Progress;
-use tricky3d_lib::repair::{defaults, shape, silent};
+use tricky3d_lib::repair::{Control, RepairError, defaults, shape, silent};
 
 // ---------------------------------------------------------------------------------------------
 // Fixtures
@@ -283,6 +283,7 @@ fn assert_measured(out: &Out) {
 
 fn cut_meta(normal: [f64; 3], offset: f64, cap: bool, gap: f64) -> Map<String, Value> {
     let mut meta = Map::new();
+    meta.insert("job".into(), json!(1));
     meta.insert("normal".into(), json!(normal));
     meta.insert("offset".into(), json!(offset));
     meta.insert("cap".into(), json!(cap));
@@ -290,12 +291,15 @@ fn cut_meta(normal: [f64; 3], offset: f64, cap: bool, gap: f64) -> Map<String, V
     meta
 }
 
+fn cut_job(bundle: Bundle) -> Result<Vec<u8>, String> {
+    jobs::cut_meshes(bundle, &RepairJobs::default(), &mut |_| {})
+}
+
 fn run_cut(
     parts: &[(&str, &Mesh, Matrix)],
     meta: Map<String, Value>,
 ) -> (Map<String, Value>, Vec<Out>) {
-    let bytes =
-        jobs::cut_meshes(decode(&request(meta, parts)).unwrap()).unwrap_or_else(|e| panic!("{e}"));
+    let bytes = cut_job(decode(&request(meta, parts)).unwrap()).unwrap_or_else(|e| panic!("{e}"));
     let (meta, outs) = read(&bytes);
     outs.iter().for_each(assert_measured);
     (meta, outs)
@@ -1312,11 +1316,61 @@ fn cut_shifted_and_rotated_parts_in_world_space() {
     }
 }
 
+/// The window's plane cut: progress only goes up, and Cancel leaves no answer, whether it comes
+/// before the run, at any step of it, or not at all.
+#[test]
+fn cut_reports_progress_and_can_be_cancelled() {
+    let ball = icosphere(5, 20.0);
+    let parts = [("A", &ball, IDENTITY), ("B", &ball, IDENTITY)];
+    let body = || decode(&request(cut_meta([0.3, 0.1, 1.0], 1.0, true, 0.0), &parts)).unwrap();
+    let jobs = RepairJobs::default();
+    let mut seen = Vec::new();
+    let answer = jobs::cut_meshes(body(), &jobs, &mut |p| {
+        assert_eq!(p.job, 1);
+        seen.push(p.fraction);
+    });
+    assert_eq!(read(&answer.unwrap()).1.len(), 4);
+    assert!(!seen.is_empty() && seen.is_sorted(), "{seen:?}");
+    assert!(jobs.is_idle());
+
+    let early = RepairJobs::default();
+    early.cancel(1);
+    let stopped = jobs::cut_meshes(body(), &early, &mut |_| panic!("already cancelled"));
+    assert_eq!(stopped.unwrap_err(), jobs::CANCELLED);
+
+    let jobs = RepairJobs::default();
+    let stopped = jobs::cut_meshes(body(), &jobs, &mut |p| jobs.cancel(p.job));
+    assert_eq!(stopped.unwrap_err(), jobs::CANCELLED);
+    assert!(jobs.is_idle());
+}
+
+/// Cancel stops the cut itself, between two batches of triangles and between two filled outlines.
+#[test]
+fn a_cancelled_cut_stops_where_it_is() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let ball = icosphere(6, 20.0);
+    for stop_at in [0.1, 0.3, 0.6, 0.7, 0.8] {
+        let cancel = AtomicBool::new(false);
+        let mut last = 0.0;
+        let mut control = Control::new(&cancel, |f| {
+            last = f;
+            cancel.store(f >= stop_at, Ordering::Relaxed);
+        });
+        let stopped = cut_with(&ball, &plane([0.0, 0.0, 1.0], 1.0), true, &mut control);
+        assert_eq!(stopped.unwrap_err(), RepairError::Cancelled);
+        drop(control);
+        assert!(
+            last < stop_at + 0.25,
+            "stopped at {last}, asked at {stop_at}"
+        );
+    }
+}
+
 #[test]
 fn cut_settings_are_checked() {
     let parts = import("cube_20mm.stl", false);
     let bad = |meta: Map<String, Value>| {
-        jobs::cut_meshes(decode(&request(meta, &plain(&parts))).unwrap()).unwrap_err()
+        cut_job(decode(&request(meta, &plain(&parts))).unwrap()).unwrap_err()
     };
     let want = "Could not cut the part: the cut settings are not valid.";
     assert_eq!(bad(cut_meta([0.0, 0.0, 0.0], 1.0, true, 0.0)), want);
@@ -1333,7 +1387,7 @@ fn cut_settings_are_checked() {
     // The gap may be left out.
     let mut meta = cut_meta([0.0, 0.0, 1.0], 10.0, true, 0.0);
     meta.remove("gap");
-    assert!(jobs::cut_meshes(decode(&request(meta, &plain(&parts))).unwrap()).is_ok());
+    assert!(cut_job(decode(&request(meta, &plain(&parts))).unwrap()).is_ok());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1397,7 +1451,7 @@ fn damaged_parts_are_refused_with_their_name() {
         format!("Could not merge the parts: {reason}.")
     );
     assert_eq!(
-        jobs::cut_meshes(body()).unwrap_err(),
+        cut_job(body()).unwrap_err(),
         format!("Could not cut the part: {reason}.")
     );
     assert_eq!(
@@ -1529,7 +1583,7 @@ fn big_mesh_timings() {
     let two = [("A", &big, IDENTITY), ("B", &other, IDENTITY)];
     time("job cut_meshes 1M (with analyze + encode)", &mut || {
         let meta = cut_meta([0.3, 0.1, 1.0], 20.0, true, 0.0);
-        jobs::cut_meshes(decode(&request(meta, &request_parts)).unwrap()).unwrap();
+        cut_job(decode(&request(meta, &request_parts)).unwrap()).unwrap();
     });
     time("job merge_meshes 2 x 1M", &mut || {
         jobs::merge_meshes(decode(&request(Map::new(), &two)).unwrap()).unwrap();

@@ -63,6 +63,10 @@ pub fn read_beside(
             object.add(&m.mesh, &materials);
         }
     }
+    if folder.is_some() && raw.iter().all(Raw::is_plain) && names_materials_only(&text) {
+        warnings.push(NO_LIBRARY.into());
+    }
+
     let object_count = raw.iter().map(|r| r.objects).sum();
     let count = raw.len();
     let mut objects = Vec::with_capacity(count);
@@ -81,6 +85,22 @@ pub fn read_beside(
         pictures: materials.pictures.into_iter().map(Found::Named).collect(),
         ..Loaded::default()
     })
+}
+
+const NO_LIBRARY: &str = "The file names materials but no .mtl file with their colours, so the part came in without them.";
+
+/// Whether the file gives its faces materials (`usemtl`) and never says where they are (`mtllib`).
+fn names_materials_only(text: &str) -> bool {
+    let mut named = false;
+    for line in text.lines() {
+        let mut words = line.split_whitespace();
+        match (words.next(), words.next()) {
+            (Some("mtllib"), Some(_)) => return false,
+            (Some("usemtl"), Some(_)) => named = true,
+            _ => {}
+        }
+    }
+    named
 }
 
 /// What the .mtl files give.
@@ -197,8 +217,13 @@ impl Raw {
         }
     }
 
+    /// Whether the file gives none of its triangles a colour.
+    fn is_plain(&self) -> bool {
+        self.colors.iter().all(Option::is_none)
+    }
+
     fn object(self, materials: &Materials) -> Result<Object, String> {
-        let (color, colors) = if self.colors.iter().all(Option::is_none) {
+        let (color, colors) = if self.is_plain() {
             (None, None)
         } else {
             settle(

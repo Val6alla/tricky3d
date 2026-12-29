@@ -40,12 +40,14 @@ You can also watch the running app from outside and list its connections while y
 | Clip planes along X, Y, Z or any direction | Ready |
 | Information panel: size, volume, area, triangles, shells, open edges | Ready |
 | Split shells into parts, merge parts, cut parts along a plane with or without closing the cut, with pins and holes that fit with the clearance you set | Ready |
+| Groove joints for a plane cut: a straight ridge and a matching groove along the walls, so long pieces line up and do not turn | Ready |
 | Free cut: along a polygon, rectangle or circle drawn in the view, straight through or to a depth | Ready |
 | Boolean union, difference and intersection, with a preview | Ready |
 | Undo and redo, copy and paste | Ready |
 | Repair: status and damage warnings, close holes, stitch open edges, fix flipped triangles, remove self-intersections and degenerate triangles, wrap the part surface | Ready |
 | Repair scripts: Simple, Default and Extended repair, your own scripts, and `.repair` script files saved by Netfabb | Ready |
 | Triangle selection and editing: select by triangle, surface, shell, brush or criteria; delete and flip triangles; move points; cut the surface open along a drawn line | Ready |
+| Bridge a gap: click two open edges and a strip of triangles joins them | Ready |
 | Repair of many parts at once | Ready |
 | Part library: box, cylinder, sphere, torus, helix and 8 more solids, made to the sizes you type | Ready |
 | Platform statistics: a sortable table of every part, the platform's packing density, export to CSV | Ready |
@@ -62,7 +64,7 @@ You can also watch the running app from outside and list its connections while y
 | Level of detail: draw big parts with fewer triangles while tools, measures and exports use them all | Ready |
 | Colours and pictures from the file, shown or hidden, and kept in projects and in formats that store them | Ready |
 | Screenshots, PDF and web page reports | Ready |
-| Bridging a gap between two open edges, groove joints for cuts, printing a screenshot, gravity and true shape packing | Coming soon |
+| Printing a screenshot, gravity and true shape packing | Coming soon |
 | Supports, slicing and lattices | Coming soon |
 
 Buttons for features that aren't ready yet carry a "Soon" badge. To hide them, turn on **Hide unavailable features** in Settings › Settings….

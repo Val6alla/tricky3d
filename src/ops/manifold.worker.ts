@@ -51,8 +51,8 @@ function load(): Promise<ManifoldToplevel> {
 function run(wasm: ManifoldToplevel, request: WorkerRequest): BooleanOutcome | SplitOutcome {
   // World space first, with the same rounding as the Rust jobs (see bake.ts).
   const world = (p: WorkerPart) => bakeMesh(p.mesh, p.matrix);
-  if (request.op === "split") return splitMesh(wasm, world(request.part), request.plane, request.gap);
   const progress = (fraction: number, label: string) => scope.postMessage({ id: request.id, progress: { fraction, label } }, []);
+  if (request.op === "split") return splitMesh(wasm, world(request.part), request.plane, request.gap, progress);
   return booleanMeshes(wasm, request.kind, request.main.map(world), request.tool.map(world), request.noiseVolume, progress);
 }
 

@@ -1,6 +1,7 @@
 // Repair's edit tools drawn over the working copy: Cut surfaces' points as pink spheres (the current one larger and
 // deeper), its line along the surface in red (faded while a newer one is on its way from Rust), a thin straight line
-// where a piece of it found no way along the surface, and Move nodes' marker on the point under the pointer. The
+// where a piece of it found no way along the surface, Move nodes' marker on the point under the pointer, and Bridge a
+// gap's open edges in the hole colour, the one under the pointer and the one picked first thicker over them. The
 // spheres keep their size on screen (beforeRender), and everything honours the clip planes. Rust routes the line
 // (src/repair/cut/session.ts asks for it); this only draws what it sent.
 import { Color, DynamicDrawUsage, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Quaternion, SphereGeometry, Vector2, Vector3, type Plane } from "three";
@@ -8,6 +9,7 @@ import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import { pathStale, type CutState } from "../repair/cut/store";
+import type { BridgeState } from "../repair/bridge";
 import type { Vec3 } from "../store";
 import type { ViewCamera } from "./cameras";
 import { worldPerPixel } from "./gizmoMath";
@@ -22,6 +24,10 @@ const MARKER_RADIUS = 6;
 /** The cut line and the straight line over a gap, in CSS px. */
 const LINE_WIDTH = 3;
 const GAP_WIDTH = 1.5;
+/** Bridge a gap's open edges, the one under the pointer and the one picked first, in CSS px. */
+const OPEN_WIDTH = 3;
+const HOVER_WIDTH = 6;
+const PICKED_WIDTH = 7;
 /** The line's opacity while a newer one is on its way. */
 const STALE_OPACITY = 0.4;
 /** After the repair layer's highlights (its lines end at 9). */
@@ -30,6 +36,8 @@ const ORDER = { line: 10, spheres: 11 };
 export interface ToolLayer extends SceneLayer {
   /** Draws the cut points and line of `cut`, or nothing for null (the cutting mode is off). */
   syncCut(cut: CutState | null): void;
+  /** Draws Bridge a gap's open edges, or nothing for null (the tool is off). */
+  syncBridge(bridge: BridgeState | null): void;
   /** Move nodes' marker on a point, or hidden for null. */
   setMarker(at: Vec3 | null): void;
   /** Sizes the spheres for the frame about to be drawn (`height`: the view's height in CSS px). */
@@ -42,6 +50,15 @@ export function polylineSegments(points: Float32Array): Float32Array {
   const out = new Float32Array(Math.max(0, n - 1) * 6);
   for (let i = 0; i + 1 < n; i++) {
     out.set(points.subarray(i * 3, i * 3 + 6), i * 6);
+  }
+  return out;
+}
+
+/** The segments (x, y, z, x, y, z each) of the vertex pairs in `edges`. */
+export function edgeSegments(positions: Float32Array, edges: ArrayLike<number>): Float32Array {
+  const out = new Float32Array(edges.length * 3);
+  for (let i = 0; i < edges.length; i++) {
+    for (let k = 0; k < 3; k++) out[i * 3 + k] = positions[edges[i] * 3 + k];
   }
   return out;
 }
@@ -83,8 +100,18 @@ export function createToolLayer(theme: VpTheme, parts: Pick<PartsLayer, "watchCl
   const gaps = thick("cut line gaps", GAP_WIDTH, theme.repairError);
   // The straight line over a gap runs through the part wherever its surface curves outwards: drawn over it.
   gaps.material.depthTest = false;
+  const open = thick("open edges", OPEN_WIDTH, theme.repairHole);
+  const hovered = thick("open edge under the pointer", HOVER_WIDTH, theme.repairHole);
+  const picked = thick("open edge picked first", PICKED_WIDTH, theme.cutLine);
+  // Only an edge that can be seen is ever hovered or picked; half of its line lies in the surface beside it.
+  for (const lines of [hovered, picked]) {
+    lines.material.depthTest = false;
+    lines.renderOrder = ORDER.spheres;
+  }
+  /** The list `open` was made from. */
+  let openOf: Uint32Array | null = null;
   for (const object of [spheres, marker]) object.raycast = () => {};
-  group.add(line, gaps, spheres, marker);
+  group.add(line, gaps, open, hovered, picked, spheres, marker);
 
   let colors = { point: new Color(theme.cutPoint), current: new Color(theme.cutCurrent) };
   /** Each sphere's centre and radius in px, for beforeRender. */
@@ -92,7 +119,7 @@ export function createToolLayer(theme: VpTheme, parts: Pick<PartsLayer, "watchCl
   let radii: number[] = [];
 
   const unwatchClipping = parts.watchClipping((planes: Plane[]) => {
-    for (const material of [pointMaterial, marker.material, line.material, gaps.material]) material.clippingPlanes = planes;
+    for (const { material } of [spheres, marker, line, gaps, open, hovered, picked]) material.clippingPlanes = planes;
   });
 
   function setSegments(lines: LineSegments2, segments: Float32Array | null) {
@@ -137,6 +164,9 @@ export function createToolLayer(theme: VpTheme, parts: Pick<PartsLayer, "watchCl
       colors = { point: new Color(t.cutPoint), current: new Color(t.cutCurrent) };
       line.material.color.set(t.cutLine);
       gaps.material.color.set(t.repairError);
+      open.material.color.set(t.repairHole);
+      hovered.material.color.set(t.repairHole);
+      picked.material.color.set(t.cutLine);
       marker.material.color.set(t.node);
     },
 
@@ -174,6 +204,17 @@ export function createToolLayer(theme: VpTheme, parts: Pick<PartsLayer, "watchCl
       setSegments(gaps, broken.length ? Float32Array.from(broken) : null);
     },
 
+    syncBridge(bridge) {
+      const { mesh = null, edges = null, first = -1, hover = -1 } = bridge ?? {};
+      if (edges !== openOf) {
+        openOf = edges;
+        setSegments(open, mesh && edges && edgeSegments(mesh.positions, edges));
+      }
+      const one = (i: number) => (mesh && edges && i >= 0 ? edgeSegments(mesh.positions, edges.subarray(i * 2, i * 2 + 2)) : null);
+      setSegments(hovered, hover === first ? null : one(hover));
+      setSegments(picked, one(first));
+    },
+
     setMarker(at) {
       markerAt = at;
       marker.visible = at !== null;
@@ -200,7 +241,7 @@ export function createToolLayer(theme: VpTheme, parts: Pick<PartsLayer, "watchCl
       ball.dispose();
       pointMaterial.dispose();
       marker.material.dispose();
-      for (const lines of [line, gaps]) {
+      for (const lines of [line, gaps, open, hovered, picked]) {
         lines.geometry.dispose();
         lines.material.dispose();
       }

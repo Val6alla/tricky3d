@@ -1,13 +1,14 @@
 // @ts-expect-error The app's tsconfig has no Node types; vitest runs this file in Node.
 import { readFileSync } from "node:fs";
-import { BufferAttribute, OrthographicCamera, PerspectiveCamera, ShaderLib, Vector3, type BufferGeometry, type Material, type Mesh, type Plane } from "three";
+import { BufferAttribute, OrthographicCamera, PerspectiveCamera, ShaderLib, Vector3, type BufferGeometry, type Material, type Mesh, type MeshStandardMaterial, type Plane } from "three";
 import type { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { describe, expect, it } from "vitest";
 import { makeBox } from "../mesh";
 import { buildEdgeAdjacency, triangleNormals } from "../repair/selection";
 import { DEFAULT_HIGHLIGHT, DEFAULT_VIEW, useRepair, type RepairState } from "../repair/store";
 import type { Highlights, RepairSession } from "../repair/types";
-import type { MeshData } from "../store";
+import { startColours } from "../repair/colours";
+import type { MeshData, Part } from "../store";
 import { createRepairLayer, edgesOfMask, sharpEdges, slimMask, trianglesOf, trianglesOfMask, vertexSpacing, wireIndex } from "./repairLayer";
 import type { VpTheme } from "./theme";
 
@@ -289,6 +290,39 @@ describe("createRepairLayer", () => {
     repair.sync(stateOf(session), "#a9b1bc", "shaded");
     expect(drawn("loose piece")).toBeNull();
     expect([front().transparent, front().opacity, front().depthWrite]).toEqual([false, 1, true]);
+  });
+
+  it("draws the working copy in its own colours while Show textures is on, under the highlights", () => {
+    const { repair, object, drawn } = layer();
+    const copy = { positions: BOX.positions.slice(), indices: BOX.indices.slice() };
+    const colors = new Uint8Array(36).fill(255);
+    startColours(copy, { colors, mesh: copy, color: "#a9b1bc" } as Part);
+    const selection = new Uint8Array(12);
+    selection[3] = 1;
+    const session = sessionOf(copy, { selection, selectedCount: 1 });
+    const textures = { view: { ...DEFAULT_VIEW, textures: true } };
+    const front = () => object("surface") as unknown as Mesh<BufferGeometry, MeshStandardMaterial>;
+    repair.sync(stateOf(session), "#a9b1bc", "shaded");
+    expect([front().material.vertexColors, front().material.color.getHexString()]).toEqual([false, "a9b1bc"]);
+    repair.sync(stateOf(session, textures), "#a9b1bc", "shaded");
+    expect([front().material.vertexColors, front().material.color.getHexString()]).toEqual([true, "ffffff"]);
+    expect(front().geometry.getAttribute("position").count).toBe(36);
+    expect(drawn("selected triangles")).toEqual(Array.from(copy.indices.subarray(9, 12)));
+    expect(repair.sync(stateOf(session, textures), "#a9b1bc", "shaded")).toBe(false);
+    // Hidden triangles are left out, and a dragged vertex takes the painted corners with it.
+    const hidden = new Uint8Array(12).fill(1, 0, 10);
+    repair.sync(stateOf({ ...session, hiddenTriangles: hidden }, textures), "#a9b1bc", "shaded");
+    expect(front().geometry.index!.count).toBe(6);
+    const corner = copy.indices.indexOf(5);
+    const at = () => Array.from(front().geometry.getAttribute("position").array.slice(corner * 3, corner * 3 + 3));
+    const before = at();
+    repair.previewVertex(5, [1, 2, 3]);
+    expect(at()).toEqual([1, 2, 3]);
+    repair.previewVertex(null, null);
+    expect(at()).toEqual(before);
+    repair.sync(stateOf(session), "#a9b1bc", "shaded");
+    expect(front().geometry.getAttribute("position").count).toBe(8);
+    expect(front().material.vertexColors).toBe(false);
   });
 
   it("draws the working copy with its wireframe, every overlay over the same position buffer", () => {

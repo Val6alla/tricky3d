@@ -11,6 +11,7 @@ use tricky3d_lib::formats::{ExportFormat, NamedMesh, import_file, write_export};
 use tricky3d_lib::jobs::{self, RepairJobs};
 use tricky3d_lib::mesh::{Mesh, bounds, make_box, stats};
 use tricky3d_lib::ops::concat;
+use tricky3d_lib::ops::solid::Solid;
 use tricky3d_lib::progress::Progress;
 
 /// `make_box` turned inside out: a cavity.
@@ -174,6 +175,71 @@ fn a_curved_hull_gets_pins_in_its_walls_or_says_there_are_none() {
             "{}",
             note(&b, 1)
         );
+    }
+}
+
+/// A hollow ship cut along X, along Y and at an angle, with a groove: closed pieces that lie where the ship did, only
+/// the clearance missing between them, and nowhere one in the other. The same with walls too thin says there is none.
+#[test]
+fn a_hollow_ship_gets_grooves_along_its_walls_or_says_there_are_none() {
+    let meshes = [hull(40, 48, 3.0), hull(40, 48, 0.5)];
+    let groove = json!({"width": 1.0, "height": 1.0, "clearance": 0.1, "wall": 0.4, "swap": false});
+    for normal in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.3, 0.2, 1.0]] {
+        let l = normal.iter().map(|x: &f64| x * x).sum::<f64>().sqrt();
+        let n = normal.map(|x| x / l);
+        for (i, mesh) in meshes.iter().enumerate() {
+            let place = [100.0 * i as f64 + 0.123, 7.0, 3.0];
+            let offset = (0..3).map(|k| n[k] * place[k]).sum::<f64>() + 0.013;
+            let tool = json!({"type": "groove", "normal": n, "offset": offset, "gap": 0.0, "groove": groove});
+            let b = run(tool, &meshes).unwrap();
+            let pieces = of(&b, i);
+            assert_eq!(pieces.len(), 2);
+            let missing = volume(mesh) - pieces.iter().map(|m| volume(m)).sum::<f64>();
+            let out = |m: &Mesh, way: f64| {
+                let heights = (m.positions.as_chunks::<3>().0.iter())
+                    .map(|p| way * ((0..3).map(|k| n[k] * f64::from(p[k])).sum::<f64>() - offset));
+                heights.fold(f64::NEG_INFINITY, f64::max)
+            };
+            if i == 1 {
+                assert!(missing.abs() < 0.05, "{missing}");
+                assert!(
+                    note(&b, i).starts_with("Cut without a groove"),
+                    "{}",
+                    note(&b, i)
+                );
+                continue;
+            }
+            assert_eq!(note(&b, i), "", "{normal:?}");
+            // The clearance round a ridge of 3 mm or more, and round at most four of the ship's length.
+            let round = |long: f64| (long + 0.2) * 1.2 * 1.1 - long;
+            assert!(
+                missing > round(3.0) - 0.01 && missing < 4.0 * round(120.0),
+                "{normal:?}: {missing}"
+            );
+            // The ridge stands 1 mm out of the piece below, and the one above ends at the plane.
+            assert_close(out(pieces[0], 1.0), 1.0, 1e-4, "ridge");
+            assert_close(out(pieces[1], -1.0), 0.0, 1e-4, "groove");
+            let [below, above] = [pieces[0], pieces[1]].map(Solid::new);
+            let (lo, hi) = (bounds(pieces[0]).unwrap(), bounds(pieces[1]).unwrap());
+            let mut both = 0;
+            for a in 0..60 {
+                for c in 0..60 {
+                    let mut p = [0, 1, 2].map(|k| {
+                        let (from, to) =
+                            (lo[0][k].min(hi[0][k]) as f64, lo[1][k].max(hi[1][k]) as f64);
+                        from + (to - from)
+                            * (((a * 60 + c) as f64 * [0.754877, 0.569840, 0.438579][k]) % 1.0)
+                    });
+                    // Onto the plane, then up into the ridge's height.
+                    let h = (0..3).map(|k| n[k] * p[k]).sum::<f64>() - offset;
+                    let up = 0.05 + 0.9 * (a as f64 / 60.0);
+                    p = [0, 1, 2].map(|k| p[k] + n[k] * (up - h));
+                    both += usize::from(below.inside(p) && above.inside(p));
+                }
+            }
+            assert_eq!(both, 0, "{normal:?}");
+            survives_stl(&pieces, "groove-stl");
+        }
     }
 }
 

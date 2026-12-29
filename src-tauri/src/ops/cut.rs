@@ -21,6 +21,7 @@ use std::iter::once;
 
 use super::compact;
 use crate::mesh::{Mesh, MeshStats, cross, dot, sub, volume_and_area};
+use crate::repair::{Control, RepairResult, silent};
 
 /// The plane dot(normal, p) == offset.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -101,6 +102,19 @@ type IdSet<K> = HashSet<K, BuildHasherDefault<IdHasher>>;
 /// Cuts `mesh` (world space) by `plane`. With `cap`, each side's closed outline loops are filled
 /// so the cut leaves no hole there. Linear in the mesh size apart from filling the outline.
 pub fn cut(mesh: &Mesh, plane: &Plane, cap: bool) -> CutPieces {
+    silent(|control| cut_with(mesh, plane, cap, control)).expect("nothing cancels this cut")
+}
+
+/// Triangles sorted to a side between two looks at the control.
+const CHECK_EVERY: usize = 1 << 16;
+
+/// `cut` with progress and Cancel.
+pub fn cut_with(
+    mesh: &Mesh,
+    plane: &Plane,
+    cap: bool,
+    control: &mut Control,
+) -> RepairResult<CutPieces> {
     let count = mesh.vertex_count();
     // A vertex within a few f32 steps of the plane is on it. Deciding that once per vertex gives
     // every triangle around it the same answer, which is what keeps the pieces watertight.
@@ -138,7 +152,13 @@ pub fn cut(mesh: &Mesh, plane: &Plane, cap: bool) -> CutPieces {
             above.extend_from_slice(&t);
         }
     };
-    for t in mesh.indices.as_chunks::<3>().0 {
+    control.check()?;
+    control.progress(0.2);
+    for (n, t) in mesh.indices.as_chunks::<3>().0.iter().enumerate() {
+        if n % CHECK_EVERY == 0 {
+            control.check()?;
+            control.progress(0.2 + 0.4 * n as f64 / mesh.triangle_count() as f64);
+        }
         let c = t.map(|i| side[i as usize]);
         match (c.contains(&BELOW), c.contains(&ABOVE)) {
             (true, false) => put(BELOW, *t),
@@ -179,6 +199,8 @@ pub fn cut(mesh: &Mesh, plane: &Plane, cap: bool) -> CutPieces {
         }
     }
     let mut positions = crossings.positions;
+    control.check()?;
+    control.progress(0.6);
 
     let mut open_outline = false;
     let mut crowded = false;
@@ -189,13 +211,27 @@ pub fn cut(mesh: &Mesh, plane: &Plane, cap: bool) -> CutPieces {
         // A few f32 steps at the part's scale: an outline point this close to the straight line
         // between its neighbours is only rounding off that line (see `simplify`).
         let tol = 2.0 * f32::EPSILON as f64 * largest;
-        let below_cap = fill(&below_edges, &touching, &positions, basis, tol);
+        let below_cap = fill(
+            &below_edges,
+            &touching,
+            &positions,
+            basis,
+            tol,
+            &mut control.sub(0.7, 0.8),
+        )?;
         positions.extend(below_cap.points.iter().flatten());
         // A closed manifold has the same cut edges on both sides, so both can share one fill.
         let own_above_cap = if same_edges(&below_edges, &above_edges) {
             None
         } else {
-            let cap = fill(&above_edges, &touching, &positions, basis, tol);
+            let cap = fill(
+                &above_edges,
+                &touching,
+                &positions,
+                basis,
+                tol,
+                &mut control.sub(0.8, 0.9),
+            )?;
             positions.extend(cap.points.iter().flatten());
             Some(cap)
         };
@@ -209,13 +245,15 @@ pub fn cut(mesh: &Mesh, plane: &Plane, cap: bool) -> CutPieces {
             .any(|piece| !shared_edges(piece, on).is_subset(&before));
     }
 
+    control.progress(0.9);
+    control.check()?;
     let piece = |indices: Vec<u32>| (!indices.is_empty()).then(|| compact(&positions, indices));
-    CutPieces {
+    Ok(CutPieces {
         below: piece(below),
         above: piece(above),
         open_outline,
         crowded,
-    }
+    })
 }
 
 /// The edges in the plane (both ends on it) that three or more triangles share.
@@ -381,9 +419,10 @@ fn fill(
     positions: &[f32],
     (u, w): ([f64; 3], [f64; 3]),
     tol: f64,
-) -> Cap {
+    control: &mut Control,
+) -> RepairResult<Cap> {
     if edges.is_empty() {
-        return Cap::default();
+        return Ok(Cap::default());
     }
     let flat = |v: u32| {
         let i = v as usize * 3;
@@ -399,7 +438,11 @@ fn fill(
     // A loop with no area to fill keeps its edges uncapped.
     open |= rings.iter().any(Ring::degenerate);
     let mut cap = Cap::default();
-    for (n, (outer, holes)) in nest(&rings).into_iter().enumerate() {
+    let polygons = nest(&rings);
+    let count = polygons.len() as f64;
+    for (n, (outer, holes)) in polygons.into_iter().enumerate() {
+        control.check()?;
+        control.progress(n as f64 / count);
         let members: Vec<usize> = once(outer).chain(holes).collect();
         let tol = polygon_tol(&rings[outer], positions, tol);
         let (part, closed) = fill_polygon(
@@ -416,7 +459,7 @@ fn fill(
         cap.triangles.extend(part);
     }
     cap.open = open;
-    cap
+    Ok(cap)
 }
 
 /// The tolerance `simplify` may drop a polygon's points at: `tol` (a few f32 steps at the part's

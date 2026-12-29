@@ -24,11 +24,13 @@ use crate::mesh::{
 use crate::ops;
 use crate::progress::{Progress, Stage};
 use crate::project::{self, PartOut};
+use crate::repair::open_edges::open_sides;
 use crate::repair::scripts::{self, Imported, Script, Step, StoredScripts};
 use crate::repair::shape::{self, Shape};
 use crate::repair::status::{self, StatusDetail};
+use crate::repair::topology::Edges;
 use crate::repair::{
-    self, Action, ActionId, Control, RepairError, ScriptOutcome, defaults, shells,
+    self, Action, ActionId, Control, Origin, RepairError, ScriptOutcome, defaults, shells,
 };
 use crate::stats;
 
@@ -720,24 +722,38 @@ pub fn merge_meshes(bundle: Bundle) -> Result<Vec<u8>, String> {
     Ok(encode_results(&Map::new(), &[(Map::new(), merged)]))
 }
 
-/// `cut_meshes`: meta in {"normal": [x, y, z], "offset", "cap": bool, "gap": mm >= 0 (optional)};
+/// `cut_meshes`: meta in {"job", "normal": [x, y, z], "offset", "cap": bool, "gap": mm >= 0 (optional)};
 /// the plane is dot(normal, p) = offset, normalised here. Out meta {"openOutline": [bool per
 /// input], "sound": [bool per input: capped into two closed solids that together are the part,
 /// `ops::cut::sound`]}; meshes: for each input the plane crosses, its piece below the plane, then
 /// the piece above (moved gap mm along the normal), info {"source": i, "side": "below" | "above",
 /// "stats"} plus problem edges. An input with all of it on one side returns no pieces: it stays as
-/// it is.
-pub fn cut_meshes(bundle: Bundle) -> Result<Vec<u8>, String> {
+/// it is. Progress and Cancel as for `shape_run`.
+pub fn cut_meshes(
+    bundle: Bundle,
+    jobs: &RepairJobs,
+    emit: &mut dyn FnMut(&ShapeProgress),
+) -> Result<Vec<u8>, String> {
     const ACTION: &str = "Could not cut the part";
-    let (plane, cap, gap) = cut_settings(&bundle.meta)
-        .ok_or_else(|| format!("{ACTION}: the cut settings are not valid."))?;
+    let invalid = || format!("{ACTION}: the cut settings are not valid.");
+    let (plane, cap, gap) = cut_settings(&bundle.meta).ok_or_else(invalid)?;
+    let job = bundle
+        .meta
+        .get("job")
+        .and_then(Value::as_u64)
+        .ok_or_else(invalid)?;
     let meshes = world_meshes(bundle, ACTION, false)?;
+    let running = jobs.start(job);
+    let mut control = Control::new(running.cancel_flag(), solids::reporter(job, emit));
     let mut open = Vec::with_capacity(meshes.len());
     let mut sound = vec![false; meshes.len()];
     let mut results = Vec::new();
     let mut analyses = Vec::new();
     for (i, mesh) in meshes.iter().enumerate() {
-        let mut pieces = ops::cut::cut(mesh, &plane, cap);
+        let share = 1.0 / meshes.len() as f64;
+        let mut control = control.sub(i as f64 * share, (i + 1) as f64 * share);
+        let mut pieces =
+            ops::cut::cut_with(mesh, &plane, cap, &mut control.sub(0.0, 0.5)).map_err(run_error)?;
         open.push(pieces.open_outline);
         // A part the plane does not cross stays as it is, so its one side (the whole part) would
         // only be measured and sent back for nothing.
@@ -748,6 +764,8 @@ pub fn cut_meshes(bundle: Bundle) -> Result<Vec<u8>, String> {
             ops::translate(&mut above, plane.normal.map(|v| v * gap));
         }
         let measured = analyze_all([&below, &above].into_iter(), &mut Progress::silent());
+        control.check().map_err(run_error)?;
+        control.progress(0.9);
         sound[i] = cap && ops::cut::sound(mesh, &pieces, &measured[0].stats, &measured[1].stats);
         analyses.extend(measured);
         for (side, piece) in [("below", below), ("above", above)] {
@@ -759,7 +777,9 @@ pub fn cut_meshes(bundle: Bundle) -> Result<Vec<u8>, String> {
     let mut meta = Map::new();
     meta.insert("openOutline".into(), json!(open));
     meta.insert("sound".into(), json!(sound));
-    Ok(encode_measured(&meta, &results, &analyses))
+    let answer = encode_measured(&meta, &results, &analyses);
+    control.check().map_err(run_error)?;
+    Ok(answer)
 }
 
 /// The plane, cap flag and gap of a cut request; None when any of them is missing or unusable.
@@ -985,12 +1005,14 @@ struct RunRequest {
     with_status: bool,
     /// Compare the result's shape with the part's (`repair::shape`): for scripts and Wrap.
     check_shape: bool,
+    /// Send which triangle each triangle of the result came from, for a working copy with colours.
+    with_origin: bool,
     mesh: Mesh,
     selection: Vec<u32>,
 }
 
-/// Reads and checks a repair_run request: meta {job, label, actions, withStatus, checkShape}, one
-/// mesh with `extra.selection`. Every enabled step is parsed here, so a bad one fails the run before
+/// Reads and checks a repair_run request: meta {job, label, actions, withStatus, checkShape,
+/// withOrigin}, one mesh with `extra.selection`. Every enabled step is parsed here, so a bad one fails the run before
 /// anything runs.
 fn run_request(bundle: Bundle) -> Result<RunRequest, String> {
     let damaged =
@@ -1011,6 +1033,7 @@ fn run_request(bundle: Bundle) -> Result<RunRequest, String> {
     };
     let with_status = flag("withStatus")?;
     let check_shape = flag("checkShape")?;
+    let with_origin = flag("withOrigin")?;
     let list = match meta.get("actions") {
         None | Some(Value::Null) => &[][..],
         Some(Value::Array(list)) => list.as_slice(),
@@ -1069,6 +1092,7 @@ fn run_request(bundle: Bundle) -> Result<RunRequest, String> {
         actions,
         with_status,
         check_shape,
+        with_origin,
         mesh: input.mesh,
         selection,
     })
@@ -1103,6 +1127,7 @@ pub fn repair_run(
             selected: false,
             reports: Vec::new(),
             highlight: None,
+            origin: Origin::Same,
         }
     } else {
         let events = RefCell::new(ProgressEvents::new(request.job, &request.actions, emit));
@@ -1144,7 +1169,13 @@ pub fn repair_run(
         None
     };
     // The run stays registered until its answer is built, so a cancel still reaches it.
-    let answer = run_response(&outcome, detail.as_ref(), checked_shape.as_ref(), cancel);
+    let answer = run_response(
+        &outcome,
+        detail.as_ref(),
+        checked_shape.as_ref(),
+        request.with_origin,
+        cancel,
+    );
     drop(full_speed);
     drop(running);
     answer
@@ -1164,6 +1195,7 @@ fn run_response(
     outcome: &ScriptOutcome,
     detail: Option<&StatusDetail>,
     shape: Option<&Shape>,
+    with_origin: bool,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, String> {
     // Every warning of the run once, in order; the reports carry them per action too.
@@ -1218,6 +1250,12 @@ fn run_response(
     }
     if let Some(highlight) = &outcome.highlight {
         extra.push(("intersecting", BlobRef::U32(highlight)));
+    }
+    // Without it the triangles are the input's, in order.
+    if let Origin::Map(origin) = &outcome.origin
+        && with_origin
+    {
+        extra.push(("origin", BlobRef::U32(origin)));
     }
     Ok(bundle::encode_with_extra(&meta, &[out], &[extra]))
 }
@@ -2154,6 +2192,32 @@ pub fn repair_shells(bundle: Bundle) -> Result<Vec<u8>, String> {
         &meta,
         &[out],
         &[vec![("shellOf", BlobRef::U32(&shell_of))]],
+    ))
+}
+
+/// `repair_open_edges`: the open edges of one working copy, for Bridge a gap to pick from. Mesh 0 has
+/// empty arrays and `extra.openEdges`, two vertices per edge.
+pub fn repair_open_edges(bundle: Bundle) -> Result<Vec<u8>, String> {
+    const ACTION: &str = "Could not list the open edges";
+    let [input] = bundle.meshes.as_slice() else {
+        return Err(format!("{ACTION}: the request from the window is damaged."));
+    };
+    input
+        .mesh
+        .check()
+        .map_err(|reason| format!("{ACTION}: the working copy is damaged ({reason})."))?;
+    let sides = open_sides(&input.mesh, &Edges::new(&input.mesh), &[]);
+    let open: Vec<u32> = sides.iter().flat_map(|s| [s.a, s.b]).collect();
+    let out = OutMesh {
+        info: Map::new(),
+        positions: &[],
+        indices: &[],
+        edges: None,
+    };
+    Ok(bundle::encode_with_extra(
+        &Map::new(),
+        &[out],
+        &[vec![("openEdges", BlobRef::U32(&open))]],
     ))
 }
 

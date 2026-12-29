@@ -1,245 +1,127 @@
-//! Home › Repair › Bridge a gap: joins two open edges that face each other across a gap with two
-//! triangles. It moved here from the window (src/repair/edits.ts in PR #1) and picks the same two
-//! edges; where the window compared every pair of open edges, the nearest pairs are found here
-//! with a sweep, so a part with thousands of open edges does not stall.
-//!
-//! With no gap to bridge, it stitches open edges instead and, with a selection, closes the holes
-//! that border it, as the window's fallback did, all as one step.
+//! Repair › Bridge a gap: joins two open edges the user picked with a strip of two triangles, or
+//! with one triangle when the edges meet at a corner. The window lights the open edges up and
+//! sends the two that were clicked (src/repair/bridge.ts).
 
 use rayon::prelude::*;
 
-use super::defaults::STITCH;
-use super::exact::{P3, cross, dot, sub, vertex};
-use super::open_edges::{OpenSide, appended, facing, open_sides, triangle_normal};
+use super::edit::triangles;
+use super::exact::{P3, cross, dot, normal, sub, vertex};
+use super::open_edges::{OpenSide, appended, open_sides};
 use super::topology::Edges;
-use super::{Control, Outcome, RepairResult, compose_origin, holes, remap_selection, stitch};
+use super::{Control, Outcome, RepairError, RepairResult};
 use crate::mesh::Mesh;
 
-/// The nearest pairs whose bridge is checked against the mesh, nearest first; the first whose
-/// middle is not on the mesh is bridged.
-const CANDIDATES: usize = 8;
-/// Sides between cancel checks in the sweep.
-const CHECK_EVERY: usize = 1024;
+/// The two open edges to join, each by its two vertices, in either order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BridgePick {
+    pub first: [u32; 2],
+    pub second: [u32; 2],
+}
 
-/// Bridges the nearest two open sides that run opposite ways, share no corner and are not the two
-/// sides of a strip already joined by a triangle, unless the middle of the bridge lies on the mesh
-/// (they are two sides of one surface, not of a gap). Only the CANDIDATES nearest pairs are
-/// tried. With a selection, only open sides of selected triangles count. With no such pair:
-/// Stitch triangles (default values), then with a selection Close defined holes.
-pub fn run(mesh: &Mesh, selection: &[u32], control: &mut Control) -> RepairResult<Outcome> {
+const SAME_EDGE: &str = "That is the same edge twice. Pick two different open edges.";
+const AGAINST: &str = "The two edges run the same way, so a strip between them would be twisted. Pick two edges that face each other. If these do, one side is turned round: run Fix flipped triangles first.";
+const THERE: &str = "There is a triangle between these two edges already.";
+const NO_WIDTH: &str = "The two edges touch or lie on one line, so a triangle between them would have no area. Stitch triangles joins edges that touch.";
+const ON_SURFACE: &str = "The strip would lie on the surface that is there already: there is no gap between these edges.";
+const THIRD: &str =
+    "The strip would run along an edge that has two triangles already, and give it a third.";
+
+/// Joins the picked edges. The strip is added only when the edges face each other across a gap;
+/// otherwise nothing changes and the message says why. Fails when a picked edge is not open.
+pub fn run(mesh: &Mesh, pick: &BridgePick, control: &mut Control) -> RepairResult<Outcome> {
     control.check()?;
     let edges = Edges::new(mesh);
-    let sides = open_sides(mesh, &edges, selection);
+    control.progress(0.5);
+    control.check()?;
+    let sides = open_sides(mesh, &edges, &[]);
     drop(edges);
-    control.progress(0.1);
-    let found = gap(mesh, &sides, &mut control.sub(0.1, 0.5))?;
-    if let Some((e, f)) = found {
-        let hint = triangle_normal(mesh, e.triangle);
-        let at = |v: u32| vertex(mesh, v);
-        let mut out = mesh.clone();
-        // Each new triangle runs against the open side it covers, so that edge gets its second.
-        out.indices
-            .extend_from_slice(&facing(&at, [e.b, e.a, f.b], hint));
-        out.indices
-            .extend_from_slice(&facing(&at, [e.b, f.b, f.a], hint));
-        control.progress(1.0);
-        return Ok(appended(
-            mesh,
-            out,
-            "Bridged a gap with 2 triangles.".into(),
-        ));
-    }
-    let stitched = stitch::run(mesh, selection, &STITCH, &mut control.sub(0.5, 0.8))?;
-    let mut message = format!("No gap to bridge. {}", stitched.message);
-    let mut out = Outcome {
-        message: String::new(),
-        ..stitched
+    let side = |[u, v]: [u32; 2]| {
+        sides
+            .iter()
+            .copied()
+            .find(|s| (s.a, s.b) == (u, v) || (s.a, s.b) == (v, u))
+            .ok_or_else(|| {
+                RepairError::Failed("One of the two edges is not open any more. Pick again.".into())
+            })
     };
-    if !selection.is_empty() {
-        let after = if out.changed {
-            remap_selection(selection, &out.origin, out.mesh.triangle_count())
-        } else {
-            selection.to_vec()
-        };
-        let closed = holes::close_defined(&out.mesh, &after, &mut control.sub(0.8, 1.0))?;
-        message = format!("{message} {}", closed.message);
-        let offset = out.warnings.len();
-        out.warnings.extend(closed.warnings);
-        out.concerns
-            .extend(closed.concerns.into_iter().map(|(w, c)| (w + offset, c)));
-        if closed.changed {
-            out.origin = compose_origin(&out.origin, &closed.origin);
-            out.mesh = closed.mesh;
-            out.changed = true;
-        }
-    }
-    out.message = message;
-    Ok(out)
-}
-
-/// The two open sides to bridge, if any (see `run`).
-fn gap(
-    mesh: &Mesh,
-    sides: &[OpenSide],
-    control: &mut Control,
-) -> RepairResult<Option<(OpenSide, OpenSide)>> {
-    let mids: Vec<P3> = sides
-        .iter()
-        .map(|s| {
-            let (a, b) = (mesh.vertex(s.a), mesh.vertex(s.b));
-            [0, 1, 2].map(|k| (a[k] as f64 + b[k] as f64) / 2.0)
-        })
-        .collect();
-    let runs: Vec<P3> = sides
-        .iter()
-        .map(|s| sub(vertex(mesh, s.b), vertex(mesh, s.a)))
-        .collect();
-    let star = Star::new(mesh);
-    let nearest = nearest_pairs(sides, &mids, &runs, &star, control)?;
+    let (e, f) = (side(pick.first)?, side(pick.second)?);
     control.progress(0.8);
-    for (_, i, j) in nearest {
-        control.check()?;
-        let (e, f) = (sides[i], sides[j]);
-        let corners = [e.a, e.b, f.a, f.b].map(|v| mesh.vertex(v));
-        let middle: P3 = [0, 1, 2].map(|k| {
-            (corners[0][k] as f64
-                + corners[1][k] as f64
-                + corners[2][k] as f64
-                + corners[3][k] as f64)
-                / 4.0
-        });
-        let on_mesh = (0..mesh.triangle_count() as u32)
-            .into_par_iter()
-            .any(|t| on_triangle(mesh, t, middle));
-        if !on_mesh {
-            return Ok(Some((e, f)));
+    control.check()?;
+    match strip(mesh, e, f) {
+        Err(why) => Ok(Outcome::unchanged(mesh, why)),
+        Ok(added) => {
+            let mut out = mesh.clone();
+            out.indices.extend(added.iter().flatten());
+            control.progress(1.0);
+            let message = format!("Joined the two edges with {}.", triangles(added.len()));
+            Ok(appended(mesh, out, message))
         }
     }
-    Ok(None)
 }
 
-/// The CANDIDATES best pairs (i < j) by (squared distance between the sides' midpoints, i, j),
-/// among pairs that share no corner, run opposite ways and are not already joined by a triangle,
-/// best first: the order a stable sort of every pair by distance gives.
-///
-/// Sweep along the axis the midpoints spread most along: sorted by that coordinate, each side is
-/// paired with the ones after it until their distance along the axis alone exceeds the worst
-/// pair kept. A squared distance is never below the square of one of its terms (each term is
-/// rounded up or down as a sum of non-negative numbers is), so no better pair is skipped.
-fn nearest_pairs(
-    sides: &[OpenSide],
-    mids: &[P3],
-    runs: &[P3],
-    star: &Star,
-    control: &mut Control,
-) -> RepairResult<Vec<(f64, usize, usize)>> {
-    let mut best: Vec<(f64, usize, usize)> = Vec::with_capacity(CANDIDATES + 1);
-    if sides.len() < 2 {
-        return Ok(best);
+/// The triangles between two open sides, or why there are none. Each runs against the open side
+/// it covers, so that edge gets its second triangle and both face the same way.
+fn strip(mesh: &Mesh, e: OpenSide, f: OpenSide) -> Result<Vec<[u32; 3]>, &'static str> {
+    if e == f {
+        return Err(SAME_EDGE);
     }
-    let spread = |k: usize| {
-        let (lo, hi) = mids
-            .iter()
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), m| {
-                (lo.min(m[k]), hi.max(m[k]))
-            });
-        hi - lo
+    let at = |v: u32| vertex(mesh, v);
+    // Edges that meet at a corner need one triangle; there one edge must go on where the other
+    // ends, whatever the angle.
+    let added = if e.b == f.a {
+        vec![[e.b, e.a, f.b]]
+    } else if e.a == f.b {
+        vec![[e.b, e.a, f.a]]
+    } else if e.a == f.a || e.b == f.b || dot(sub(at(e.b), at(e.a)), sub(at(f.b), at(f.a))) >= 0.0 {
+        return Err(AGAINST);
+    } else {
+        vec![[e.b, e.a, f.b], [e.b, f.b, f.a]]
     };
-    let axis = (0..3)
-        .max_by(|&a, &b| spread(a).total_cmp(&spread(b)))
-        .unwrap_or(0);
-    let mut order: Vec<usize> = (0..sides.len()).collect();
-    order.sort_by(|&i, &j| mids[i][axis].total_cmp(&mids[j][axis]).then(i.cmp(&j)));
-    let worse = |a: &(f64, usize, usize), b: &(f64, usize, usize)| {
-        a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2))
+    let flat = |t: &[u32; 3]| {
+        let n = normal(at(t[0]), at(t[1]), at(t[2]));
+        dot(n, n) == 0.0
     };
-    for (x, &first) in order.iter().enumerate() {
-        if x % CHECK_EVERY == 0 {
-            control.check()?;
-            control.progress(x as f64 / order.len() as f64);
-        }
-        for &second in &order[x + 1..] {
-            let along = mids[second][axis] - mids[first][axis];
-            if best.len() == CANDIDATES && along * along > best[CANDIDATES - 1].0 {
-                break;
-            }
-            let (i, j) = (first.min(second), first.max(second));
-            let (e, f) = (sides[i], sides[j]);
-            if e.a == f.a || e.a == f.b || e.b == f.a || e.b == f.b {
-                continue;
-            }
-            if dot(runs[i], runs[j]) >= 0.0 {
-                continue;
-            }
-            // The two sides of a strip already have these triangles; bridging them would stack a
-            // second copy.
-            if star.has([e.b, e.a, f.b]) || star.has([e.b, f.b, f.a]) {
-                continue;
-            }
-            let d = [0, 1, 2].map(|k| mids[i][k] - mids[j][k]);
-            let pair = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2], i, j);
-            if best.len() < CANDIDATES || worse(&pair, &best[CANDIDATES - 1]).is_lt() {
-                let at = best.partition_point(|b| worse(b, &pair).is_lt());
-                best.insert(at, pair);
-                best.truncate(CANDIDATES);
-            }
-        }
+    if added.iter().any(flat) {
+        return Err(NO_WIDTH);
     }
-    Ok(best)
-}
-
-/// The triangles round each vertex, to ask whether a triangle over three vertices exists.
-struct Star {
-    start: Vec<u32>,
-    triangles: Vec<u32>,
-    corners: Vec<[u32; 3]>,
-}
-
-impl Star {
-    fn new(mesh: &Mesh) -> Star {
-        let corners: Vec<[u32; 3]> = mesh
-            .indices
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .map(|&t| sorted(t))
-            .collect();
-        let count = mesh.vertex_count();
-        let mut start = vec![0u32; count + 1];
-        for &v in &mesh.indices {
-            start[v as usize + 1] += 1;
-        }
-        for v in 0..count {
-            start[v + 1] += start[v];
-        }
-        let mut fill = start[..count].to_vec();
-        let mut triangles = vec![0u32; mesh.indices.len()];
-        for (t, c) in mesh.indices.as_chunks::<3>().0.iter().enumerate() {
-            for &v in c {
-                triangles[fill[v as usize] as usize] = t as u32;
-                fill[v as usize] += 1;
-            }
-        }
-        Star {
-            start,
-            triangles,
-            corners,
-        }
+    let mut corners = vec![e.a, e.b, f.a, f.b];
+    corners.sort_unstable();
+    corners.dedup();
+    // The triangles along the strip: those with two of its corners or more.
+    let beside: Vec<[u32; 3]> = mesh
+        .indices
+        .as_chunks::<3>()
+        .0
+        .par_iter()
+        .copied()
+        .filter(|t| t.iter().filter(|v| corners.contains(v)).count() >= 2)
+        .collect();
+    if beside
+        .iter()
+        .any(|t| added.iter().any(|n| n.iter().all(|v| t.contains(v))))
+    {
+        return Err(THERE);
     }
-
-    /// Whether some triangle has exactly these three corners, in any order.
-    fn has(&self, corners: [u32; 3]) -> bool {
-        let key = sorted(corners);
-        let v = corners[0] as usize;
-        self.triangles[self.start[v] as usize..self.start[v + 1] as usize]
-            .iter()
-            .any(|&t| self.corners[t as usize] == key)
+    let middle: P3 =
+        [0, 1, 2].map(|k| corners.iter().map(|&v| at(v)[k]).sum::<f64>() / corners.len() as f64);
+    if (0..mesh.triangle_count() as u32)
+        .into_par_iter()
+        .any(|t| on_triangle(mesh, t, middle))
+    {
+        return Err(ON_SURFACE);
     }
-}
-
-fn sorted(mut t: [u32; 3]) -> [u32; 3] {
-    t.sort_unstable();
-    t
+    // No edge may end up with three triangles: the picked ones have one, the others are counted.
+    let crowded = |u: u32, v: u32| {
+        let has = |t: &&[u32; 3]| t.contains(&u) && t.contains(&v);
+        beside.iter().filter(has).count() + added.iter().filter(has).count() > 2
+    };
+    if added
+        .iter()
+        .any(|&[a, b, c]| crowded(a, b) || crowded(b, c) || crowded(c, a))
+    {
+        return Err(THIRD);
+    }
+    Ok(added)
 }
 
 /// Whether `p` lies on mesh triangle `t`, within the window's tolerances: inside its box grown by
@@ -287,225 +169,211 @@ mod tests {
 
     use super::*;
     use crate::mesh::{make_box, stats};
-    use crate::repair::exact::testing::Rng;
     use crate::repair::topology::is_consistent;
-    use crate::repair::{NEW, Origin, RepairError, silent};
+    use crate::repair::{NEW, Origin, silent};
 
-    fn tri(positions: &[f32], indices: &[u32]) -> Mesh {
+    fn mesh(points: &[[f32; 3]], triangles: &[[u32; 3]]) -> Mesh {
         Mesh {
-            positions: positions.to_vec(),
-            indices: indices.to_vec(),
+            positions: points.concat(),
+            indices: triangles.concat(),
         }
     }
 
-    /// Two triangles 1 mm apart in z, one above the other.
-    fn gap_pair() -> Mesh {
-        tri(
-            &[
-                0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0,
-                1.0, 1.0,
-            ],
-            &[0, 1, 2, 3, 4, 5],
-        )
+    fn bridged(m: &Mesh, first: [u32; 2], second: [u32; 2]) -> Outcome {
+        silent(|c| run(m, &BridgePick { first, second }, c)).unwrap()
     }
 
-    /// A strip of `n` unit squares along x, two triangles each.
-    fn strip(n: u32) -> Mesh {
-        let mut positions = Vec::new();
-        for i in 0..=n {
-            positions.extend_from_slice(&[i as f32, 0.0, 0.0, i as f32, 1.0, 0.0]);
-        }
-        let mut indices = Vec::new();
-        for i in 0..n {
-            let (a, b, c, d) = (2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1);
-            indices.extend_from_slice(&[a, b, c, a, c, d]);
-        }
-        Mesh { positions, indices }
+    /// Nothing changed, and the message says `why`.
+    fn refused(m: &Mesh, first: [u32; 2], second: [u32; 2], why: &str) {
+        let out = bridged(m, first, second);
+        assert_eq!((out.changed, out.message.as_str()), (false, why));
+        assert_eq!(&out.mesh, m);
     }
 
-    #[test]
-    fn two_opposing_edges_across_a_gap_get_two_triangles() {
-        let m = gap_pair();
-        let out = silent(|c| run(&m, &[], c)).unwrap();
-        assert!(out.changed);
-        assert_eq!(out.message, "Bridged a gap with 2 triangles.");
-        assert_eq!(out.mesh.positions, m.positions);
-        assert_eq!(out.origin, Origin::Map(vec![0, 1, NEW, NEW]));
-        assert_eq!(out.select, Some(Vec::new()));
-        // The two bridged edges and the bridge's diagonal have two sides each, running opposite
-        // ways, and no edge has three.
-        let edges = Edges::new(&out.mesh);
-        let joined: Vec<u32> = (0..edges.len() as u32)
-            .filter(|&e| edges.degree(e) == 2)
-            .collect();
-        assert_eq!(joined.len(), 3);
-        assert!(joined.iter().all(|&e| is_consistent(&out.mesh, &edges, e)));
-        assert_eq!(stats(&out.mesh).non_manifold_edges, 0);
-    }
-
-    #[test]
-    fn an_open_strip_is_not_bridged_across_itself() {
-        // Opposite sides of one strip: either a triangle joins them already, or the bridge's
-        // middle lies on the strip. PR #1 left the strip open for Stitch, and so does this.
-        for n in [1, 3] {
-            let m = strip(n);
-            let edges = Edges::new(&m);
-            let sides = open_sides(&m, &edges, &[]);
-            assert_eq!(silent(|c| gap(&m, &sides, c)).unwrap(), None);
-            let out = silent(|c| run(&m, &[], c)).unwrap();
-            assert!(!out.changed);
+    /// Every edge has at most two triangles, and those with two run opposite ways along it.
+    fn assert_sound(m: &Mesh) {
+        let edges = Edges::new(m);
+        for e in 0..edges.len() as u32 {
+            let n = edges.degree(e);
             assert!(
-                out.message.starts_with("No gap to bridge. "),
-                "{}",
-                out.message
+                n == 1 || (n == 2 && is_consistent(m, &edges, e)),
+                "edge {e}"
             );
         }
     }
 
-    /// A 20 mm cube whose top face has vertices of its own, `lift` mm above the others: a crack
-    /// all round the top.
-    fn cracked_cube(lift: f32) -> Mesh {
-        let mut m = make_box([0.0; 3], [20.0; 3]);
-        let base = m.vertex_count() as u32;
-        let mut lifted: Vec<u32> = m.indices[6..12].to_vec();
-        lifted.sort_unstable();
-        lifted.dedup();
-        for &v in &lifted {
-            let p = m.vertex(v);
-            m.positions.extend_from_slice(&[p[0], p[1], p[2] + lift]);
-        }
-        for i in 6..12 {
-            let k = lifted.binary_search(&m.indices[i]).unwrap();
-            m.indices[i] = base + k as u32;
-        }
-        m
+    /// Two 10 × 10 mm plates in the XY plane, 2 mm apart along x: vertices 0–3 and 4–7, each
+    /// anticlockwise from its lower left corner. The gap is between edges 1–2 and 4–7.
+    fn plates() -> Mesh {
+        let plate = |x: f32| {
+            [
+                [x, 0.0, 0.0],
+                [x + 10.0, 0.0, 0.0],
+                [x + 10.0, 10.0, 0.0],
+                [x, 10.0, 0.0],
+            ]
+        };
+        mesh(
+            &[plate(0.0), plate(12.0)].concat(),
+            &[[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]],
+        )
     }
 
     #[test]
-    fn a_crack_is_bridged_across() {
-        // 0.005 mm wide: the nearest opposing edges, and the bridge's middle is off the mesh.
-        // The two edges it joins get their second side, and the bridge's own two ends are open
-        // edges in their place.
-        let m = cracked_cube(0.005);
-        let out = silent(|c| run(&m, &[], c)).unwrap();
-        assert_eq!(out.message, "Bridged a gap with 2 triangles.");
-        assert_eq!(stats(&out.mesh).open_edges, 8);
-        assert_eq!(stats(&out.mesh).non_manifold_edges, 0);
-    }
-
-    #[test]
-    fn with_no_gap_it_stitches() {
-        // No width: every bridge would lie on the mesh, so Stitch joins the crack instead.
-        let m = cracked_cube(0.0);
-        assert_eq!(stats(&m).open_edges, 8);
-        let out = silent(|c| run(&m, &[], c)).unwrap();
-        assert!(out.changed, "{}", out.message);
-        assert!(
-            out.message.starts_with("No gap to bridge. "),
-            "{}",
-            out.message
-        );
-        assert_eq!(out.select, None, "the selection follows its triangles");
-        assert_eq!(stats(&out.mesh).open_edges, 0);
-        assert_eq!(stats(&out.mesh).volume, 8000.0);
-    }
-
-    #[test]
-    fn with_no_gap_and_a_selection_it_closes_the_holes_beside_it() {
-        // As the window's fallback did: with nothing to bridge or stitch, Close defined holes
-        // runs on the selection, which here closes a strip's own outline (a flat lid on its back)
-        // and, for one selected triangle of the gap pair, that triangle's outline.
-        let m = strip(3);
-        let alone = silent(|c| run(&m, &[], c)).unwrap();
-        assert!(!alone.changed);
-        let out = silent(|c| run(&m, &[0], c)).unwrap();
-        assert!(out.changed, "{}", out.message);
-        assert!(
-            out.message.starts_with("No gap to bridge. "),
-            "{}",
-            out.message
-        );
-        assert!(
-            out.message.ends_with("Closed 1 hole, added 6 triangles."),
-            "{}",
-            out.message
-        );
-        assert_eq!(stats(&out.mesh).open_edges, 0);
-        let one = silent(|c| run(&gap_pair(), &[0], c)).unwrap();
-        assert_eq!(one.mesh.triangle_count(), 3, "{}", one.message);
-    }
-
-    /// The pairs as PR #1 ranked them: every valid pair sorted by distance, stably (ties keep
-    /// (i, j) order), the first CANDIDATES.
-    fn ranked_by_brute_force(
-        sides: &[OpenSide],
-        mids: &[P3],
-        runs: &[P3],
-        star: &Star,
-    ) -> Vec<(f64, usize, usize)> {
-        let mut all = Vec::new();
-        for i in 0..sides.len() {
-            for j in i + 1..sides.len() {
-                let (e, f) = (sides[i], sides[j]);
-                if e.a == f.a || e.a == f.b || e.b == f.a || e.b == f.b {
-                    continue;
-                }
-                if dot(runs[i], runs[j]) >= 0.0 {
-                    continue;
-                }
-                if star.has([e.b, e.a, f.b]) || star.has([e.b, f.b, f.a]) {
-                    continue;
-                }
-                let d = [0, 1, 2].map(|k| mids[i][k] - mids[j][k]);
-                all.push((d[0] * d[0] + d[1] * d[1] + d[2] * d[2], i, j));
+    fn two_plates_are_joined_across_their_gap() {
+        let m = plates();
+        // Either edge first, and either end of an edge first: the same strip.
+        for (first, second) in [([1, 2], [4, 7]), ([2, 1], [7, 4]), ([4, 7], [1, 2])] {
+            let out = bridged(&m, first, second);
+            assert!(out.changed);
+            assert_eq!(out.message, "Joined the two edges with 2 triangles.");
+            assert_eq!(out.origin, Origin::Map(vec![0, 1, 2, 3, NEW, NEW]));
+            assert_eq!(
+                out.mesh.positions, m.positions,
+                "the plates stay where they are"
+            );
+            assert_sound(&out.mesh);
+            let s = stats(&out.mesh);
+            assert_eq!((s.open_edges, s.area), (8, 220.0));
+            // Both new triangles face up, as the plates do.
+            for t in out.mesh.indices.as_chunks::<3>().0 {
+                let [a, b, c] = t.map(|v| vertex(&out.mesh, v));
+                assert!(normal(a, b, c)[2] > 0.0);
             }
         }
-        all.sort_by(|a, b| a.0.total_cmp(&b.0));
-        all.truncate(CANDIDATES);
-        all
     }
 
     #[test]
-    fn the_sweep_finds_the_pairs_a_full_ranking_finds() {
-        let mut rng = Rng(5);
-        for round in 0..200 {
-            // A soup of small triangles on a coarse grid, so that equal distances happen often.
-            let count = 2 + rng.below(60) as usize;
-            let grid = if round % 2 == 0 { 4 } else { 50 };
-            let mut m = Mesh::default();
-            for t in 0..count {
-                for _ in 0..9 {
-                    m.positions.push(rng.int(0, grid) as f32 * 0.5);
-                }
-                let base = 3 * t as u32;
-                m.indices.extend_from_slice(&[base, base + 1, base + 2]);
+    fn a_strip_round_a_sharp_fold_still_runs_with_both_plates() {
+        // The second plate comes back under the first: the strip turns by more than a right angle.
+        let mut m = plates();
+        for v in 4..8 {
+            let x = m.positions[v * 3];
+            m.positions[v * 3] = 21.0 - x;
+            m.positions[v * 3 + 2] = -1.0;
+        }
+        let out = bridged(&m, [1, 2], [4, 7]);
+        assert!(out.changed, "{}", out.message);
+        assert_sound(&out.mesh);
+    }
+
+    #[test]
+    fn a_slit_in_a_cylinder_wall_closes_strip_by_strip() {
+        // 24 columns round, 5 rings up, one column of quads left out.
+        const ROUND: u32 = 24;
+        const UP: u32 = 4;
+        let mut m = Mesh::default();
+        for j in 0..=UP {
+            for i in 0..ROUND {
+                let a = i as f32 / ROUND as f32 * std::f32::consts::TAU;
+                m.positions
+                    .extend([10.0 * a.cos(), 10.0 * a.sin(), 5.0 * j as f32]);
             }
-            let edges = Edges::new(&m);
-            let sides = open_sides(&m, &edges, &[]);
-            let mids: Vec<P3> = sides
-                .iter()
-                .map(|s| {
-                    let (a, b) = (m.vertex(s.a), m.vertex(s.b));
-                    [0, 1, 2].map(|k| (a[k] as f64 + b[k] as f64) / 2.0)
-                })
-                .collect();
-            let runs: Vec<P3> = sides
-                .iter()
-                .map(|s| sub(vertex(&m, s.b), vertex(&m, s.a)))
-                .collect();
-            let star = Star::new(&m);
-            let swept = silent(|c| nearest_pairs(&sides, &mids, &runs, &star, c)).unwrap();
-            let all = ranked_by_brute_force(&sides, &mids, &runs, &star);
-            assert_eq!(swept, all, "round {round}");
+        }
+        for j in 0..UP {
+            for i in 1..ROUND {
+                let (a, b) = (j * ROUND + i, j * ROUND + (i + 1) % ROUND);
+                m.indices.extend([a, b, b + ROUND, a, b + ROUND, a + ROUND]);
+            }
+        }
+        for j in 0..UP {
+            let (a, b) = (j * ROUND, j * ROUND + 1);
+            let out = bridged(&m, [a, a + ROUND], [b, b + ROUND]);
+            assert!(out.changed, "{j}: {}", out.message);
+            m = out.mesh;
+            assert_sound(&m);
+        }
+        // Only the two rims are open, and the wall is whole.
+        let s = stats(&m);
+        assert_eq!((s.triangles, s.open_edges), (2 * 24 * 4, 48));
+        let chord = 2.0 * 10.0 * (std::f64::consts::PI / 24.0).sin();
+        assert!((s.area - 24.0 * chord * 20.0).abs() < 1e-3, "{}", s.area);
+    }
+
+    #[test]
+    fn edges_that_meet_at_a_corner_get_one_triangle() {
+        // A cube without one triangle: any two of the hole's three edges fill it.
+        let cube = make_box([0.0; 3], [20.0; 3]);
+        let mut m = cube.clone();
+        let [a, b, c] = [0, 1, 2].map(|k| cube.indices[k]);
+        m.indices.drain(..3);
+        for (first, second) in [([a, b], [b, c]), ([a, b], [c, a]), ([c, b], [a, c])] {
+            let out = bridged(&m, first, second);
+            assert_eq!(out.message, "Joined the two edges with 1 triangle.");
+            assert_sound(&out.mesh);
+            let s = stats(&out.mesh);
+            assert_eq!((s.open_edges, s.volume), (0, 8000.0));
         }
     }
 
     #[test]
-    fn a_cancelled_bridge_stops() {
+    fn it_says_why_two_edges_cannot_be_joined() {
+        let m = plates();
+        refused(&m, [1, 2], [1, 2], SAME_EDGE);
+        refused(&m, [1, 2], [2, 1], SAME_EDGE);
+        // Two edges on one side of the gap run the same way: 1–2 up, 5–6 up.
+        refused(&m, [1, 2], [5, 6], AGAINST);
+        // The second plate turned over.
+        let mut turned = m.clone();
+        turned.indices.truncate(6);
+        turned.indices.extend([4, 6, 5, 4, 7, 6]);
+        refused(&turned, [1, 2], [4, 7], AGAINST);
+        // Two edges of one triangle.
+        refused(&m, [0, 1], [1, 2], THERE);
+        // The two sides of one plate, over the plate itself.
+        refused(&m, [0, 3], [1, 2], THERE);
+        // The far sides of two plates that are joined: over the strip.
+        let joined = bridged(&m, [1, 2], [4, 7]).mesh;
+        refused(&joined, [0, 3], [5, 6], ON_SURFACE);
+        // Edges on one line, and edges that touch without being joined.
+        refused(&joined, [0, 1], [1, 4], NO_WIDTH);
+        let mut touching = m.clone();
+        for v in 4..8 {
+            touching.positions[v * 3] -= 2.0;
+        }
+        refused(&touching, [1, 2], [4, 7], NO_WIDTH);
+    }
+
+    #[test]
+    fn no_edge_gets_a_third_triangle() {
+        // Two fins stand up from the edge 0–1, which has two triangles; joining their sides at 0
+        // and 1 would need that edge once more.
+        let m = mesh(
+            &[
+                [0.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [5.0, 5.0, 0.0],
+                [5.0, -5.0, 0.0],
+                [0.0, 0.0, 10.0],
+                [10.0, 0.0, 10.0],
+                [-5.0, 0.0, 5.0],
+                [15.0, 0.0, 5.0],
+            ],
+            &[[0, 1, 2], [1, 0, 3], [0, 4, 6], [5, 1, 7]],
+        );
+        refused(&m, [0, 4], [5, 1], THIRD);
+    }
+
+    #[test]
+    fn an_edge_that_is_not_open_is_an_error_and_cancel_stops_it() {
+        let m = plates();
+        for second in [[0, 2], [1, 4], [0, 99]] {
+            let pick = BridgePick {
+                first: [1, 2],
+                second,
+            };
+            assert!(matches!(
+                silent(|c| run(&m, &pick, c)),
+                Err(RepairError::Failed(_))
+            ));
+        }
+        let pick = BridgePick {
+            first: [1, 2],
+            second: [4, 7],
+        };
         let cancel = AtomicBool::new(true);
-        let mut control = Control::new(&cancel, |_| {});
         assert_eq!(
-            run(&gap_pair(), &[], &mut control),
+            run(&m, &pick, &mut Control::new(&cancel, |_| {})),
             Err(RepairError::Cancelled)
         );
     }

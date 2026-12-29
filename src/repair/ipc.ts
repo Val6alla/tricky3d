@@ -47,6 +47,8 @@ export interface RunOptions {
   withStatus: boolean;
   /** Compare the result's shape with `mesh` (a script; Rust always does it for Wrap). */
   checkShape?: boolean;
+  /** Say where the result's triangles came from (RunResult.origin). */
+  withOrigin?: boolean;
   onProgress?: (p: RepairProgress) => void;
 }
 
@@ -69,7 +71,7 @@ interface RunInfo {
  * with Rust's sentence for any other failure. A changed result's stats and problem edges go into meshCache.
  */
 export async function runRepair(mesh: MeshData, steps: ScriptStep[], opts: RunOptions): Promise<RunResult> {
-  const { job, label, selection, withStatus, checkShape = false, onProgress } = opts;
+  const { job, label, selection, withStatus, checkShape = false, withOrigin = false, onProgress } = opts;
   // Listening starts before the run so no early progress event is missed.
   const unlisten = onProgress
     ? await listen<RepairProgress>(PROGRESS_EVENT, (event) => {
@@ -77,7 +79,7 @@ export async function runRepair(mesh: MeshData, steps: ScriptStep[], opts: RunOp
       })
     : null;
   try {
-    const request = encodeBundle({ job, label, actions: steps, withStatus, checkShape }, [
+    const request = encodeBundle({ job, label, actions: steps, withStatus, checkShape, ...(withOrigin && { withOrigin }) }, [
       { info: {}, positions: mesh.positions, indices: mesh.indices, extra: { selection } },
     ]);
     return runResult(mesh, await invoke<ArrayBuffer>("repair_run", request));
@@ -115,6 +117,7 @@ function runResult(input: MeshData, buffer: ArrayBuffer): RunResult {
     stats,
     edges,
     selection: u32(extra, "selection") ?? new Uint32Array(0),
+    origin: u32(extra, "origin"),
     selected: meta.selected === true,
     reports: meta.reports ?? [],
     status,
@@ -162,6 +165,15 @@ export async function fetchShells(mesh: MeshData): Promise<{ rows: ShellRow[]; s
   const shellOf = meshes[0] ? u32(meshes[0].extra, "shellOf") : null;
   if (!shellOf) throw new Error("The shell list came back without the shell of each triangle.");
   return { rows: meta.rows ?? [], shellOf };
+}
+
+/** The working copy's open edges, two vertices each (Bridge a gap). */
+export async function fetchOpenEdges(mesh: MeshData): Promise<Uint32Array> {
+  const request = encodeBundle({}, [{ info: {}, positions: mesh.positions, indices: mesh.indices }]);
+  const { meshes } = decodeBundle<unknown, unknown>(await invoke<ArrayBuffer>("repair_open_edges", request));
+  const edges = meshes[0] ? u32(meshes[0].extra, "openEdges") : null;
+  if (!edges) throw new Error("The answer has no list of open edges.");
+  return edges;
 }
 
 /** A clicked point of a cut line: where, and the working copy's triangle the click hit. */

@@ -22,7 +22,7 @@ import {
   exportScriptFile,
   fetchCatalog,
   fetchCutPath,
-  fetchShells,
+  fetchOpenEdges, fetchShells,
   forgetCutMesh,
   importScriptFile,
   loadStoredScripts,
@@ -272,6 +272,14 @@ describe("other commands", () => {
     // A line that came back damaged is an error.
     tauri.invoke.mockReset().mockResolvedValue(rustBundle({ pieces: [5] }, { extra: { path: new Float32Array(3) } }));
     await expect(fetchCutPath(other, points, options)).rejects.toThrow(/damaged/);
+  });
+
+  it("read the open edges, two vertices each", async () => {
+    tauri.invoke.mockResolvedValue(rustBundle({}, { extra: { openEdges: new Uint32Array([1, 2, 4, 7]) } }));
+    expect(await fetchOpenEdges(makeBox([20, 20, 20]))).toEqual(new Uint32Array([1, 2, 4, 7]));
+    expect(tauri.invoke.mock.calls[0][0]).toBe("repair_open_edges");
+    tauri.invoke.mockResolvedValue(rustBundle({}, {}));
+    await expect(fetchOpenEdges(makeBox([1, 1, 1]))).rejects.toThrow(/no list of open edges/);
   });
 
   it("read the shell table and each triangle's shell", async () => {

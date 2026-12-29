@@ -23,12 +23,13 @@ import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import type { Bounds } from "../mesh";
+import { coloursOf } from "../repair/colours";
 import { edgeAdjacency, shellRegion, triangleNormals, type EdgeAdjacency } from "../repair/selection";
 import type { RepairState } from "../repair/store";
 import type { MeshData, Shading, Vec3 } from "../store";
 import type { ViewCamera } from "./cameras";
 import { worldPerPixel } from "./gizmoMath";
-import { GHOST_OPACITY, surfaceMaterial, type PartsLayer } from "./parts";
+import { GHOST_OPACITY, paintedSurface, setVertexColors, surfaceMaterial, type PartsLayer } from "./parts";
 import type { VpTheme } from "./theme";
 import type { SceneLayer } from "./util";
 
@@ -112,8 +113,11 @@ interface MeshView {
   /** The slim faces for one smallest-angle setting, kept while the setting stays. */
   slim: { degrees: number; mask: Uint8Array } | null;
   hiding: boolean;
-  /** While a vertex is dragged: the positions drawn (a copy, so the working copy never changes) and the vertex. */
-  preview: { positions: Float32Array; vertex: number } | null;
+  /** Show textures: the surface with its triangles apart, each in its own colour, drawn in place of `surface`. */
+  painted: BufferGeometry | null;
+  /** While a vertex is dragged: the positions drawn (a copy, so the working copy never changes), the vertex, and the
+   *  corners of the painted surface at it. */
+  preview: { positions: Float32Array; vertex: number; corners: number[] } | null;
 }
 
 /** Thick lines over segment pairs, drawn twice: a dark outline, then the colour. */
@@ -313,6 +317,7 @@ export function createRepairLayer(theme: VpTheme, parts: Pick<PartsLayer, "watch
       widestSpacing: spacing.widest,
       slim: null,
       hiding: false,
+      painted: null,
       preview: null,
     };
     group.visible = true;
@@ -323,6 +328,7 @@ export function createRepairLayer(theme: VpTheme, parts: Pick<PartsLayer, "watch
   function dropMesh() {
     if (!current) return;
     for (const geometry of current.geometries) geometry.dispose();
+    current.painted?.dispose();
     for (const object of [front, back, ghost, wire, ...overlays]) object.geometry = empty;
     for (const thick of [holeLines, errorLines]) setSegments(thick, null);
     current = null;
@@ -336,8 +342,8 @@ export function createRepairLayer(theme: VpTheme, parts: Pick<PartsLayer, "watch
     return view.slim.mask;
   }
 
-  function applyColors(color: string) {
-    front.material.color.set(color);
+  function applyColors(color: string, painted: boolean) {
+    front.material.color.set(painted ? "#ffffff" : color);
     back.material.color.set(color).multiplyScalar(INSIDE_SHADE);
     ghost.material.color.set(color);
   }
@@ -402,6 +408,30 @@ export function createRepairLayer(theme: VpTheme, parts: Pick<PartsLayer, "watch
     view.hiding = true;
   }
 
+  /** Draws the outside in `colours` (r, g, b bytes per triangle), or plain without them. */
+  function applyPaint(view: MeshView, colours: Uint8Array | undefined, hidden: Uint8Array | null) {
+    view.painted?.dispose();
+    view.painted = colours ? paintedSurface(view.mesh, colours) : null;
+    const triangles = Math.floor(view.mesh.indices.length / 3);
+    if (view.painted && hasHidden(hidden, triangles)) {
+      const apart = Uint32Array.from({ length: triangles * 3 }, (_, i) => i);
+      view.painted.setIndex(new BufferAttribute(trianglesOfMask(apart, shownMask(hidden as Uint8Array, triangles)), 1));
+    }
+    front.geometry = view.painted ?? view.surface;
+    setVertexColors(front.material, view.painted !== null);
+  }
+
+  /** Moves the painted surface's corners at the dragged vertex with it. */
+  function movePainted(view: MeshView, corners: readonly number[], at: ArrayLike<number>) {
+    if (!view.painted) return;
+    const position = view.painted.getAttribute("position") as BufferAttribute;
+    for (const c of corners) {
+      (position.array as Float32Array).set(at, c * 3);
+      position.addUpdateRange(c * 3, 3);
+    }
+    position.needsUpdate = true;
+  }
+
   return {
     group,
     surface: front,
@@ -432,7 +462,9 @@ export function createRepairLayer(theme: VpTheme, parts: Pick<PartsLayer, "watch
 
       const hidden = session.hiddenTriangles;
       step(view.surface, [hidden], () => applyHidden(view, hidden));
-      step(front.material, [color], () => applyColors(color));
+      const colours = viewTab.textures ? coloursOf(view.mesh) : undefined;
+      step(view, [colours, hidden], () => applyPaint(view, colours, hidden));
+      step(front.material, [color, colours !== undefined], () => applyColors(color, colours !== undefined));
       step(front, [shading], () => (front.visible = back.visible = shading !== "wireframe"));
       const loose = state.shownPiece === null ? undefined : session.shape?.loose[state.shownPiece];
       step(piece.material, [loose !== undefined], () => applyFade(loose !== undefined));
@@ -507,20 +539,27 @@ export function createRepairLayer(theme: VpTheme, parts: Pick<PartsLayer, "watch
       if (!current.preview) {
         if (vertex === null || !at) return;
         // Same contents as the GPU buffer, so only the ranges written below go up.
-        current.preview = { positions: original.slice(), vertex: -1 };
+        current.preview = { positions: original.slice(), vertex: -1, corners: [] };
         position.array = current.preview.positions;
       }
       const preview = current.preview;
       position.clearUpdateRanges();
+      (current.painted?.getAttribute("position") as BufferAttribute | undefined)?.clearUpdateRanges();
       if (preview.vertex >= 0 && preview.vertex !== vertex) {
         const o = preview.vertex * 3;
         preview.positions.set(original.subarray(o, o + 3), o);
         position.addUpdateRange(o, 3);
+        movePainted(current, preview.corners, original.subarray(o, o + 3));
+        preview.corners = [];
       }
       preview.vertex = -1;
       if (vertex !== null && at && vertex * 3 + 2 < preview.positions.length) {
         preview.positions.set(at, vertex * 3);
         position.addUpdateRange(vertex * 3, 3);
+        if (current.painted) {
+          if (preview.corners.length === 0) current.mesh.indices.forEach((v, c) => v === vertex && preview.corners.push(c));
+          movePainted(current, preview.corners, at);
+        }
         preview.vertex = vertex;
       }
       position.needsUpdate = true;

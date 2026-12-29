@@ -241,12 +241,18 @@ fn worked_on(dir: &Path) -> Vec<Part> {
     let x = (shown(&barrel.mesh, &barrel.matrix)[0][0] + shown(&barrel.mesh, &barrel.matrix)[1][0])
         / 2.0;
     let mut meta = Map::new();
+    meta.insert("job".into(), json!(1));
     meta.insert("normal".into(), json!([1.0, 0.0, 0.0]));
     meta.insert("offset".into(), json!(x));
     meta.insert("cap".into(), json!(true));
     meta.insert("gap".into(), json!(2.0));
     let cut = results(
-        &jobs::cut_meshes(bundle(meta, &[&barrel])).unwrap(),
+        &jobs::cut_meshes(
+            bundle(meta, &[&barrel]),
+            &RepairJobs::default(),
+            &mut |_| {},
+        )
+        .unwrap(),
         "barrel (cut)",
     );
     assert_eq!(cut.len(), 2);

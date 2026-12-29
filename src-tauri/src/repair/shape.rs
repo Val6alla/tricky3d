@@ -18,7 +18,7 @@
 //! Zero-thickness plates, filled cavities and filled air pockets all count as lost surface: air
 //! touched them.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::Ordering;
 
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,7 @@ use super::arrangement::par_chunks;
 use super::bvh::{self, Aabb, Bvh};
 use super::exact::{self, P3, add, dot, scale, sub};
 use super::levelset::segment_hit;
-use super::topology::{Edges, Link, components};
+use super::topology::{Edges, Link, NONE, components};
 use super::{Control, RepairResult, doubles, flipped};
 use crate::analysis::compare::closest_on_triangle;
 use crate::mesh::{self, IDENTITY, Matrix, Mesh, fmt_count, linear_determinant};
@@ -103,7 +103,8 @@ pub struct Shape {
     pub new: f64,
     pub filled: f64,
     pub torn: f64,
-    /// Before and after: mm³, mm² and shells. Before, overlapping pieces count one by one.
+    /// Before and after: mm³, mm² and shells. Before, overlapping pieces count one by one. The volume
+    /// leaves out sheets that were drawn on both sides.
     pub volume: [f64; 2],
     pub area: [f64; 2],
     pub shells: [u64; 2],
@@ -124,7 +125,13 @@ pub struct Shape {
 /// Compares `after`, a repair's result, with the part `before` it.
 pub fn check(before: &Mesh, after: &Mesh, control: &mut Control) -> RepairResult<Shape> {
     control.check()?;
-    let single = doubles::remove_doubles(before).0;
+    let (single, _, copies) = doubles::remove_doubles(before);
+    let sheets: HashSet<Corners> = match copies {
+        0 => HashSet::new(),
+        _ => (doubles::two_sided(before, control)?.iter())
+            .map(|&t| corners_of(before, t))
+            .collect(),
+    };
     let part = Surface::new(flipped::orient(&single, &mut control.sub(0.0, 0.05))?.0);
     control.check()?;
     // Of copies one counts, before and after.
@@ -195,7 +202,13 @@ pub fn check(before: &Mesh, after: &Mesh, control: &mut Control) -> RepairResult
         filled: total(Kind::Filled),
         torn: total(Kind::Torn),
         // The oriented copy may have lost the cavity in the same way.
-        volume: [hollow.as_ref().map_or(was.volume, |h| h.before), is.volume],
+        volume: [
+            hollow.as_ref().map_or_else(
+                || was.volume - sheet_volume(&part.mesh, &sheets),
+                |h| h.before - sheet_volume(&single, &sheets),
+            ),
+            is.volume - sheet_volume(&result.mesh, &sheets),
+        ],
         area: [was.area, is.area],
         shells: [was.shells, is.shells],
         alarming: much || !loose.is_empty() || hollow.is_some(),
@@ -210,6 +223,46 @@ pub fn check(before: &Mesh, after: &Mesh, control: &mut Control) -> RepairResult
     control.check()?;
     control.progress(1.0);
     Ok(shape)
+}
+
+/// A triangle's corners by their coordinates' bits, sorted: the same for its copies in any mesh.
+type Corners = [[u32; 3]; 3];
+
+fn corners_of(mesh: &Mesh, t: u32) -> Corners {
+    // Adding zero makes -0 the same as +0.
+    let mut c = [0, 1, 2].map(|k| {
+        let v = mesh.vertex(mesh.indices[t as usize * 3 + k]);
+        v.map(|x| (x + 0.0).to_bits())
+    });
+    c.sort_unstable();
+    c
+}
+
+/// What the shells of `mesh` that are nothing but `sheets`, triangles the part had on both sides, add
+/// to its volume. One side of each is left here, so the shell is open; it encloses nothing, and the
+/// number only says how far from the origin it lies.
+fn sheet_volume(mesh: &Mesh, sheets: &HashSet<Corners>) -> f64 {
+    if sheets.is_empty() {
+        return 0.0;
+    }
+    let edges = Edges::new(mesh);
+    let (of, count) = components(mesh, &edges, Link::Shell);
+    let (mut sheet, mut open) = (vec![true; count], vec![false; count]);
+    let mut volume = vec![0.0; count];
+    for (t, &s) in of.iter().enumerate() {
+        let s = s as usize;
+        sheet[s] = sheet[s] && sheets.contains(&corners_of(mesh, t as u32));
+        open[s] |= (0..3).any(|k| {
+            let e = edges.edge_of((3 * t + k) as u32);
+            e != NONE && edges.degree(e) == 1
+        });
+        let [a, b, c] = exact::corners(mesh, t as u32);
+        volume[s] += dot(a, exact::cross(b, c)) / 6.0;
+    }
+    (0..count)
+        .filter(|&s| sheet[s] && open[s])
+        .map(|s| volume[s])
+        .sum()
 }
 
 /// What the repair put where the part was hollow.
@@ -882,6 +935,40 @@ mod tests {
         let mut hurt = concat(&[&part, &part]).unwrap();
         hurt.indices.swap(1, 2);
         assert!(!of(&hurt, &part).alarming);
+    }
+
+    #[test]
+    fn a_sheet_drawn_on_both_sides_has_no_volume() {
+        // A 10 × 10 mm sheet far from the origin, both sides, alone and beside a cube.
+        let sheet = |points: [[f32; 3]; 4]| Mesh {
+            positions: points.concat(),
+            indices: vec![0, 1, 2, 0, 2, 3],
+        };
+        let one = sheet([
+            [50.0, 0.0, 40.0],
+            [60.0, 0.0, 40.0],
+            [60.0, 10.0, 40.0],
+            [50.0, 10.0, 40.0],
+        ]);
+        let both = concat(&[&one, &inside_out(one.clone())]).unwrap();
+        assert!(mesh::stats(&one).volume.abs() > 1000.0);
+        // Whether the repair keeps both sides or one.
+        for after in [&both, &one] {
+            let s = of(&both, after);
+            assert_eq!((s.volume, s.area), ([0.0; 2], [100.0; 2]));
+        }
+        let cube = make_box([0.0; 3], [20.0; 3]);
+        let [with, left] = [&both, &one].map(|m| concat(&[&cube, m]).unwrap());
+        let s = of(&with, &left);
+        assert!(
+            s.volume.iter().all(|v| (v - 8000.0).abs() < 1e-6),
+            "{:?}",
+            s.volume
+        );
+        // A sheet with one side was no such sheet, and a cube drawn twice, once inside out, is none.
+        assert!(of(&one, &one).volume[0].abs() > 1000.0);
+        let twice = concat(&[&cube, &inside_out(cube.clone())]).unwrap();
+        assert_eq!(of(&twice, &cube).volume[1], 8000.0);
     }
 
     #[test]

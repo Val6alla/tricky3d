@@ -194,7 +194,8 @@
   padding-inline: 4px;
 }
 
-.tool-panel .tf-inline {
+.tool-panel .tf-inline,
+.tool-panel .tf-chips {
   flex-wrap: wrap;
 }
 
