@@ -1,10 +1,11 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type WheelEvent } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, CircleHelp } from "lucide-react";
 import {
   activate,
   blockedReason,
   effectiveStatus,
   hasSubmenu,
+  helpFor,
   hoverHintFor,
   ribbonTabs,
   shownTab,
@@ -221,6 +222,14 @@ function scrollSideways(e: WheelEvent<HTMLDivElement>) {
   if (e.deltaX === 0 && strip.scrollWidth > strip.clientWidth) strip.scrollLeft += e.deltaY;
 }
 
+type Point = { x: number; y: number };
+
+/** The right-click menu of a ribbon button. */
+function HelpMenu({ f, at, onClose }: { f: Feature; at: Point; onClose(): void }) {
+  const row: MenuEntry = { id: "ribbon/help", tab: "help", group: "Help", label: "Help for this command", icon: CircleHelp, status: "ready", run: () => helpFor(f) };
+  return <Menu entries={[row]} anchor={at} label={f.label} onClose={onClose} />;
+}
+
 /**
  * `entries` turns the button into a dropdown of those entries (a collapsed group); menus get their children. A
  * blocked button (blockedReason) shows greyed out with the reason in its tooltip, and a click only shows the reason.
@@ -236,6 +245,7 @@ export function RibbonButton({ f, entries }: { f: Feature; entries?: MenuEntry[]
   // Ribbon buttons never act on a triangle under the cursor; that is the repair context menu's.
   const blocked = useRepair((r) => blockedReason(f, r, null, booleanOpen));
   const [menuAt, setMenuAt] = useState<HTMLElement | null>(null);
+  const [helpAt, setHelpAt] = useState<Point | null>(null);
   const soon = effectiveStatus(f) === "soon";
   const submenu = entries !== undefined || hasSubmenu(f);
   const large = f.size === "large";
@@ -272,6 +282,7 @@ export function RibbonButton({ f, entries }: { f: Feature; entries?: MenuEntry[]
           activate(f);
           if (submenu) setMenuAt(e.currentTarget);
         }}
+        onContextMenu={(e) => entries === undefined && setHelpAt({ x: e.clientX, y: e.clientY })}
         onMouseEnter={() => useUi.getState().setHoverHint(hoverHintFor(f, blocked))}
         onMouseLeave={() => useUi.getState().setHoverHint(null)}
       >
@@ -283,6 +294,7 @@ export function RibbonButton({ f, entries }: { f: Feature; entries?: MenuEntry[]
         {soon && <span className="soon-pill rb-pill">Soon</span>}
       </button>
       {menuAt && <Menu entries={entries ?? submenuEntries(f.id)} anchor={{ el: menuAt }} label={f.label} onClose={() => setMenuAt(null)} />}
+      {helpAt && <HelpMenu f={f} at={helpAt} onClose={() => setHelpAt(null)} />}
     </>
   );
 }
@@ -295,6 +307,7 @@ export function SplitButton({ f }: { f: Feature }) {
   const booleanOpen = useBoolean((b) => b.session !== null);
   const blocked = useRepair((r) => blockedReason(f, r, null, booleanOpen));
   const [menu, setMenu] = useState<{ at: HTMLElement; rows: MenuEntry[] } | null>(null);
+  const [helpAt, setHelpAt] = useState<Point | null>(null);
   const Icon = f.icon;
   const hover = (hint: string | null) => useUi.getState().setHoverHint(hint);
 
@@ -307,6 +320,7 @@ export function SplitButton({ f }: { f: Feature }) {
         aria-disabled={blocked !== null ? true : undefined}
         title={tooltipFor(f, blocked)}
         onClick={() => activate(f)}
+        onContextMenu={(e) => setHelpAt({ x: e.clientX, y: e.clientY })}
         onMouseEnter={() => hover(hoverHintFor(f, blocked))}
         onMouseLeave={() => hover(null)}
       >
@@ -327,6 +341,7 @@ export function SplitButton({ f }: { f: Feature }) {
         <ChevronDown size={12} aria-hidden />
       </button>
       {menu && <Menu entries={menu.rows} anchor={{ el: menu.at }} label={f.label} onClose={() => setMenu(null)} />}
+      {helpAt && <HelpMenu f={f} at={helpAt} onClose={() => setHelpAt(null)} />}
     </div>
   );
 }

@@ -8,6 +8,8 @@ import { useLabel } from "../label/store";
 import { useMeasure } from "../measure/store";
 import { useModify } from "../modify/session";
 import { useHollow } from "../hollow/session";
+import { HelpButton } from "../help/HelpButton";
+import { panelTopic } from "../help/topics";
 import { useRepair } from "../repair/store";
 import { useStore } from "../store";
 import { useUi, type PanelSection } from "../ui";
@@ -66,6 +68,7 @@ export function RightPanel() {
   const collisionsOpen = useCollisions((c) => c.open);
   const modifyOpen = useModify((m) => m.session !== null);
   const hollowOpen = useHollow((h) => h.session !== null);
+  const bridging = useRepair((s) => s.editTool === "bridge");
   const panelTool = useUi((s) => s.panelTool);
   const setPanelTool = useUi((s) => s.setPanelTool);
   // Measuring, an analysis or Collision detection opened after a tool takes the panel over from it.
@@ -158,6 +161,11 @@ export function RightPanel() {
             )}
           </section>
         ))}
+        {mode && (
+          <div className="rpanel-help">
+            <HelpButton topic={panelTopic(mode, panelTool, bridging)} />
+          </div>
+        )}
         <Suspense fallback={null}>
           {mode === "modify" ? (
             <ManipulatePanel />

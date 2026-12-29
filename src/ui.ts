@@ -149,6 +149,8 @@ export interface Task {
 interface UiState {
   toasts: ToastItem[];
   dialog: Dialog;
+  /** The Help window's page (src/help/topics.ts), or null. It stands over a dialog, which stays open under it. */
+  help: string | null;
   contextMenu: ContextMenuState | null;
   /** Bumped each time a right-panel section is asked to take focus. */
   focus: { section: PanelSection; nonce: number } | null;
@@ -167,6 +169,8 @@ interface UiState {
   dismissToast(id: number): void;
   openDialog(dialog: Exclude<Dialog, null>): void;
   closeDialog(): void;
+  openHelp(topic: string): void;
+  closeHelp(): void;
   openContextMenu(menu: ContextMenuState): void;
   closeContextMenu(): void;
   focusSection(section: PanelSection): void;
@@ -185,6 +189,7 @@ function cancelPrompt(dialog: Dialog) {
 export const useUi = create<UiState>()((set, get) => ({
   toasts: [],
   dialog: null,
+  help: null,
   contextMenu: null,
   focus: null,
   hoverHint: null,
@@ -206,6 +211,12 @@ export const useUi = create<UiState>()((set, get) => ({
     const current = get().dialog;
     set({ dialog: null });
     cancelPrompt(current);
+  },
+  openHelp(topic) {
+    set({ help: topic, contextMenu: null });
+  },
+  closeHelp() {
+    set({ help: null });
   },
   openContextMenu(menu) {
     set({ contextMenu: menu });

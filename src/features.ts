@@ -4,7 +4,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   Activity, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignVerticalJustifyCenter, AppWindow, ArrowUpToLine, Compass, Construction, FileCode, Printer, Sheet, SunDim, AlignStartVertical, ArrowBigUp, ArrowDownLeft, ArrowDownToDot, ArrowDownToLine,
   ArrowDownUp, ArrowLeftRight, ArrowUpFromLine, Axis3d, BadgeInfo, Ban, Blend, Blocks, Box, Boxes, Bridge, Brush,
-  Camera, ChartArea, Check, CheckCheck, ChevronsDownUp, CircleDashed, CircleDot, CircleFadingPlus,   CirclePlus, CircleSmall, ClipboardList, ClipboardPaste, Combine, Contrast, Copy, CopyCheck, CopyPlus, CopyX,
+  Camera, ChartArea, Check, CheckCheck, ChevronsDownUp, CircleDashed, CircleDot, CircleFadingPlus, CircleHelp, CirclePlus, CircleSmall, ClipboardList, ClipboardPaste, Combine, Contrast, Copy, CopyCheck, CopyPlus, CopyX,
   Crosshair, Cuboid, Cylinder, Dices, Diff, Dot, DraftingCompass, Drill, Eraser, Expand, Eye, EyeOff, FileAxis3d,
   FileClock, FileOutput, FilePen, FilePlus, FileSearch, FileSliders, FileText, Focus, FolderOpen,
   FolderOutput, Fullscreen, Gem, Globe, Grid2x2, Grid3x2, Grid3x3, Group, HandGrab, Hexagon, Images,
@@ -111,6 +111,7 @@ import { autoArrange } from "./plates/session";
 import type { LabelKind } from "./label/types";
 import type { AlignHow, DuplicateMode } from "./arrange/types";
 import { openGenerateShell } from "./shell/session";
+import { topicOf } from "./help/topics";
 import { openHollow } from "./hollow/session";
 import { applyManipulate, closeManipulate, invertParts, isManipulateOpen, openManipulate } from "./modify/session";
 import { openMirror, openShear } from "./modify/transforms";
@@ -1112,6 +1113,7 @@ export const FEATURES: Feature[] = [
     })),
   ]),
   ...group("help", "Help", [
+    { id: "help.contents", ...cmd("tricky3D Help", CircleHelp, () => ui().openHelp("first-steps"), "How each tool works, what its settings do and what to watch out for.") },
     { id: "file.about", label: "About tricky3D", icon: Info, status: "ready", run: () => ui().openDialog({ kind: "about" }), hint: "Version, licence and credits." },
     { id: "help.system", ...soon("System information", BadgeInfo) },
     { id: "view.find-command", ...cmd("Find a command…", Search, () => ui().openDialog({ kind: "find-command" }), "Type a few letters of a command's name to see where it is, and run it."), keys: "view.find-command" },
@@ -1724,6 +1726,15 @@ export function missingFor(f: Feature, selected = store().selection.length): str
 
 /** The key that runs it now, as menus show it; undefined when it has none. */
 export const shortcutOf = (f: Feature): string | undefined => shortcutText(f.keys);
+
+/** The ribbon's right-click › Help for this command: its page, or in a few words what it does when it needs none. */
+export function helpFor(f: Feature): void {
+  // A menu has the page of the first of its commands that has one.
+  const topic = topicOf(f.id) ?? childrenOf(f.id).map((c) => topicOf(c.id)).find((t) => t !== null);
+  if (effectiveStatus(f) === "soon") toast(soonMessage(f));
+  else if (topic) ui().openHelp(topic);
+  else toast(f.hint ?? f.label);
+}
 
 /** Tooltip text: the soon message, or the label with its shortcut and hint (the reason it is blocked, if it is). */
 export function tooltipFor(f: Feature, blocked: string | null = null): string {

@@ -26,6 +26,18 @@
   animation: dlg-in 0.14s ease-out;
 }
 
+.dlg-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding-right: 16px;
+}
+
+.dlg-head .dlg-title {
+  flex: 1;
+  min-width: 0;
+}
+
 .dlg-title {
   margin: 0;
   padding: 14px 16px 4px;

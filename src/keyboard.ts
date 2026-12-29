@@ -113,7 +113,7 @@ function onKeyDown(e: KeyboardEvent) {
   // in the capture phase before any control sees them, so for those the mark says nothing and ours still run.
   if ((e.defaultPrevented && !isBrowserShortcut(e)) || e.isComposing) return;
   // Dialogs and open menus (the context menu included) handle their own keys (Esc closes them).
-  if (useUi.getState().dialog !== null || isMenuOpen()) return;
+  if (useUi.getState().dialog !== null || useUi.getState().help !== null || isMenuOpen()) return;
 
   // Esc first goes back from a loose piece on show, and leaves everything else as it is.
   if (e.key === "Escape" && !isTextEntry(e.target) && shownLoose()) {

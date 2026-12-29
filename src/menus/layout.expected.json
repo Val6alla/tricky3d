@@ -762,6 +762,7 @@
     ["view.language","Language"]
   ] },
   { "at": "Help", "entries": [
+    ["help.contents","tricky3D Help"],
     ["file.about","About tricky3D"],
     ["help.system","System information"],
     ["view.find-command","Find a command…","S"],
