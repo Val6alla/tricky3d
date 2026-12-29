@@ -5,6 +5,7 @@
 //! A *side* is one triangle's use of an edge: side `3 * t + k` runs from corner k of triangle t to
 //! corner (k + 1) % 3.
 
+use super::split_edges::paired_sides;
 use crate::mesh::{Mesh, bounds, vertex_roots};
 use crate::ops::compact;
 
@@ -354,7 +355,10 @@ pub enum Link {
     ManifoldEdge,
     /// An edge with exactly two sides running opposite ways: shells as the reference tool counts
     /// them (and the info panel, the Shells tab and Split shells into parts), apart wherever an
-    /// edge is open or non-manifold or its two triangles disagree about which way they face.
+    /// edge is open or its two triangles disagree about which way they face. An edge with more
+    /// sides joins the pairs that enclose solid when all its sides pair up (split_edges.rs), else
+    /// nothing: where bodies only touch, a file that welds equal points, such as STL, makes such
+    /// edges, and the shells are the ones from before the weld.
     Shell,
 }
 
@@ -378,8 +382,22 @@ pub fn components(mesh: &Mesh, edges: &Edges, link: Link) -> (Vec<u32>, usize) {
     }
     // Union-find over triangles (path halving); a root is the lowest triangle of its component.
     let mut parent: Vec<u32> = (0..count as u32).collect();
+    let glue = match link {
+        Link::Shell => paired_sides(mesh, edges),
+        _ => None,
+    };
     for e in 0..edges.len() as u32 {
         let sides = edges.sides(e);
+        if let Some(glue) = &glue
+            && sides.len() > 2
+        {
+            if sides.iter().all(|&s| glue[s as usize] != s) {
+                for &s in sides {
+                    unite(&mut parent, s / 3, glue[s as usize] / 3);
+                }
+            }
+            continue;
+        }
         let joins = match link {
             Link::Vertex | Link::Edge => sides.len() >= 2,
             Link::ManifoldEdge => sides.len() == 2,
@@ -389,10 +407,7 @@ pub fn components(mesh: &Mesh, edges: &Edges, link: Link) -> (Vec<u32>, usize) {
             continue;
         }
         for &s in &sides[1..] {
-            let (a, b) = (root(&mut parent, sides[0] / 3), root(&mut parent, s / 3));
-            if a != b {
-                parent[a.max(b) as usize] = a.min(b);
-            }
+            unite(&mut parent, sides[0] / 3, s / 3);
         }
     }
     // The root comes before every other triangle of its component, so its number is known.
@@ -406,6 +421,14 @@ pub fn components(mesh: &Mesh, edges: &Edges, link: Link) -> (Vec<u32>, usize) {
         }
     }
     (component, next as usize)
+}
+
+/// Joins the components of `a` and `b`; the lower root stays the root.
+fn unite(parent: &mut [u32], a: u32, b: u32) {
+    let (a, b) = (root(parent, a), root(parent, b));
+    if a != b {
+        parent[a.max(b) as usize] = a.min(b);
+    }
 }
 
 fn root(parent: &mut [u32], mut v: u32) -> u32 {
