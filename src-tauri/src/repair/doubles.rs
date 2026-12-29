@@ -131,16 +131,7 @@ fn kept_copies(mesh: &Mesh, first: &[u32], control: &mut Control) -> RepairResul
     let mut keep: Vec<bool> = (first.iter().enumerate())
         .map(|(t, &f)| f as usize == t)
         .collect();
-    let tris = mesh.indices.as_chunks::<3>().0;
-    let same_way = |t: usize, f: usize| {
-        let [a, b] = [t, f].map(|t| tris[t].map(|v| mesh.vertex(v)));
-        (0..3).any(|k| (0..3).all(|i| a[i] == b[(i + k) % 3]))
-    };
-    // Per group, at its first triangle: how many more face its way than the other.
-    let mut net = vec![0i32; first.len()];
-    for (t, &f) in first.iter().enumerate() {
-        net[f as usize] += if same_way(t, f as usize) { 1 } else { -1 };
-    }
+    let net = net_ways(mesh, first);
     let even: Vec<usize> = (0..first.len())
         .filter(|&t| keep[t] && net[t] == 0)
         .collect();
@@ -165,6 +156,29 @@ fn kept_copies(mesh: &Mesh, first: &[u32], control: &mut Control) -> RepairResul
         keep[t] = !inside;
     }
     Ok(keep)
+}
+
+/// Per group of `first`, at its first triangle: how many more face its way than the other.
+fn net_ways(mesh: &Mesh, first: &[u32]) -> Vec<i32> {
+    let tris = mesh.indices.as_chunks::<3>().0;
+    let same_way = |t: usize, f: usize| {
+        let [a, b] = [t, f].map(|t| tris[t].map(|v| mesh.vertex(v)));
+        (0..3).any(|k| (0..3).all(|i| a[i] == b[(i + k) % 3]))
+    };
+    let mut net = vec![0i32; first.len()];
+    for (t, &f) in first.iter().enumerate() {
+        net[f as usize] += if same_way(t, f as usize) { 1 } else { -1 };
+    }
+    net
+}
+
+/// The triangles drawn on both sides: one of each group with as many facing one way as the other.
+pub fn two_sided(mesh: &Mesh, control: &Control) -> RepairResult<Vec<u32>> {
+    let first = first_copies(mesh, control)?;
+    let net = net_ways(mesh, &first);
+    Ok((0..first.len() as u32)
+        .filter(|&t| first[t as usize] == t && net[t as usize] == 0)
+        .collect())
 }
 
 /// For each triangle, the first triangle over the same three corners: itself when no earlier one

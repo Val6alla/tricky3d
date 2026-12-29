@@ -209,13 +209,12 @@ fn pair_everywhere(
     only: Option<&[bool]>,
     control: &mut Control,
 ) -> RepairResult<(Vec<u32>, Vec<u32>, Vec<u32>)> {
-    let mut glue: Vec<u32> = (0..mesh.indices.len() as u32).collect();
-    for s in 0..glue.len() {
-        let twin = edges.twin(s as u32);
-        if twin != NONE {
-            glue[s] = twin;
-        }
-    }
+    let mut glue: Vec<u32> = (0..mesh.indices.len() as u32)
+        .map(|s| match edges.twin(s) {
+            NONE => s,
+            twin => twin,
+        })
+        .collect();
     let mut fins = Vec::new();
     for (n, &e) in many.iter().enumerate() {
         if n % 4096 == 0 {
