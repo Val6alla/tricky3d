@@ -1,11 +1,19 @@
 import { useId } from "react";
 import { AUTOSAVE_CHOICES, useStore, type AutosaveMinutes, type ImportPlacement } from "../store";
+import { IS_MAC } from "../platform";
+import type { ScrollAction } from "../viewport/controls";
 import { Dialog } from "./Dialog";
 
 const PLACEMENT_OPTIONS: { value: ImportPlacement; label: string }[] = [
   { value: "ask", label: "Ask each time" },
   { value: "always", label: "Always" },
   { value: "never", label: "Never" },
+];
+
+const SCROLL_OPTIONS: { value: ScrollAction; label: string }[] = [
+  { value: "auto", label: "Automatic" },
+  { value: "zoom", label: "Always zooms" },
+  { value: "orbit", label: "Always turns the view" },
 ];
 
 export function SettingsDialog({ onClose }: { onClose(): void }) {
@@ -15,6 +23,9 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
   const setImportPlacement = useStore((s) => s.setImportPlacement);
   const autosave = useStore((s) => s.autosaveMinutes);
   const setAutosave = useStore((s) => s.setAutosaveMinutes);
+  const scrollAction = useStore((s) => s.scrollAction);
+  const setScrollAction = useStore((s) => s.setScrollAction);
+  const scrollHelpId = useId();
   const helpId = useId();
   const placementHelpId = useId();
   const autosaveHelpId = useId();
@@ -38,6 +49,30 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
           </span>
         </label>
       </section>
+      {IS_MAC && (
+        <section className="dlg-section">
+          <h3 className="dlg-section-title">3D view</h3>
+          <label className="dlg-field">
+            <span className="dlg-label">Scrolling</span>
+            <select
+              className="dlg-input dlg-select"
+              value={scrollAction}
+              aria-describedby={scrollHelpId}
+              onChange={(e) => setScrollAction(SCROLL_OPTIONS.find((o) => o.value === e.target.value)?.value ?? "auto")}
+            >
+              {SCROLL_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            <span id={scrollHelpId} className="dlg-help">
+              Automatic: a mouse wheel zooms, and two fingers on a trackpad turn the view. If your mouse still turns the
+              view, choose Always zooms. Pinching always zooms.
+            </span>
+          </label>
+        </section>
+      )}
       <section className="dlg-section">
         <h3 className="dlg-section-title">Importing</h3>
         <label className="dlg-field">

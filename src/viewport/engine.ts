@@ -982,7 +982,7 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
     const others = () => (useRepair.getState().session && repair.group.visible ? [repair.surface] : (parts.pickTargets() as ThreeMesh[]));
     return zoomDepth(camera, pieceOnShow(), others, (targets) => depthReader.depthAt(camera, targets, width, height, clientX - rect.left, clientY - rect.top));
   }
-  const detachWheel = attachWheelNavigation(host, controls, motion.cancel, IS_MAC, surfaceDepth);
+  const detachWheel = attachWheelNavigation(host, controls, motion.cancel, IS_MAC, surfaceDepth, () => useStore.getState().scrollAction);
   const detachOptionPan = IS_MAC ? attachOptionDragPan(host, controls, () => gizmo.isActive()) : () => {};
   const unwatchPixelRatio = watchPixelRatio(resize);
   const resizeObserver = new ResizeObserver(resize);

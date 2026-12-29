@@ -22,16 +22,43 @@ export function createControls(camera: ViewCamera, canvas: HTMLCanvasElement): V
 
 type WheelInput = Pick<WheelEvent, "deltaX" | "deltaY" | "deltaMode"> & { wheelDeltaX?: number; wheelDeltaY?: number };
 
+/** What scrolling in the 3D view does on a Mac (Settings): by the device, or always the same. */
+export type ScrollAction = "auto" | "zoom" | "orbit";
+
+/** WebKit on macOS makes one line of a mouse wheel this many pixels (Scrollbar::pixelsPerLineStep). */
+const LINE = 40;
+
 /**
- * True for a trackpad's two-finger scroll, false for a mouse wheel's notches. WebKit and Chromium on macOS give a
- * trackpad's legacy wheelDelta as -3 × its delta, and a wheel's as multiples of 120 whatever the delta; without the
- * legacy fields, only a trackpad scrolls sideways (Shift + wheel is handled before this is asked).
+ * True for a trackpad's two-finger scroll, false for a mouse wheel. WebKit does not say which one it was, and its legacy
+ * wheelDelta is -3 × the delta for both. But a wheel's delta is macOS's accelerated line count, a 16.16 fixed-point
+ * number, times 40: 4.000244140625 for a slow notch, or 40 for a whole line. A trackpad gives whole points.
  */
 export function isTrackpadScroll(e: WheelInput): boolean {
   if (e.deltaMode !== 0) return false;
-  if (e.wheelDeltaY !== undefined && e.deltaY !== 0) return Math.abs(e.wheelDeltaY + 3 * e.deltaY) < 1;
-  if (e.wheelDeltaX !== undefined && e.deltaX !== 0) return Math.abs(e.wheelDeltaX + 3 * e.deltaX) < 1;
-  return e.deltaX !== 0;
+  // Only fingers scroll in both directions at once.
+  if (e.deltaX !== 0 && e.deltaY !== 0) return true;
+  const delta = e.deltaY || e.deltaX;
+  const legacy = e.deltaY !== 0 ? e.wheelDeltaY : e.wheelDeltaX;
+  // Chromium's legacy value for a wheel is ±120 a notch whatever the delta; without one, only a trackpad scrolls sideways.
+  if (legacy === undefined) return e.deltaX !== 0;
+  if (Math.abs(legacy + 3 * delta) >= 1) return false;
+  if (delta % LINE === 0) return false;
+  const fixed = (delta / LINE) * 65536;
+  return Number.isInteger(delta) || Math.abs(fixed - Math.round(fixed)) > 1e-3;
+}
+
+/** Wheel events closer together than this belong to one scroll, ms. */
+const SAME_SCROLL = 150;
+
+/** Decides by a scroll's first event, so a fast swipe or spin that passes a round number does not change its meaning. */
+function scrollDevice() {
+  let last = -Infinity;
+  let trackpad = false;
+  return (e: WheelEvent): boolean => {
+    if (!(e.timeStamp - last < SAME_SCROLL)) trackpad = isTrackpadScroll(e);
+    last = e.timeStamp;
+    return trackpad;
+  };
 }
 
 const forward = new Vector3();
@@ -85,7 +112,8 @@ function zoomOnSurface(controls: ViewControls, surfaceDepth: (clientX: number, c
 
 /**
  * Wheel gestures OrbitControls does not know. Shift + wheel (Shift + two-finger scroll on a trackpad) pans in screen
- * space instead of zooming. On macOS a trackpad's two-finger scroll orbits, as a right-drag of the same length would.
+ * space instead of zooming. On macOS a trackpad's two-finger scroll orbits, as a right-drag of the same length would,
+ * unless `scrollAction` (Settings) says what every scroll does.
  * Listens in the capture phase on `host` so OrbitControls on the canvas never sees these events. Pinch arrives as
  * ctrlKey + wheel, and a mouse wheel as plain wheel events: both are left to OrbitControls to zoom, on the surface under
  * the cursor (`surfaceDepth`: its depth there in mm, null for none).
@@ -96,10 +124,17 @@ export function attachWheelNavigation(
   onMove: () => void,
   isMac: boolean,
   surfaceDepth: (clientX: number, clientY: number) => number | null = () => null,
+  scrollAction: () => ScrollAction = () => "auto",
 ): () => void {
+  const fromTrackpad = scrollDevice();
+  const orbits = (e: WheelEvent) => {
+    const trackpad = fromTrackpad(e);
+    const action = scrollAction();
+    return action === "auto" ? trackpad : action === "orbit";
+  };
   const beforeZoom = zoomOnSurface(controls, surfaceDepth);
   const onWheel = (e: WheelEvent) => {
-    const orbit = !e.ctrlKey && !e.shiftKey && isMac && isTrackpadScroll(e);
+    const orbit = !e.ctrlKey && !e.shiftKey && isMac && orbits(e);
     if (e.ctrlKey || (!e.shiftKey && !orbit)) {
       beforeZoom(e);
       return;
