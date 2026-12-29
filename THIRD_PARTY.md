@@ -63,7 +63,7 @@ The icons come from the Lucide icon set (ISC), shipped inside lucide-react. Luci
 
 ## Software in the installers that is not part of tricky3D
 
-- **Windows: Microsoft Edge WebView2 Runtime.** tricky3D draws its window with WebView2. Windows 11 already includes it. So that installing never needs a download, the `.msi` and `.exe` installers carry Microsoft's WebView2 offline installer and run it only when the runtime is missing. WebView2 is Microsoft's software, freely redistributable under Microsoft's license terms. It is installed as its own program, not inside tricky3D's folder. Other apps share it, Microsoft keeps it up to date, and it stays installed if you remove tricky3D. tricky3D contains none of its code.
+- **Windows: Microsoft Edge WebView2 Runtime.** tricky3D draws its window with WebView2. Windows 11 already includes it. So that installing never needs a download, the installer carries Microsoft's WebView2 offline installer and runs it only when the runtime is missing. WebView2 is Microsoft's software, freely redistributable under Microsoft's license terms. It is installed as its own program, not inside tricky3D's folder. Other apps share it, Microsoft keeps it up to date, and it stays installed if you remove tricky3D. tricky3D contains none of its code.
 - **Linux AppImage: GTK, WebKitGTK and the libraries they use.** An AppImage carries the system libraries it needs so it runs on many distributions. These are mainly LGPL-2.1-or-later (GTK, GLib, WebKitGTK) with permissive licenses for the rest. The `.deb` package uses the copies already installed on the system.
 - **macOS:** tricky3D uses the WebKit that is part of macOS. The `.dmg` carries nothing else.
 

@@ -7,7 +7,7 @@
 param([Parameter(Mandatory)][string]$Version)
 $ErrorActionPreference = 'Stop'
 
-# Plain numbers only: the Windows .msi installer accepts no other version.
+# Plain numbers only, such as 0.3.0: the release tag and the installers' file names use the same version.
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Give the version as three numbers, for example 0.3.0 (got '$Version')." }
 $root = Split-Path $PSScriptRoot -Parent
 
