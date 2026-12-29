@@ -7,7 +7,7 @@ There are two kinds of colour. A display colour only tells parts apart on the sc
 
 ## What keeps them
 - Moving, turning, scaling and copying keep the file's colours.
-- After **Apply repair** the part has one colour for each triangle, so a picture gets coarser.
+- After **Apply repair** or **Repair many parts at once** the part has one colour for each triangle, so a picture gets coarser.
 
 ## Watch out for
 - Tools that make new triangles, such as cuts, Remesh and Boolean, drop the file's colours. tricky3D asks first.

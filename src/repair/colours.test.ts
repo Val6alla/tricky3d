@@ -5,12 +5,13 @@ import type { RunResult } from "./types";
 
 const ipc = vi.hoisted(() => ({ CANCELLED: "cancelled", runRepair: vi.fn(), cancelRepair: vi.fn(), checkMeshes: vi.fn(), findPieces: vi.fn() }));
 vi.mock("./ipc", () => ipc);
-vi.mock("./scripts", () => ({ loadScripts: async () => {}, actionSpec: () => undefined, enabledSteps: () => [], scriptProblems: () => [] }));
+vi.mock("./scripts", () => ({ loadScripts: async () => true, actionSpec: () => undefined, enabledSteps: () => [], scriptProblems: () => [], scriptById: () => ({ name: "Default repair", actions: [] }) }));
 
 import { projectOut, projectPart } from "../io/files";
 import { NO_PICTURE, setDecoded, type Paint } from "../texture/paint";
 import { coloursOf, shownColours } from "./colours";
-import { applyRepair, applyToolResult, enterRepair, redoRepair, runAction, undoRepair } from "./session";
+import { batchRepair } from "./home";
+import { applyRepair, applyToolResult, enterRepair, extractSelection, redoRepair, runAction, undoRepair } from "./session";
 import { DEFAULT_VIEW, useRepair } from "./store";
 
 const session = () => useRepair.getState().session!;
@@ -157,5 +158,34 @@ describe("Apply repair", () => {
     await repairIt();
     applyRepair("remove");
     expect(colours()).toEqual([null]);
+  });
+});
+
+describe("Colours without Apply repair", () => {
+  const parts = () => useStore.getState().parts;
+
+  it("stay on every part of Repair many parts at once", async () => {
+    const mesh = makeBox([10, 10, 10]);
+    useStore.getState().addParts([
+      { name: "Hull", mesh, color: "#ff8000", colors: own(), showColours: false },
+      { name: "Mast", mesh: makeBox([1, 1, 9]) },
+    ]);
+    useStore.setState({ selection: [] });
+    const made = { positions: mesh.positions, indices: Uint32Array.from([...mesh.indices.subarray(0, 6), 0, 1, 2]) };
+    ipc.runRepair.mockResolvedValueOnce(result(made, { origin: Uint32Array.from([4, 9, 0xffffffff]) }));
+    ipc.runRepair.mockResolvedValueOnce(result(makeBox([1, 1, 8]), {}));
+    await batchRepair();
+    expect(ipc.runRepair.mock.calls.map((c) => c[2].withOrigin)).toEqual([true, undefined]);
+    expect(parts().map((p) => p.colors && [...p.colors])).toEqual([[4, 0, 100, 9, 0, 100, 255, 128, 0], undefined]);
+    expect(parts()[0].showColours).toBe(false);
+  });
+
+  it("go along with an extracted selection", async () => {
+    await enter({ colors: own() });
+    const selection = new Uint8Array(12);
+    selection[3] = selection[8] = 1;
+    useRepair.setState({ session: { ...session(), selection, selectedCount: 2 } });
+    await extractSelection(false);
+    expect([...parts()[1].colors!]).toEqual([3, 0, 100, 8, 0, 100]);
   });
 });

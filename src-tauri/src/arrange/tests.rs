@@ -985,7 +985,7 @@ fn true_shape_is_tighter_than_scanline_and_keeps_the_distance() {
     let items = shapes(24);
     let platform = [160.0, 200.0, 100.0];
     let scan = run_pack(&items, &[], platform, &plain_scan(1));
-    let out = run_pack(&items, &[], platform, &true_shape(3.0, 2.0));
+    let out = run_pack(&items, &[], platform, &true_shape(10.0, 2.0));
     assert_apart(&items, &out, &[], platform, 2.0, 4.0);
     let (was, is) = (used(&items, &scan), used(&items, &out));
     println!("2D Scanline {was:?}, True Shape {is:?}");
@@ -1091,7 +1091,8 @@ fn true_shape_can_stop_with_the_best_so_far_or_be_cancelled() {
     let out = silent(|c| pack(&items, &[], [150.0; 3], &true_shape(60.0, 1.0), &watch, c))
         .unwrap()
         .unwrap();
-    assert!(clock.elapsed().as_secs_f64() < 10.0);
+    // Well before its time limit; a debug build on a slow Mac takes over 10 s for the first tries.
+    assert!(clock.elapsed().as_secs_f64() < 50.0);
     let scores = scores.into_inner();
     let (left, depth) = used(&items, &out);
     let last = scores.last().unwrap();

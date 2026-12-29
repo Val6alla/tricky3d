@@ -195,6 +195,15 @@ fn a_flat_post_in_a_wall_leaves_no_teeth() {
     );
 }
 
+/// The next row of points on the post's sides lies nearer than its rim sinks, so the sides fold over in the wall.
+#[test]
+fn a_post_with_fine_sides_leaves_no_ridge_along_its_rim() {
+    let fine = grid_box([20.0, 0.03, 5.0], [30.0, 4.0, 45.0], [20, 80, 80]);
+    let (_, after, _) = cleaned_and_repaired(&[wall(), fine]);
+    let worst = teeth(&after, [19.5, 30.5], [4.5, 38.0]);
+    assert!(worst < 3.0, "{worst}");
+}
+
 #[test]
 fn a_round_post_and_a_tilted_one_join_the_wall_closed() {
     // Its front line runs 0.03 mm in front of the wall.

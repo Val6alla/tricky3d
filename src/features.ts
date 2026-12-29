@@ -1372,7 +1372,7 @@ export const FEATURES: Feature[] = [
     { id: "context.ungroup", label: "Take out of group", icon: Ungroup, status: "ready", run: ungroupSelected, outsideRepair: true, needs: 1, unavailable: (s) => (s.parts.some((p) => p.group && s.selection.includes(p.id)) ? null : NOT_IN_A_GROUP), hint: "List the selected parts on their own again." },
     { id: "context.packing-settings", ...PACKING_SETTINGS },
     { id: "context.repair", ...REPAIR },
-    { id: "context.batch-repair", label: "Repair many parts at once", icon: ListChecks, status: "ready", run: () => void batchRepair(), rebuilds: true, outsideRepair: true, hint: "Run Default repair on the selected parts, or on every unlocked part." },
+    { id: "context.batch-repair", label: "Repair many parts at once", icon: ListChecks, status: "ready", run: () => void batchRepair(), outsideRepair: true, hint: "Run Default repair on the selected parts, or on every unlocked part." },
     { id: "context.delete", ...REMOVE },
     { id: "context.centre-view", label: "Centre view here", icon: Crosshair, status: "ready", run: centreViewHere, hint: "Orbit around this point from now on." },
     { id: "context.hide-selected", ...HIDE_SELECTED },

@@ -196,7 +196,7 @@ pub fn run(mesh: &Mesh, s: &SeamParams, control: &mut Control) -> RepairResult<O
         .collect();
     control.check()?;
     control.progress(0.7);
-    hold_folds(tris, &points, &normals, &mut moved);
+    hold_folds(tris, &points, &normals, &body, &tree, limit, &mut moved);
     hold_contacts(tris, &points, &body, &tree, &mut moved, control)?;
     let count = moved.iter().flatten().count();
     if count == 0 {
@@ -265,8 +265,44 @@ fn after(tri: &[u32; 3], points: &[P3], moved: &[Move]) -> [P3; 3] {
 }
 
 /// Keeps the points where they are round every triangle that would turn by more than 60 degrees or
-/// fold over. Such a fold comes loose as a speck when a repair takes the outer surface.
-fn hold_folds(tris: &[[u32; 3]], points: &[P3], normals: &[P3], moved: &mut [Move]) {
+/// fold over. Such a fold comes loose as a speck when a repair takes the outer surface. A fold that
+/// lies under the larger body's surface as a whole, such as the rim of a post's side, is harmless:
+/// the repair takes it away with the rest of what is inside.
+fn hold_folds(
+    tris: &[[u32; 3]],
+    points: &[P3],
+    normals: &[P3],
+    body: &[u32],
+    tree: &bvh::Bvh,
+    limit: f64,
+    moved: &mut [Move],
+) {
+    // Whether a point is under the surface of `into`, by the nearest of it within two limits.
+    let under = |p: P3, into: u32| {
+        let query = [p.map(|x| x - 2.0 * limit), p.map(|x| x + 2.0 * limit)];
+        let mut best: Option<(f64, f64)> = None;
+        tree.query(&query, |t| {
+            if body[t as usize] != into {
+                return;
+            }
+            let [a, b, c] = tris[t as usize].map(|w| points[w as usize]);
+            let away = sub(p, closest_on_triangle(p, a, b, c));
+            let d = exact::length(away);
+            if best.is_none_or(|(e, _)| d < e) {
+                best = Some((d, dot(away, normals[t as usize])));
+            }
+        });
+        best.is_some_and(|(_, side)| side < 0.0)
+    };
+    let buried = |tri: &[u32; 3], moved: &[Move]| {
+        let Some(into) = tri.iter().find_map(|&v| moved[v as usize].map(|(_, b)| b)) else {
+            return false;
+        };
+        tri.iter().all(|&v| match moved[v as usize] {
+            Some((x, b)) => b == into && under(x, into),
+            None => under(points[v as usize], into),
+        })
+    };
     let mut left: Vec<u32> = (0..tris.len() as u32)
         .filter(|&t| {
             tris[t as usize]
@@ -281,6 +317,7 @@ fn hold_folds(tris: &[[u32; 3]], points: &[P3], normals: &[P3], moved: &mut [Mov
                 let (was, is) = (normals[t as usize], normal(&after(tri, points, moved)));
                 tri.iter().any(|&v| moved[v as usize].is_some())
                     && dot(was, is) < 0.5 * exact::length(was) * exact::length(is)
+                    && !buried(tri, moved)
             })
             .collect();
         if folded.is_empty() {

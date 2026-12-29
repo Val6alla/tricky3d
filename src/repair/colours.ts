@@ -44,3 +44,9 @@ export function carryColours(from: MeshData, to: MeshData, origin: Uint32Array |
   }
   colours.set(to, after);
 }
+
+/** The colours of `mesh` as fields of the part it becomes, shown or not as `part` has them; none without colours. */
+export function lookOf(mesh: MeshData, part: Part | undefined): Pick<Part, "colors" | "showColours"> {
+  const colors = coloursOf(mesh);
+  return colors ? { colors, ...(part?.showColours === false && { showColours: false }) } : {};
+}
