@@ -19,10 +19,12 @@ import { placedPiece, settledPieces } from "../loose/carry";
 import { boundsOf, IDENTITY, type Bounds } from "../mesh";
 import { bakeMesh, weldMesh } from "../ops/bake";
 import { BUSY_DELAY_MS, freshColors, meshOperationRunning, WAIT_MESSAGE } from "../ops/meshOps";
-import { useStore, type MeshData, type Part } from "../store";
+import { PART_COLORS, useStore, type MeshData, type Part } from "../store";
 import { dialogSlotFree, toast, useUi } from "../ui";
 import { clearTriangleBvh } from "../viewport/triPick";
+import { showsColours } from "../texture/paint";
 import { checkFromStatus, primeCheck } from "./badges";
+import { carryColours, coloursOf, startColours } from "./colours";
 import { runSummary, runWarnings, selectionInfoText } from "./format";
 import { redoStep, pushStep, undoStep, type HistoryMove } from "./history";
 import { CANCELLED, cancelRepair, findPieces, runRepair } from "./ipc";
@@ -190,6 +192,7 @@ export function enterRepair(partId: string): void {
   const known = statuses.get(mesh);
   const kept = shapeOfPart(part);
   if (kept) batchShapes.set(mesh, placedShape(kept, part.matrix));
+  startColours(mesh, part);
   setSession({
     partId,
     partName: part.name,
@@ -206,7 +209,7 @@ export function enterRepair(partId: string): void {
     lastRun: null,
     hiddenTriangles: null,
   });
-  useRepair.setState({ panelTab: "status" });
+  useRepair.setState((s) => ({ panelTab: "status", view: { ...s.view, textures: showsColours(part) } }));
   watchProject();
   const ui = useUi.getState();
   tabBefore = ui.ribbonTab === "repair" ? null : ui.ribbonTab;
@@ -420,6 +423,8 @@ function withResult(now: RepairSession, started: Uint8Array, result: RunResult, 
   if (result.status) statuses.set(result.mesh, { status: result.status, highlights: result.highlights });
   const triangles = triangleCount(result.mesh);
   if (result.changed) {
+    const part = useStore.getState().parts.find((p) => p.id === now.partId);
+    carryColours(now.mesh, result.mesh, result.origin ?? null, part?.color ?? PART_COLORS[0]);
     if (result.shape) shapes.set(result.mesh, result.shape);
     next.shape = result.shape ?? null;
     next.past = pushStep(now.past, { label: request.label, mesh: now.mesh, selection: started }, [result.mesh, now.initialMesh]);
@@ -468,6 +473,7 @@ export function applyToolResult(label: string, from: MeshData, mesh: MeshData, o
     mesh,
     stats: null,
     edges: null,
+    origin,
     selection: Uint32Array.from(picked),
     selected: false,
     reports: [],
@@ -514,6 +520,7 @@ async function run(request: RunRequest): Promise<RunResult | null> {
       selection: request.selection,
       withStatus: request.withStatus,
       checkShape: request.lastRun,
+      ...(coloursOf(started.mesh) && { withOrigin: true }),
       onProgress: (p) => onProgress(job, p),
     });
     const now = session();

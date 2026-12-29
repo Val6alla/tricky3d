@@ -1,5 +1,6 @@
 // Repair panel › View: how the working copy is drawn (slim faces) and the Surface selection tool's tolerance.
 import { useStore } from "../../store";
+import { coloursOf, NO_REPAIR_COLOURS } from "../colours";
 import { useRepair } from "../store";
 import { SliderField } from "./controls";
 
@@ -12,24 +13,31 @@ export function ViewTab() {
   const view = useRepair((s) => s.view);
   const hideSoon = useStore((s) => s.hideSoon);
   const setView = useRepair((s) => s.setView);
+  const coloured = useRepair((s) => coloursOf(s.session?.mesh) !== undefined);
   const slim = view.slimColored || view.slimEdges;
 
   return (
     <div className="rp-body">
-      {!hideSoon && (
-        <section className="rp-group" aria-label="Part">
-          <h3 className="rp-title">Part</h3>
-          <div className="rp-checks">
-            {["Show textures", "Show transparent part"].map((label) => (
-              <label key={label} className="clip-check rp-check is-soon" title={`${label} is coming in a future version.`}>
-                <input type="checkbox" disabled checked={false} readOnly />
-                {label}
-                <span className="soon-pill">Soon</span>
-              </label>
-            ))}
-          </div>
-        </section>
-      )}
+      <section className="rp-group" aria-label="Part">
+        <h3 className="rp-title">Part</h3>
+        <div className="rp-checks">
+          <label
+            className="clip-check rp-check"
+            title={coloured ? "Draw the part in the colours of its file, one colour per triangle. Highlights stay on top." : `${NO_REPAIR_COLOURS}.`}
+          >
+            <input type="checkbox" disabled={!coloured} checked={coloured && view.textures} onChange={(e) => setView({ textures: e.target.checked })} />
+            Show textures
+          </label>
+          {!hideSoon && (
+            <label className="clip-check rp-check is-soon" title="Show transparent part is coming in a future version.">
+              <input type="checkbox" disabled checked={false} readOnly />
+              Show transparent part
+              <span className="soon-pill">Soon</span>
+            </label>
+          )}
+        </div>
+        {!coloured && <p className="rpanel-muted">{NO_REPAIR_COLOURS}.</p>}
+      </section>
       <section className="rp-group" aria-label="Show slim faces">
         <h3 className="rp-title">Show slim faces</h3>
         <div className="rp-checks">

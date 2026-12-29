@@ -94,10 +94,10 @@ describe("StatusTab", () => {
 describe("ViewTab", () => {
   const html = renderToStaticMarkup(<ViewTab />);
 
-  it("shows the Soon part switches disabled", () => {
-    for (const label of ["Show textures", "Show transparent part"]) {
-      expect(html).toContain(`<input type="checkbox" disabled="" readOnly=""/>${label}<span class="soon-pill">Soon</span>`);
-    }
+  it("shows Show transparent part as Soon, and Show textures greyed out with the reason without colours", () => {
+    expect(html).toContain(`<input type="checkbox" disabled="" readOnly=""/>Show transparent part<span class="soon-pill">Soon</span>`);
+    expect(html).toContain(`<input type="checkbox" disabled=""/>Show textures</label>`);
+    expect(html).toContain("The part has no colours or pictures from a file.");
   });
 
   it("starts with slim faces hidden, their 10° slider idle, and the surface tolerance at 180°", () => {

@@ -355,6 +355,33 @@ fn the_selection_follows_every_step_of_a_run() {
 }
 
 #[test]
+fn a_run_says_where_its_triangles_came_from_when_asked() {
+    // Triangles 2 and 3 go, then the hole is closed: ten triangles kept in order, then new ones.
+    let steps = json!([
+        step("remove_selected_triangles", json!({})),
+        step("close_all_holes", json!({}))
+    ]);
+    for asked in [false, true] {
+        let mut meta = run_meta(7, "Two steps", steps.clone(), false);
+        meta.insert("withOrigin".into(), json!(asked));
+        let bundle = through_the_window(
+            meta,
+            &[&cube()],
+            &[vec![("selection", BlobRef::U32(&[2, 3]))]],
+        );
+        let answer = run_ok(&RepairJobs::default(), bundle);
+        if !asked {
+            assert!(answer.blob("origin").is_none());
+            continue;
+        }
+        let origin = answer.u32s("origin");
+        assert_eq!(origin.len(), 12);
+        assert_eq!(origin[..10], [0, 1, 4, 5, 6, 7, 8, 9, 10, 11]);
+        assert_eq!(origin[10..], [u32::MAX; 2]);
+    }
+}
+
+#[test]
 fn a_home_edit_is_one_run_that_leaves_nothing_selected() {
     let jobs = RepairJobs::default();
     let (result, events) = run(

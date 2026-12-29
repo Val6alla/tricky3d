@@ -47,6 +47,8 @@ export interface RunOptions {
   withStatus: boolean;
   /** Compare the result's shape with `mesh` (a script; Rust always does it for Wrap). */
   checkShape?: boolean;
+  /** Say where the result's triangles came from (RunResult.origin). */
+  withOrigin?: boolean;
   onProgress?: (p: RepairProgress) => void;
 }
 
@@ -69,7 +71,7 @@ interface RunInfo {
  * with Rust's sentence for any other failure. A changed result's stats and problem edges go into meshCache.
  */
 export async function runRepair(mesh: MeshData, steps: ScriptStep[], opts: RunOptions): Promise<RunResult> {
-  const { job, label, selection, withStatus, checkShape = false, onProgress } = opts;
+  const { job, label, selection, withStatus, checkShape = false, withOrigin = false, onProgress } = opts;
   // Listening starts before the run so no early progress event is missed.
   const unlisten = onProgress
     ? await listen<RepairProgress>(PROGRESS_EVENT, (event) => {
@@ -77,7 +79,7 @@ export async function runRepair(mesh: MeshData, steps: ScriptStep[], opts: RunOp
       })
     : null;
   try {
-    const request = encodeBundle({ job, label, actions: steps, withStatus, checkShape }, [
+    const request = encodeBundle({ job, label, actions: steps, withStatus, checkShape, ...(withOrigin && { withOrigin }) }, [
       { info: {}, positions: mesh.positions, indices: mesh.indices, extra: { selection } },
     ]);
     return runResult(mesh, await invoke<ArrayBuffer>("repair_run", request));
@@ -115,6 +117,7 @@ function runResult(input: MeshData, buffer: ArrayBuffer): RunResult {
     stats,
     edges,
     selection: u32(extra, "selection") ?? new Uint32Array(0),
+    origin: u32(extra, "origin"),
     selected: meta.selected === true,
     reports: meta.reports ?? [],
     status,

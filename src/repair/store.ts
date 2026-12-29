@@ -10,8 +10,8 @@ export type RepairTab = "status" | "actions" | "scripts" | "shells" | "view";
 /** Status tab highlighting: everything on, the dihedral edge highlight off. */
 export const DEFAULT_HIGHLIGHT: HighlightSettings = { holes: true, triangles: true, edgesFrom: null, degenerate: true, errors: true };
 
-/** View tab: slim faces not shown, 10° smallest angle; Surface selection crosses every edge (180°). */
-export const DEFAULT_VIEW: ViewSettings = { slimColored: false, slimEdges: false, slimAngle: 10, surfaceTolerance: 180 };
+/** View tab: textures as the part has them (set on entering), slim faces not shown, 10° smallest angle; Surface selection crosses every edge (180°). */
+export const DEFAULT_VIEW: ViewSettings = { textures: false, slimColored: false, slimEdges: false, slimAngle: 10, surfaceTolerance: 180 };
 
 export interface RepairState {
   /** Every action and the built-in scripts, from Rust; null until loaded (src/repair/scripts.ts). */

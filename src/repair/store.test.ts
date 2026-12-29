@@ -12,7 +12,7 @@ describe("repair store", () => {
     expect(s.autoUpdate).toBe(false);
     expect(s.shellsAutoSelect).toBe(true);
     expect(s.highlight).toEqual({ holes: true, triangles: true, edgesFrom: null, degenerate: true, errors: true });
-    expect(s.view).toEqual({ slimColored: false, slimEdges: false, slimAngle: 10, surfaceTolerance: 180 });
+    expect(s.view).toEqual({ textures: false, slimColored: false, slimEdges: false, slimAngle: 10, surfaceTolerance: 180 });
   });
 
   it("changes settings with plain setters, keeping the fields a patch leaves out", () => {

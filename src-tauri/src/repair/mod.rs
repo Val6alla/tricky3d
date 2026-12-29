@@ -491,6 +491,8 @@ pub struct ScriptOutcome {
     pub reports: Vec<Report>,
     /// The highlight the last action that made one returned, if no later action changed the mesh.
     pub highlight: Option<Vec<u32>>,
+    /// Where each triangle of the result came from in the input.
+    pub origin: Origin,
 }
 
 /// Runs `actions` in order on `mesh`. `on_step(index, label)` is called before each action,
@@ -515,6 +517,7 @@ pub fn run_script(
     let mut changed = false;
     let mut selected = false;
     let mut highlight = None;
+    let mut origin = Origin::Same;
     // Warnings a later action may put right, as (report, warning, concern), and those one did, as
     // (report, warning, concern, the action that did).
     let mut open: Vec<(usize, usize, Concern)> = Vec::new();
@@ -537,6 +540,7 @@ pub fn run_script(
         }
         if outcome.changed {
             highlight = None;
+            origin = compose_origin(&origin, &outcome.origin);
         }
         if outcome.highlight.is_some() {
             highlight = outcome.highlight.clone();
@@ -592,6 +596,7 @@ pub fn run_script(
         selected,
         reports,
         highlight,
+        origin,
     })
 }
 

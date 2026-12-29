@@ -28,7 +28,7 @@ use crate::repair::scripts::{self, Imported, Script, Step, StoredScripts};
 use crate::repair::shape::{self, Shape};
 use crate::repair::status::{self, StatusDetail};
 use crate::repair::{
-    self, Action, ActionId, Control, RepairError, ScriptOutcome, defaults, shells,
+    self, Action, ActionId, Control, Origin, RepairError, ScriptOutcome, defaults, shells,
 };
 use crate::stats;
 
@@ -985,12 +985,14 @@ struct RunRequest {
     with_status: bool,
     /// Compare the result's shape with the part's (`repair::shape`): for scripts and Wrap.
     check_shape: bool,
+    /// Send which triangle each triangle of the result came from, for a working copy with colours.
+    with_origin: bool,
     mesh: Mesh,
     selection: Vec<u32>,
 }
 
-/// Reads and checks a repair_run request: meta {job, label, actions, withStatus, checkShape}, one
-/// mesh with `extra.selection`. Every enabled step is parsed here, so a bad one fails the run before
+/// Reads and checks a repair_run request: meta {job, label, actions, withStatus, checkShape,
+/// withOrigin}, one mesh with `extra.selection`. Every enabled step is parsed here, so a bad one fails the run before
 /// anything runs.
 fn run_request(bundle: Bundle) -> Result<RunRequest, String> {
     let damaged =
@@ -1011,6 +1013,7 @@ fn run_request(bundle: Bundle) -> Result<RunRequest, String> {
     };
     let with_status = flag("withStatus")?;
     let check_shape = flag("checkShape")?;
+    let with_origin = flag("withOrigin")?;
     let list = match meta.get("actions") {
         None | Some(Value::Null) => &[][..],
         Some(Value::Array(list)) => list.as_slice(),
@@ -1069,6 +1072,7 @@ fn run_request(bundle: Bundle) -> Result<RunRequest, String> {
         actions,
         with_status,
         check_shape,
+        with_origin,
         mesh: input.mesh,
         selection,
     })
@@ -1103,6 +1107,7 @@ pub fn repair_run(
             selected: false,
             reports: Vec::new(),
             highlight: None,
+            origin: Origin::Same,
         }
     } else {
         let events = RefCell::new(ProgressEvents::new(request.job, &request.actions, emit));
@@ -1144,7 +1149,13 @@ pub fn repair_run(
         None
     };
     // The run stays registered until its answer is built, so a cancel still reaches it.
-    let answer = run_response(&outcome, detail.as_ref(), checked_shape.as_ref(), cancel);
+    let answer = run_response(
+        &outcome,
+        detail.as_ref(),
+        checked_shape.as_ref(),
+        request.with_origin,
+        cancel,
+    );
     drop(full_speed);
     drop(running);
     answer
@@ -1164,6 +1175,7 @@ fn run_response(
     outcome: &ScriptOutcome,
     detail: Option<&StatusDetail>,
     shape: Option<&Shape>,
+    with_origin: bool,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, String> {
     // Every warning of the run once, in order; the reports carry them per action too.
@@ -1218,6 +1230,12 @@ fn run_response(
     }
     if let Some(highlight) = &outcome.highlight {
         extra.push(("intersecting", BlobRef::U32(highlight)));
+    }
+    // Without it the triangles are the input's, in order.
+    if let Origin::Map(origin) = &outcome.origin
+        && with_origin
+    {
+        extra.push(("origin", BlobRef::U32(origin)));
     }
     Ok(bundle::encode_with_extra(&meta, &[out], &[extra]))
 }

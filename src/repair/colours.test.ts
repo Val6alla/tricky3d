@@ -1,0 +1,86 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { makeBox, translation } from "../mesh";
+import { useStore, type MeshData } from "../store";
+import type { RunResult } from "./types";
+
+const ipc = vi.hoisted(() => ({ CANCELLED: "cancelled", runRepair: vi.fn(), cancelRepair: vi.fn(), checkMeshes: vi.fn(), findPieces: vi.fn() }));
+vi.mock("./ipc", () => ipc);
+vi.mock("./scripts", () => ({ loadScripts: async () => {}, actionSpec: () => undefined, enabledSteps: () => [], scriptProblems: () => [] }));
+
+import { coloursOf, shownColours } from "./colours";
+import { applyToolResult, enterRepair, redoRepair, runAction, undoRepair } from "./session";
+import { DEFAULT_VIEW, useRepair } from "./store";
+
+const session = () => useRepair.getState().session!;
+/** Triangle t in the colour (t, 0, 100). */
+const own = () => new Uint8Array(36).map((_, i) => [Math.floor(i / 3), 0, 100][i % 3]);
+const reds = (mesh: MeshData) => [...(coloursOf(mesh) ?? [])].filter((_, i) => i % 3 === 0);
+const result = (mesh: MeshData, over: Partial<RunResult>): RunResult => ({
+  changed: true, mesh, stats: null, edges: null, selection: new Uint32Array(0), selected: false, reports: [], status: null, highlights: null, intersecting: null, warnings: [], ...over,
+});
+
+async function enter(fields: { colors?: Uint8Array; showColours?: boolean }) {
+  const [id] = useStore.getState().addParts([{ name: "Hull", mesh: makeBox([10, 10, 10]), matrix: translation(5, 0, 0), color: "#ff8000", ...fields }]);
+  ipc.runRepair.mockImplementationOnce(async (mesh: MeshData) => result(mesh, { changed: false }));
+  enterRepair(id);
+  await vi.waitFor(() => expect(useRepair.getState().busy).toBeNull());
+}
+
+beforeEach(() => {
+  vi.stubGlobal("window", { setTimeout: () => 0 });
+  vi.stubGlobal("isTauri", true);
+  ipc.runRepair.mockReset();
+  ipc.cancelRepair.mockResolvedValue(undefined);
+  useRepair.setState({ session: null, busy: null, autoUpdate: false, view: DEFAULT_VIEW });
+  useStore.getState().newProject();
+});
+
+describe("Show textures in repair", () => {
+  it("is on or off as the part was, and off for a part without colours", async () => {
+    await enter({ colors: own() });
+    expect(useRepair.getState().view.textures).toBe(true);
+    expect([...shownColours(session().mesh)!]).toEqual([...own()]);
+    useRepair.setState({ session: null });
+    await enter({ colors: own(), showColours: false });
+    expect(useRepair.getState().view.textures).toBe(false);
+    expect(shownColours(session().mesh)).toBeUndefined();
+    useRepair.getState().setView({ textures: true });
+    expect(shownColours(session().mesh)).toBeDefined();
+    useRepair.setState({ session: null });
+    await enter({});
+    expect(useRepair.getState().view.textures).toBe(false);
+    expect(coloursOf(session().mesh)).toBeUndefined();
+  });
+
+  it("carries each triangle's colour through an action, gives new ones the part's, and follows undo and redo", async () => {
+    await enter({ colors: own() });
+    const first = session().mesh;
+    const made = { positions: first.positions, indices: Uint32Array.from([...first.indices.subarray(0, 9), 0, 1, 2]) };
+    ipc.runRepair.mockResolvedValueOnce(result(made, { origin: Uint32Array.from([7, 2, 11, 0xffffffff]) }));
+    await runAction("close_all_holes");
+    expect(ipc.runRepair.mock.calls[1][2].withOrigin).toBe(true);
+    expect(session().mesh).toBe(made);
+    expect([...coloursOf(made)!]).toEqual([7, 0, 100, 2, 0, 100, 11, 0, 100, 255, 128, 0]);
+    undoRepair();
+    expect(reds(session().mesh)).toEqual([...Array(12).keys()]);
+    redoRepair();
+    expect(reds(session().mesh)).toEqual([7, 2, 11, 255]);
+    // An action that keeps the triangles sends no origin.
+    const moved = { positions: made.positions.slice(), indices: made.indices };
+    ipc.runRepair.mockResolvedValueOnce(result(moved, { origin: null }));
+    await runAction("smooth_triangles");
+    expect(reds(session().mesh)).toEqual([7, 2, 11, 255]);
+    // And a mesh tool's result follows its origin too.
+    const less = { positions: made.positions, indices: made.indices.slice(0, 6) };
+    expect(applyToolResult("Reduce", moved, less, Uint32Array.from([3, 0]))).toBe(true);
+    expect(reds(session().mesh)).toEqual([255, 7]);
+  });
+
+  it("does not ask Rust for origins without colours", async () => {
+    await enter({});
+    ipc.runRepair.mockResolvedValueOnce(result(makeBox([1, 1, 1]), {}));
+    await runAction("close_all_holes");
+    expect(ipc.runRepair.mock.calls[1][2].withOrigin).toBeUndefined();
+    expect(coloursOf(session().mesh)).toBeUndefined();
+  });
+});

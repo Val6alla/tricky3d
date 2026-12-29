@@ -120,6 +120,23 @@ describe("colours and pictures of a part", () => {
     expect(withoutPictures(paint, new Set([deck]))).toBeUndefined();
   });
 
+  it("keeps the colours of a selected part as they are, with a glow; a plain part turns the selection colour", () => {
+    const theme = { selected: "#f28c28", backface: "#ff0000", openEdge: "#ff0000", edge: "#000000" } as Parameters<typeof createPartsLayer>[0];
+    const layer = createPartsLayer(theme);
+    const front = (i: number) => (layer.group.children[i].children[0] as Mesh).material as MeshStandardMaterial;
+    const look = (i: number) => [front(i).color.getHexString(), front(i).emissive.getHexString()];
+    const ids = s().parts.map((p) => p.id);
+    layer.sync(s().parts, [], "shaded", PLAIN_LOOK);
+    expect(look(0)).toEqual(["ffffff", "000000"]);
+    layer.sync(s().parts, ids, "shaded", PLAIN_LOOK);
+    expect(look(0)).toEqual(["ffffff", "f28c28"]);
+    expect(look(1)).toEqual(["f28c28", "000000"]);
+    // A mode's own colour wins over both.
+    layer.sync(s().parts, ids, "shaded", { ...PLAIN_LOOK, colors: new Map([[ids[0], "#3aa655"]]) });
+    expect(look(0)).toEqual(["3aa655", "000000"]);
+    layer.dispose();
+  });
+
   it("draws the pictures over their triangles and the others beside them, or the part colour when off", () => {
     const theme = { selected: "#0000ff", backface: "#ff0000", openEdge: "#ff0000", edge: "#000000" } as Parameters<typeof createPartsLayer>[0];
     const layer = createPartsLayer(theme);

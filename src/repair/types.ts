@@ -239,6 +239,9 @@ export interface RunResult {
   edges: Float32Array | null;
   /** The selection carried through the run (sorted triangle ids). */
   selection: Uint32Array;
+  /** The input triangle each triangle comes from (0xffffffff: a new one), when the run was asked for it; null when
+   *  they are the input's in order. */
+  origin?: Uint32Array | null;
   /** True when an action set the selection (Select by criteria, or an edit that leaves none), so it applies even
    *  when the mesh did not change. */
   selected: boolean;
@@ -321,6 +324,8 @@ export interface HighlightSettings {
 
 /** View tab settings. */
 export interface ViewSettings {
+  /** Draw the working copy in the colours of the part's file (src/repair/colours.ts). */
+  textures: boolean;
   slimColored: boolean;
   slimEdges: boolean;
   /** Degrees: triangles whose smallest angle is below this are slim. */

@@ -137,6 +137,40 @@ fn a_missing_or_broken_picture_or_library_only_warns() {
 }
 
 #[test]
+fn an_obj_that_names_materials_but_no_library_says_so() {
+    let f = Folder::new("colours-no-library");
+    let faces = "v 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl hull\nf 1 2 3\n";
+    for (name, obj, warns) in [
+        ("named.obj", faces.to_string(), true),
+        ("silent.obj", faces.replace("usemtl hull\n", ""), false),
+        (
+            "nameless.obj",
+            faces.replace("usemtl hull", "usemtl"),
+            false,
+        ),
+        // Colours behind the vertices: it does not come in grey.
+        (
+            "behind.obj",
+            faces
+                .replace(" 0\nv", " 0 1 0 0\nv")
+                .replace(" 0\nu", " 0 1 0 0\nu"),
+            false,
+        ),
+    ] {
+        let got = import(&f.put(name, obj));
+        assert_eq!(
+            got.warnings.len(),
+            usize::from(warns),
+            "{name}: {:?}",
+            got.warnings
+        );
+        if warns {
+            assert!(got.warnings[0].contains(".mtl"), "{:?}", got.warnings);
+        }
+    }
+}
+
+#[test]
 fn ply_colours_of_faces_and_of_vertices() {
     let f = Folder::new("colours-2");
     let head = |v: &str, l: &str| {
