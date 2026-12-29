@@ -399,6 +399,12 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+@container rp (max-width: 215px) {
+  .rp-grid-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .rp-run {
   min-width: 0;
   overflow: hidden;

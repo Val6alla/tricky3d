@@ -409,6 +409,7 @@
 /* "Separate cut parts by [5] mm" on one line. */
 .dlg-cut-gap {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -419,7 +420,7 @@
 
 .dlg-cut-gap .dlg-input {
   flex: none;
-  width: 64px;
+  width: 82px;
 }
 
 .dlg-cut-gap .dlg-input:disabled {

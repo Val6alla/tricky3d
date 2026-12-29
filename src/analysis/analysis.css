@@ -95,6 +95,28 @@
   border-top: 1px solid var(--surface-3);
 }
 
+/* A narrow panel: in tables with more than one value to a row, the row's name takes a line of its own and the values
+   share the next; four values take two lines. */
+@container rpanel (max-width: 330px) {
+  .an-table:has(th:nth-child(3)) tr {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .an-table:has(th:nth-child(3)) tr > * {
+    flex: 1 1 0;
+    padding-inline: 3px;
+  }
+
+  .an-table:has(th:nth-child(3)) tr > th:first-child {
+    flex-basis: 100%;
+  }
+
+  .an-table:has(th:nth-child(5)) tr > :not(:first-child) {
+    flex-basis: 40%;
+  }
+}
+
 .an-legend {
   display: flex;
   flex-wrap: wrap;
@@ -136,6 +158,7 @@
 .an-actions {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 6px;
   padding: 10px;

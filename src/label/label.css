@@ -60,7 +60,7 @@
 }
 
 .lbl-form .lbl-number {
-  width: 60px;
+  width: 82px;
   flex: none;
   text-align: right;
 }
@@ -76,6 +76,31 @@
   gap: 4px;
   font-size: var(--fs-sm);
   white-space: nowrap;
+}
+
+/* A narrow panel: the names go above their controls, and the font's name above its buttons. */
+@container rpanel (max-width: 300px) {
+  .lbl-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .lbl-form {
+    padding-inline: 6px;
+  }
+
+  .lbl-form select.dlg-input {
+    padding-inline: 2px;
+    font-size: var(--fs-xs);
+  }
+
+  .lbl-font {
+    flex-wrap: wrap;
+  }
+
+  .lbl-font-name {
+    flex-basis: 100%;
+  }
 }
 
 .lbl-picture {

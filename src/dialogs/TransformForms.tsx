@@ -372,16 +372,18 @@ function RotateForm({ ids, box, summary }: FormProps) {
           Angle
         </label>
         <div className="tf-inline">
-          <NumberInput
-            id={angleId}
-            inputRef={angleRef}
-            className="tf-angle"
-            value={angle}
-            onChange={editAngle}
-            invalid={!!error}
-            errorId={errorId}
-          />
-          <span className="dlg-unit">°</span>
+          <span className="tf-with-unit">
+            <NumberInput
+              id={angleId}
+              inputRef={angleRef}
+              className="tf-angle"
+              value={angle}
+              onChange={editAngle}
+              invalid={!!error}
+              errorId={errorId}
+            />
+            <span className="dlg-unit">°</span>
+          </span>
           <span className="tf-chips">
             {QUICK_ANGLES.map((q) => (
               <button

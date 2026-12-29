@@ -101,6 +101,11 @@
   align-items: center;
 }
 
+/* The one list among the fields takes a line of its own. */
+.hw-panel .md-field > .dlg-select {
+  grid-column: 1 / -1;
+}
+
 .hw-count {
   width: 4em;
 }

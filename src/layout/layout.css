@@ -373,7 +373,9 @@
 
 /* ---------- Right panel ---------- */
 
+/* A container, so that every panel in it can ask how wide it is: the user drags it from 200 px up. */
 .rpanel-content {
+  container: rpanel / inline-size;
   overflow: auto;
 }
 

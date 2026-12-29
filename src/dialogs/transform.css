@@ -119,7 +119,7 @@
 
 .tf-angle {
   flex: none;
-  width: 76px;
+  width: 82px;
 }
 
 .tf-help {
@@ -197,6 +197,60 @@
 .tool-panel .tf-inline,
 .tool-panel .tf-chips {
   flex-wrap: wrap;
+}
+
+/* The unit stays beside its field, also where the angle buttons go onto a line of their own. */
+.tf-with-unit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Narrow panels: X, Y and Z need room for values like -1234.567, with some to spare for macOS, whose letters are
+   wider. First each label takes a line of its own; at the narrowest the letters shrink too. */
+@container rpanel (max-width: 330px) {
+  .tool-panel .tf-table {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2px 4px;
+  }
+
+  .tool-panel .tf-table > :nth-child(4n + 1) {
+    grid-column: 1 / -1;
+  }
+
+  .tool-panel .tf-val,
+  .tool-panel .tf-th,
+  .tool-panel .tf-num {
+    padding-inline: 4px;
+  }
+}
+
+@container rpanel (max-width: 250px) {
+  .tool-panel .tf-table {
+    column-gap: 2px;
+  }
+
+  .tool-panel .dlg-grid-3 {
+    gap: 2px;
+  }
+
+  .tool-panel .tf-table .tf-val,
+  .tool-panel .tf-table .tf-num,
+  .tool-panel .dlg-grid-3 .tf-num {
+    padding-inline: 0 1px;
+    font-size: var(--fs-xs);
+  }
+
+  .tool-panel .tf-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .tool-panel .tf-seg-btn {
+    flex: 1 1 auto;
+    padding: 0 4px;
+  }
 }
 
 .tf-quick {
