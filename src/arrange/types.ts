@@ -50,4 +50,11 @@ export interface OrientCandidate extends OrientScores {
 export interface ArrangeProgress {
   job: number;
   fraction: number;
+  best?: BestSoFar;
+}
+
+/** `BestSoFar` in src-tauri/src/jobs/arrange.rs: parts left over, and the share of the platform's depth used, 0..1. */
+export interface BestSoFar {
+  left: number;
+  depth: number;
 }

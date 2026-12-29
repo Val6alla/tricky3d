@@ -124,6 +124,7 @@ pub fn run() {
             commands::repair_run,
             commands::repair_cancel,
             commands::arrange,
+            commands::arrange_finish,
             commands::analyze_part,
             commands::modify_run,
             commands::packing_presets_load,

@@ -8,7 +8,7 @@ import { PACKING_PRESETS } from "../dialogs/presets";
 import "../dialogs/transform.css";
 import { useStore } from "../store";
 import "./arrange.css";
-import { checkPack, loadPack, PACK_METHODS, pickFields, presetValues, runPack, Z_STEPS, type PackFields, type PackMethod } from "./pack";
+import { checkPack, loadPack, PACK_METHODS, pickFields, presetValues, runPack, TIME_LIMITS, Z_STEPS, FINE_Z_STEPS, type PackFields, type PackMethod } from "./pack";
 
 export function PackDialog({ method, onClose }: { method: PackMethod; onClose(): void }) {
   const platformHeight = useStore((s) => s.platform[2]);
@@ -237,6 +237,24 @@ export function PackForm({ fields, edit }: { fields: PackFields; edit(patch: Par
           <Box title="Expert packing options">
             <Choice label="Distance between parts" value={fields.spacing} options={SPACING} onChange={(spacing) => edit({ spacing })} />
             <Choice label="Voxel size" value={fields.voxel} options={VOXELS_2D} onChange={(voxel) => edit({ voxel })} />
+          </Box>
+          <Box title="Part selection">
+            <Selection fields={fields} edit={edit} />
+          </Box>
+        </>
+      );
+    case "true-shape-2d":
+      return (
+        <>
+          <Box title="Performance">
+            <Choice label="Time limit" value={fields.seconds} options={TIME_LIMITS} onChange={(seconds) => edit({ seconds })} />
+            <p className="dlg-note">Tries many orders of the parts and keeps the best. Auto-arrange takes this long for each platform.</p>
+          </Box>
+          <Box title="Packing options">
+            <Check label="Optimise alignment" checked={fields.align} onChange={(align) => edit({ align })} help="Turn each part to its smallest footprint first." />
+            <Choice label="Z-rotation steps" value={fields.zSteps} options={FINE_Z_STEPS} onChange={(zSteps) => edit({ zSteps })} />
+            <Mm label="Minimum part distance" value={fields.distance} onChange={(distance) => edit({ distance })} />
+            <Mm label="Distance to platform border" value={fields.wall} onChange={(wall) => edit({ wall })} />
           </Box>
           <Box title="Part selection">
             <Selection fields={fields} edit={edit} />

@@ -12,8 +12,8 @@ import { CLOSE_REPAIR_FIRST, isRepairing } from "../repair/session";
 import { DEFAULT_PACKING, realParts, useStore, type AppState, type NewPart, type Part, type Vec3 } from "../store";
 import { transformTargets } from "../transformTools";
 import { toast, useUi } from "../ui";
-import { runArrange, type ArrangePart } from "./ipc";
-import type { AlignHow, BoxAxes, DuplicateHow, DuplicateMode, OrientCandidate, OrientGoal, OrientScores } from "./types";
+import { finishArrange, runArrange, type ArrangePart } from "./ipc";
+import type { AlignHow, BestSoFar, BoxAxes, DuplicateHow, DuplicateMode, OrientCandidate, OrientGoal, OrientScores } from "./types";
 
 /** A run in progress: what the busy box shows, and what Cancel stops. */
 export interface ArrangeBusy {
@@ -21,6 +21,10 @@ export interface ArrangeBusy {
   label: string;
   fraction: number;
   cancelling: boolean;
+  /** 2D True Shape: the best packing so far, once there is one. */
+  best?: BestSoFar;
+  /** Use the best so far was pressed. */
+  finishing?: boolean;
 }
 
 export const useArrange = create<{ busy: ArrangeBusy | null }>(() => ({ busy: null }));
@@ -34,6 +38,14 @@ export function cancelArrange(): void {
   useArrange.setState({ busy: { ...busy, cancelling: true } });
   cancelRepair(busy.job).catch(() => {});
   cancelManifold();
+}
+
+/** Ends the search with the best packing so far, which is then applied. */
+export function keepBestSoFar(): void {
+  const busy = useArrange.getState().busy;
+  if (!busy?.best || busy.cancelling || busy.finishing) return;
+  useArrange.setState({ busy: { ...busy, finishing: true } });
+  finishArrange(busy.job).catch(() => {});
 }
 
 /** Says why an arrange command cannot start now, or returns false when it can. */
@@ -79,7 +91,7 @@ export async function arrangeJob(
  * Runs `work` in Rust as the one mesh operation, with the busy box's progress and Cancel (cancelRepair of the job).
  * Returns its answer, or null when it was cancelled, failed (said in a toast) or one of `inputs` changed meanwhile.
  */
-export async function busyJob<T>(label: string, inputs: readonly Part[], work: (job: number, onProgress: (fraction: number) => void) => Promise<T>): Promise<T | null> {
+export async function busyJob<T>(label: string, inputs: readonly Part[], work: (job: number, onProgress: (fraction: number, best?: BestSoFar) => void) => Promise<T>): Promise<T | null> {
   const generation = s().generation;
   const job = nextJob();
   let answer: T | null = null;
@@ -88,9 +100,9 @@ export async function busyJob<T>(label: string, inputs: readonly Part[], work: (
   try {
     await runMeshOperation(label, `Could not finish ${label}`, async () => {
       try {
-        const reply = await work(job, (fraction) => {
+        const reply = await work(job, (fraction, best) => {
           const busy = useArrange.getState().busy;
-          if (busy?.job === job) useArrange.setState({ busy: { ...busy, fraction } });
+          if (busy?.job === job) useArrange.setState({ busy: { ...busy, fraction, best: best ?? busy.best } });
         });
         if (useArrange.getState().busy?.cancelling) {
           cancelled = true;

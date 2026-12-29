@@ -705,12 +705,13 @@ const DUPLICATE_HINTS: Record<DuplicateMode, string> = {
 
 const duplicate = (mode: DuplicateMode) => () => openDuplicate(mode);
 
-const PACK_HINT = "Arrange the parts on the platform in as little room as possible, by one of four methods.";
+const PACK_HINT = "Arrange the parts on the platform in as little room as possible, by one of five methods.";
 
 const PACK_HINTS: Record<PackMethod, string> = {
   "bounding-box": "Pack the parts' boxes, unturned: the fastest, least tight.",
   scanline2d: "Lay the parts out in one layer on the platform by their real outline, turned about Z.",
   scanline3d: "Stack the parts by their real shape, each where its top ends lowest.",
+  "true-shape-2d": "Like Scanline, but looks for up to the time you set for the order and turns that take the least of the platform's depth.",
   "monte-carlo": "Shake the parts into the gaps, seeded, keeping the packing height low; follows each part's priority and rotation.",
 };
 

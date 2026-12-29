@@ -8,6 +8,7 @@ pub mod duplicate;
 pub mod hull;
 pub mod orient;
 pub mod pack;
+pub mod true_shape;
 
 #[cfg(test)]
 mod tests;

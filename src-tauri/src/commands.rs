@@ -825,6 +825,12 @@ pub async fn arrange(window: Window, request: Request<'_>) -> Result<Response, S
     .map(Response::new)
 }
 
+/// Ends a 2D True Shape pack with the best so far. Only sets a flag, so it runs right here.
+#[tauri::command]
+pub fn arrange_finish(registry: State<'_, RepairJobs>, job: u64) {
+    registry.finish(job);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Modify's mesh tools (src/modify/ipc.ts).
 

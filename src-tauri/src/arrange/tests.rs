@@ -3,6 +3,7 @@
 use super::align::{Align, align};
 use super::duplicate::{Copies, Duplicate, GridAxis, Spacing, duplicate};
 use super::orient::{BoxAxes, Goal, Turn, lay_flat_at, lay_flat_auto, min_box, orient};
+use super::true_shape::Watch;
 use super::*;
 use crate::mesh::{Matrix, make_box};
 use crate::repair::silent;
@@ -506,7 +507,7 @@ fn item(mesh: &crate::mesh::Mesh, m: Matrix, priority: i32) -> Item {
 }
 
 fn run_pack(items: &[Item], obstacles: &[World], platform: V3, method: &Method) -> Outcome {
-    silent(|c| pack(items, obstacles, platform, method, c))
+    silent(|c| pack(items, obstacles, platform, method, &Watch::none(), c))
         .unwrap()
         .unwrap()
 }
@@ -800,7 +801,7 @@ fn packing_settings_out_of_range_are_refused() {
         spacing: 1,
         voxel: 1.0,
     };
-    let answer = silent(|c| pack(&items, &[], [100.0; 3], &bad, c)).unwrap();
+    let answer = silent(|c| pack(&items, &[], [100.0; 3], &bad, &Watch::none(), c)).unwrap();
     assert!(answer.is_err());
 }
 
@@ -815,11 +816,340 @@ fn a_cancelled_pack_stops_with_cancelled() {
                 cancel.store(true, Ordering::Relaxed);
             }
         });
-        let answer = pack(&items, &[], [150.0; 3], &mc(5, 1), &mut control);
+        let answer = pack(
+            &items,
+            &[],
+            [150.0; 3],
+            &mc(5, 1),
+            &Watch::none(),
+            &mut control,
+        );
         assert_eq!(
             answer.err(),
             Some(crate::repair::RepairError::Cancelled),
             "at {at}"
         );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// 2D True Shape
+
+fn true_shape(seconds: f64, distance: f64) -> Method {
+    Method::TrueShape2d {
+        align: true,
+        z_steps: 24,
+        wall: 4.0,
+        distance,
+        seconds,
+        seed: 1,
+    }
+}
+
+/// 2D Scanline as its window offers it, with `spacing` cells of 1 mm.
+fn plain_scan(spacing: u32) -> Method {
+    Method::Scanline2d {
+        performance: 5,
+        align: true,
+        z_steps: 24,
+        wall: 4.0,
+        spacing,
+        voxel: 1.0,
+    }
+}
+
+/// How many are left over, and how far back the packed ones reach.
+fn used(items: &[Item], out: &Outcome) -> (usize, f64) {
+    let depth = (placed(items, out).iter().zip(&out.fits))
+        .filter(|(_, f)| **f)
+        .map(|(w, _)| w.bounds().unwrap()[1][1])
+        .fold(0.0, f64::max);
+    (out.fits.iter().filter(|f| !**f).count(), depth)
+}
+
+/// On the meshes: at least `distance` between every two parts, `wall` to the sides, all standing on the platform.
+fn assert_apart(
+    items: &[Item],
+    out: &Outcome,
+    obstacles: &[World],
+    platform: V3,
+    distance: f64,
+    wall: f64,
+) {
+    let mut bodies: Vec<Body> = (placed(items, out).into_iter().zip(&out.fits))
+        .filter(|(_, f)| **f)
+        .map(|(w, _)| {
+            let b = w.bounds().unwrap();
+            assert!(b[0][2].abs() < 1e-9, "not on the platform: {b:?}");
+            for k in 0..2 {
+                assert!(
+                    b[0][k] >= wall - 1e-9 && b[1][k] <= platform[k] - wall + 1e-9,
+                    "{b:?}"
+                );
+            }
+            Body::new(w)
+        })
+        .collect();
+    let packed = bodies.len();
+    bodies.extend(obstacles.iter().cloned().map(Body::new));
+    for i in 0..packed {
+        for j in i + 1..bodies.len() {
+            assert!(!collide(&bodies[i], &bodies[j]), "{i} and {j} collide");
+            if let Some((d, ..)) =
+                super::collide::closer_than(&bodies[i], &bodies[j], distance - 1e-6)
+            {
+                panic!("{i} and {j} are {d} mm apart, not {distance}");
+            }
+        }
+    }
+}
+
+/// A flat plate with the outline `xy`, `h` high, scaled by `k`: outlines that go round, faces out.
+fn plate(xy: &[[f64; 2]], k: f64, h: f64) -> crate::mesh::Mesh {
+    let flat: Vec<f64> = xy.iter().flatten().map(|v| v * k).collect();
+    let caps = earcutr::earcut(&flat, &[], 2).unwrap();
+    let mut w = crate::mesh::Welder::new(0);
+    let p = |i: usize, z: f64| [flat[2 * i] as f32, flat[2 * i + 1] as f32, z as f32];
+    for t in caps.chunks(3) {
+        let area = |a: usize, b: usize, c: usize| {
+            (flat[2 * b] - flat[2 * a]) * (flat[2 * c + 1] - flat[2 * a + 1])
+                - (flat[2 * b + 1] - flat[2 * a + 1]) * (flat[2 * c] - flat[2 * a])
+        };
+        let [a, b, c] = if area(t[0], t[1], t[2]) > 0.0 {
+            [t[0], t[1], t[2]]
+        } else {
+            [t[0], t[2], t[1]]
+        };
+        w.triangle(p(a, h), p(b, h), p(c, h));
+        w.triangle(p(a, 0.0), p(c, 0.0), p(b, 0.0));
+    }
+    for i in 0..xy.len() {
+        let j = (i + 1) % xy.len();
+        w.triangle(p(i, 0.0), p(j, 0.0), p(j, h));
+        w.triangle(p(i, 0.0), p(j, h), p(i, h));
+    }
+    w.finish().unwrap()
+}
+
+/// An arc `inner` to `outer` wide over `degrees`; a full turn leaves a hairline open, so it stays one outline.
+fn arc(inner: f64, outer: f64, degrees: f64) -> Vec<[f64; 2]> {
+    let n = 32;
+    let at = |r: f64, i: usize| {
+        let a = (degrees * i as f64 / n as f64).to_radians();
+        [r * a.cos(), r * a.sin()]
+    };
+    (0..=n)
+        .map(|i| at(outer, i))
+        .chain((0..=n).rev().map(|i| at(inner, i)))
+        .collect()
+}
+
+const L: [[f64; 2]; 6] = [
+    [0.0, 0.0],
+    [30.0, 0.0],
+    [30.0, 8.0],
+    [8.0, 8.0],
+    [8.0, 30.0],
+    [0.0, 30.0],
+];
+const U: [[f64; 2]; 8] = [
+    [0.0, 0.0],
+    [30.0, 0.0],
+    [30.0, 25.0],
+    [23.0, 25.0],
+    [23.0, 7.0],
+    [7.0, 7.0],
+    [7.0, 25.0],
+    [0.0, 25.0],
+];
+
+/// `n` L, U and arc shapes of different sizes, turned this way and that.
+fn shapes(n: usize) -> Vec<Item> {
+    let mut random = super::pack::Random(9);
+    (0..n)
+        .map(|i| {
+            let k = 0.7 + 0.1 * random.below(7) as f64;
+            let mesh = match i % 3 {
+                0 => plate(&L, k, 5.0),
+                1 => plate(&U, k, 5.0),
+                _ => plate(&arc(12.0, 19.0, 200.0), k, 5.0),
+            };
+            let turn = rot_z((random.below(360) as f64).to_radians());
+            item(&mesh, matrix(&turn, [300.0, 10.0 * i as f64, 0.0]), 5)
+        })
+        .collect()
+}
+
+#[test]
+fn true_shape_is_tighter_than_scanline_and_keeps_the_distance() {
+    let items = shapes(24);
+    let platform = [160.0, 200.0, 100.0];
+    let scan = run_pack(&items, &[], platform, &plain_scan(1));
+    let out = run_pack(&items, &[], platform, &true_shape(3.0, 2.0));
+    assert_apart(&items, &out, &[], platform, 2.0, 4.0);
+    let (was, is) = (used(&items, &scan), used(&items, &out));
+    println!("2D Scanline {was:?}, True Shape {is:?}");
+    assert!(
+        is.0 <= was.0 && is.1 < 0.95 * was.1,
+        "{is:?} against {was:?}"
+    );
+}
+
+#[test]
+fn true_shape_is_never_worse_than_scanline() {
+    let boxes: Vec<Item> = (0..12)
+        .map(|i| {
+            item(
+                &make_box([0.0; 3], [20.0 + i as f32, 12.0, 5.0]),
+                matrix(&rot_z(0.2 * i as f64), [200.0, 0.0, 0.0]),
+                5,
+            )
+        })
+        .collect();
+    let ls: Vec<Item> = (0..8)
+        .map(|_| item(&plate(&L, 1.0, 5.0), matrix(&IDENTITY_ROT, [0.0; 3]), 5))
+        .collect();
+    let one = vec![item(
+        &plate(&L, 1.0, 5.0),
+        matrix(&IDENTITY_ROT, [0.0; 3]),
+        5,
+    )];
+    let mut rings: Vec<Item> = (0..3)
+        .map(|_| {
+            item(
+                &plate(&arc(14.0, 20.0, 359.0), 1.0, 5.0),
+                matrix(&IDENTITY_ROT, [0.0; 3]),
+                5,
+            )
+        })
+        .collect();
+    rings.extend((0..6).map(|_| {
+        item(
+            &make_box([0.0; 3], [9.0, 9.0, 6.0]),
+            matrix(&IDENTITY_ROT, [0.0; 3]),
+            5,
+        )
+    }));
+    let platform = [100.0, 120.0, 60.0];
+    for (what, items) in [("boxes", boxes), ("Ls", ls), ("one", one), ("rings", rings)] {
+        for spacing in [0, 1] {
+            let distance = 2.0 * f64::from(spacing);
+            let scan = used(
+                &items,
+                &run_pack(&items, &[], platform, &plain_scan(spacing)),
+            );
+            let out = run_pack(&items, &[], platform, &true_shape(0.7, distance));
+            assert_apart(&items, &out, &[], platform, distance, 4.0);
+            let is = used(&items, &out);
+            println!("{what} at {distance} mm: 2D Scanline {scan:?}, True Shape {is:?}");
+            assert!(
+                is.0 < scan.0 || (is.0 == scan.0 && is.1 <= scan.1 + 1e-9),
+                "{what}: {is:?} against {scan:?}"
+            );
+            if what == "rings" {
+                // The small boxes stand in the rings, so the rings alone take as much depth.
+                let alone = run_pack(&items[..3], &[], platform, &true_shape(0.7, distance));
+                assert!(is.1 < used(&items[..3], &alone).1 + 3.0, "{is:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn true_shape_goes_round_locked_parts_and_by_priority() {
+    let platform = [120.0, 120.0, 60.0];
+    let locked = [World::new(
+        &make_box([0.0; 3], [30.0, 30.0, 20.0]),
+        &matrix(&IDENTITY_ROT, [10.0, 0.0, 0.0]),
+    )];
+    let mut items = shapes(20);
+    items[7].priority = 9;
+    let out = run_pack(&items, &locked, platform, &true_shape(1.0, 1.5));
+    assert_apart(&items, &out, &locked, platform, 1.5, 4.0);
+    assert!(out.fits[7]);
+    assert!(
+        out.fits.iter().any(|f| !f),
+        "more than fits, to see what is left over"
+    );
+    assert_no_collisions(&items, &out, &locked, platform, "True Shape");
+}
+
+#[test]
+fn true_shape_can_stop_with_the_best_so_far_or_be_cancelled() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let items = shapes(12);
+    let finish = AtomicBool::new(false);
+    let scores = std::cell::RefCell::new(Vec::new());
+    let clock = std::time::Instant::now();
+    let watch = Watch {
+        finish: &finish,
+        best: &|score| {
+            scores.borrow_mut().push(score);
+            finish.store(true, Ordering::Relaxed);
+        },
+    };
+    let out = silent(|c| pack(&items, &[], [150.0; 3], &true_shape(60.0, 1.0), &watch, c))
+        .unwrap()
+        .unwrap();
+    assert!(clock.elapsed().as_secs_f64() < 10.0);
+    let scores = scores.into_inner();
+    let (left, depth) = used(&items, &out);
+    let last = scores.last().unwrap();
+    assert!(last.left == left && (last.depth - depth).abs() < 1e-6);
+    let cancel = AtomicBool::new(false);
+    let mut control = crate::repair::Control::new(&cancel, |f| {
+        if f > 0.041 {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    });
+    let answer = pack(
+        &items,
+        &[],
+        [150.0; 3],
+        &true_shape(60.0, 1.0),
+        &Watch::none(),
+        &mut control,
+    );
+    assert_eq!(answer.err(), Some(crate::repair::RepairError::Cancelled));
+}
+
+/// The search ends by itself when there are few orders to try, so nothing depends on the clock.
+#[test]
+fn true_shape_gives_the_same_result_for_the_same_parts() {
+    let items = shapes(3);
+    let run = || run_pack(&items, &[], [80.0, 150.0, 50.0], &true_shape(120.0, 1.0));
+    let clock = std::time::Instant::now();
+    assert_eq!(run(), run());
+    assert!(clock.elapsed().as_secs_f64() < 60.0);
+}
+
+/// 40 shapes: what 1, 3, 10 and 30 seconds give against 2D Scanline.
+#[test]
+#[ignore]
+fn true_shape_timing() {
+    let items = shapes(40);
+    let platform = [160.0, 260.0, 100.0];
+    println!(
+        "2D Scanline {:?}",
+        used(&items, &run_pack(&items, &[], platform, &plain_scan(1)))
+    );
+    for z in [12, 24] {
+        for seconds in [1.0, 3.0, 10.0] {
+            let method = Method::TrueShape2d {
+                align: true,
+                z_steps: z,
+                wall: 4.0,
+                distance: 2.0,
+                seconds,
+                seed: 1,
+            };
+            let clock = std::time::Instant::now();
+            let out = run_pack(&items, &[], platform, &method);
+            println!(
+                "{z} turns, {seconds} s: {:?} in {:.1} s",
+                used(&items, &out),
+                clock.elapsed().as_secs_f64()
+            );
+        }
     }
 }

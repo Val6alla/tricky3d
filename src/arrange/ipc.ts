@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { encodeBundle } from "../io/bundle";
 import { opResult, partMeshes, type PartMesh } from "../io/ipc";
 import type { PartRotation, Vec3 } from "../store";
-import type { ArrangeProgress } from "./types";
+import type { ArrangeProgress, BestSoFar } from "./types";
 
 /** The Tauri event the arrange command reports its progress with. */
 export const ARRANGE_PROGRESS = "arrange-progress";
@@ -18,6 +18,11 @@ export interface ArrangePart extends PartMesh {
   rotation?: PartRotation;
 }
 
+/** Ends the 2D True Shape pack `job` with the best so far; its answer then comes as usual. */
+export async function finishArrange(job: number): Promise<void> {
+  await invoke("arrange_finish", { job });
+}
+
 /**
  * Runs `action` ("align", "duplicate", "lay-flat", "lay-flat-auto", "min-box", "orient", "pack") with its settings on
  * the parts, and returns Rust's answer. Cancel with cancelRepair(job), which makes this reject with CANCELLED.
@@ -28,11 +33,11 @@ export async function runArrange(
   parts: ArrangePart[],
   platform: Vec3,
   job: number,
-  onProgress?: (fraction: number) => void,
+  onProgress?: (fraction: number, best?: BestSoFar) => void,
 ): Promise<Record<string, unknown>> {
   const unlisten = onProgress
     ? await listen<ArrangeProgress>(ARRANGE_PROGRESS, (event) => {
-        if (event.payload.job === job) onProgress(event.payload.fraction);
+        if (event.payload.job === job) onProgress(event.payload.fraction, event.payload.best);
       })
     : null;
   try {
