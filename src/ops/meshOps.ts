@@ -8,10 +8,12 @@
 // - results are thrown away when the input parts changed meanwhile, so nothing partial or outdated is ever added;
 // - each operation commits exactly one replaceParts, which is one undo step, after priming meshCache for every result
 //   (otherwise the viewport would measure problem edges on the main thread).
+import { busyJob, useArrange } from "../arrange/session";
 import { normalized, useClip, type CutScope } from "../clip";
 import { browserOnly, countParts, errorMessage, sourceOf } from "../io/files";
-import { analyzeMeshes, cutMeshes, mergeMeshes, splitShells, type AnalyzedMesh, type PartMesh } from "../io/ipc";
+import { analyzeMeshes, cutMeshes, mergeMeshes, splitShells, type AnalyzedMesh, type JobRun, type PartMesh } from "../io/ipc";
 import { primeMeshCaches } from "../meshCache";
+import { CANCELLED } from "../repair/ipc";
 import { CLOSE_REPAIR_FIRST, enterRepair, isRepairing } from "../repair/session";
 import { PART_COLORS, useStore, type AppState, type MeshData, type Part } from "../store";
 import { leftOutParts, transformTargets, type Targets } from "../transformTools";
@@ -66,8 +68,9 @@ export function leftOutMessage(t: Pick<Targets, "hidden" | "locked">, past: stri
 
 export const WAIT_MESSAGE = "Wait for the current operation to finish.";
 
-/** The cut warning, shown once per cut. */
-export const OPEN_CUT_WARNING = "Part was not closed. Some cut surfaces could not be filled.";
+/** The cut warning, shown once per cut. Repair after the cut may close a damaged hollow part's pieces as solid ones. */
+export const OPEN_CUT_WARNING =
+  "Part was not closed. Some cut surfaces could not be filled. It is better to undo, run Extended repair, and then cut.";
 
 export function staleMessage(op: string): string {
   return `${op} was stopped because the parts changed while it ran.`;
@@ -451,6 +454,9 @@ function openCutTool(tool: "cut" | "free-cut"): void {
   if (targetsOrExplain(scopeTargets(useStore.getState(), scope), CUT_WORDS, scope)) useUi.getState().setPanelTool(tool);
 }
 
+/** Of a plane cut's progress, how much the Rust clipper takes; the rest is manifold-3d's, which only some parts need. */
+const RUST_SHARE = 0.5;
+
 /**
  * Cuts each part in two along the plane with the Rust clipper, which fills both sides of a cut with the same triangles:
  * repair can then join the two again. With capping, manifold-3d cuts the parts Rust left flaws in, and Rust's pieces
@@ -462,13 +468,18 @@ async function cutSides(
   plane: CutPlane,
   cap: boolean,
   gap: number,
+  { job, onProgress }: JobRun,
 ): Promise<{ sides: (CutSides | null)[]; fellBack: boolean[] }> {
-  const rust = await cutMeshes(parts.map(partMesh), plane, cap, gap);
+  const rust = await cutMeshes(parts.map(partMesh), plane, cap, gap, { job, onProgress: (f) => onProgress(RUST_SHARE * f) });
   const sides = rust.map(({ pieces }) => crossedSides(pieces.find((p) => p.side === "below"), pieces.find((p) => p.side === "above")));
   const fellBack = parts.map(() => false);
   const flawed = cap ? parts.flatMap((_, i) => (sides[i] && !rust[i].sound ? [i] : [])) : [];
   if (!flawed.length) return { sides, fellBack };
-  const outcomes = await fromWorker(Promise.all(flawed.map((i) => manifoldSplit({ mesh: parts[i].mesh, matrix: parts[i].matrix }, plane, gap))));
+  // Cancelled while Rust's answer was on its way: there was nothing left to stop then, and the worker has not started.
+  if (useArrange.getState().busy?.cancelling) throw CANCELLED;
+  // The worker takes them in turn.
+  const step = (k: number, f: number) => onProgress(RUST_SHARE + ((1 - RUST_SHARE) * (k + f)) / flawed.length);
+  const outcomes = await fromWorker(Promise.all(flawed.map((i, k) => manifoldSplit({ mesh: parts[i].mesh, matrix: parts[i].matrix }, plane, gap, (f) => step(k, f)))));
   // Only crossed parts are measured; a part with an empty side stays as it is anyway.
   const crossed: { i: number; below: MeshData; above: MeshData }[] = [];
   outcomes.forEach((o, k) => {
@@ -487,7 +498,7 @@ async function cutSides(
 }
 
 /**
- * The Cut dialog's Execute. One undo step "Cut" for all parts the plane crosses; the others stay untouched. Answers why
+ * The Cut dialog's Execute, with the busy box's progress and Cancel. One undo step "Cut" for all parts the plane crosses; the others stay untouched. Answers why
  * nothing was cut, for the panel to keep, or null.
  */
 export async function runCut(options: CutOptions): Promise<string | null> {
@@ -502,22 +513,17 @@ export async function runCut(options: CutOptions): Promise<string | null> {
   const s = useStore.getState();
   const t = targetsOrExplain(scopeTargets(s, scope), CUT_WORDS, scope);
   if (!t) return null;
-  let refused: string | null = null;
   reportLeftOut(t, CUT_WORDS.past);
   const inputs = t.parts;
-  const generation = s.generation;
-  await exclusive({ task: `Cutting ${countParts(inputs.length)}`, failure: "Could not cut the parts" }, async () => {
-    const { sides, fellBack } = await cutSides(inputs, plane, cap, gap);
-    if (!stillCurrent("Cut", inputs, generation)) return;
-    const plan = planCut(inputs, sides);
-    if (plan.groups.length === 0) {
-      refused = noCutMessage(scope);
-      toast(refused);
-      return;
-    }
-    commit(plan, inputs, "Cut");
-    toast(cutDoneMessage(plan));
-    if (cutNeedsWarning(cap, fellBack, sides)) toast(OPEN_CUT_WARNING, "warn");
-  });
-  return refused;
+  const made = await busyJob("Cut", inputs, (job, onProgress) => cutSides(inputs, plane, cap, gap, { job, onProgress }));
+  if (!made) return null;
+  const plan = planCut(inputs, made.sides);
+  if (plan.groups.length === 0) {
+    toast(noCutMessage(scope));
+    return noCutMessage(scope);
+  }
+  commit(plan, inputs, "Cut");
+  toast(cutDoneMessage(plan));
+  if (cutNeedsWarning(cap, made.fellBack, made.sides)) toast(OPEN_CUT_WARNING, "warn");
+  return null;
 }

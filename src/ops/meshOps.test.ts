@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AnalyzedMesh, CutPiece, MeshStats } from "../io/ipc";
+import type { AnalyzedMesh, CutPiece, JobRun, MeshStats } from "../io/ipc";
 
 // The geometry runs in Rust and in the manifold worker; here both are stand-ins, so the tests check what this module
 // decides and how it commits: targets, names, colours, one undo step, staleness, one operation at a time.
@@ -14,6 +14,7 @@ const manifold = vi.hoisted(() => ({ manifoldBoolean: vi.fn(), manifoldSplit: vi
 // Repair first opens the real repair mode; its calls to Rust never answer, except the status run, which is cancelled.
 const repairIpc = vi.hoisted(() => ({
   runRepair: vi.fn(() => Promise.reject("cancelled")),
+  cancelRepair: vi.fn(() => Promise.resolve()),
   fetchCatalog: vi.fn(() => new Promise(() => {})),
   loadStoredScripts: vi.fn(() => new Promise(() => {})),
 }));
@@ -22,10 +23,12 @@ vi.mock("../io/ipc", async (importOriginal) => ({ ...(await importOriginal<typeo
 vi.mock("./manifoldClient", () => manifold);
 vi.mock("../repair/ipc", async (importOriginal) => ({ ...(await importOriginal<typeof import("../repair/ipc")>()), ...repairIpc }));
 
+import { cancelArrange, useArrange } from "../arrange/session";
 import { useClip } from "../clip";
 import { registryProblems, runFeature } from "../features";
 import { IDENTITY, makeBox, translation } from "../mesh";
 import { cachedStats } from "../meshCache";
+import { CANCELLED } from "../repair/ipc";
 import { closeRepair } from "../repair/session";
 import { useRepair } from "../repair/store";
 import { PART_COLORS, useStore, type MeshData, type Part } from "../store";
@@ -156,7 +159,7 @@ describe("targets and their messages", () => {
     expect(noCutMessage("selected")).toBe("The plane does not cut any of the selected parts.");
     expect(noCutMessage("all")).toBe("The plane does not cut any of the parts.");
     expect(staleMessage("Cut")).toBe("Cut was stopped because the parts changed while it ran.");
-    expect(OPEN_CUT_WARNING).toBe("Part was not closed. Some cut surfaces could not be filled.");
+    expect(OPEN_CUT_WARNING).toMatch(/^Part was not closed\. Some cut surfaces could not be filled\. .*undo, run Extended repair, and then cut\.$/);
   });
 
   it("report several shells after a union as not touching, or partly touching", () => {
@@ -548,7 +551,7 @@ describe("operations", () => {
     expect(rustParts.map((p: { name: string }) => p.name)).toEqual(["a", "b", "c", "d"]);
     expect([plane, cap, gap]).toEqual([Z10, true, 5]);
     expect(manifold.manifoldSplit.mock.calls.map(([p]) => p.mesh)).toEqual([byIdIn(before, b).mesh, byIdIn(before, d).mesh]);
-    expect(manifold.manifoldSplit.mock.calls[0].slice(1)).toEqual([Z10, 5]);
+    expect(manifold.manifoldSplit.mock.calls[0].slice(1, 3)).toEqual([Z10, 5]);
     expect(ipc.analyzeMeshes.mock.calls.map(([meshes]) => meshes)).toEqual([[bBelow, bAbove]]);
     // Each part's pieces take its place; the untouched part stays between them.
     expect(names()).toEqual(["a (cut 1)", "a (cut 2)", "b (cut 1)", "b (cut 2)", "c", "d (cut 1)", "d (cut 2)"]);
@@ -585,6 +588,72 @@ describe("operations", () => {
     await runCut({ plane: Z10, scope: "selected", cap: true, gap: 0 });
     expect(s().parts).toBe(before);
     expect(lastToast()).toBe(noCutMessage("selected"));
+  });
+
+  it("cut: show progress in the busy box, through Rust and then manifold for each flawed part", async () => {
+    const ids = [addPart("a"), addPart("b")];
+    s().select(ids);
+    const seen: number[] = [];
+    const stop = useArrange.subscribe(({ busy }) => busy && seen.push(busy.fraction));
+    ipc.cutMeshes.mockImplementation(async (parts: unknown[], _plane, _cap, _gap, run: JobRun) => {
+      [0.5, 1].forEach(run.onProgress);
+      return parts.map(() => rustCut(false));
+    });
+    manifold.manifoldSplit.mockImplementation(async (_part, _plane, _gap, onProgress: (f: number) => void) => {
+      onProgress(0.5);
+      return { kind: "invalid" };
+    });
+    await runCut({ plane: Z10, scope: "selected", cap: true, gap: 0 });
+    stop();
+    expect(seen).toEqual([0, 0.25, 0.5, 0.625, 0.875]);
+    expect(useArrange.getState().busy).toBeNull();
+  });
+
+  it("cut: Cancel in Rust, before manifold or in manifold leaves the parts, selection and history as they were", async () => {
+    const a = addPart("a");
+    const b = addPart("b");
+    s().select([b]);
+    const [before, selection, past] = [s().parts, s().selection, s().history.past];
+    const run = () => runCut({ plane: Z10, scope: "all", cap: true, gap: 0 });
+    const untouched = () => {
+      expect([s().parts, s().selection, s().history.past]).toEqual([before, selection, past]);
+      expect(s().parts).toBe(before);
+      expect(toasts()).toEqual(["Cut was cancelled. Nothing changed."]);
+      useUi.setState({ toasts: [] });
+    };
+    // While Rust cuts: Rust is told, and rejects.
+    const cutting = deferred<unknown>();
+    ipc.cutMeshes.mockReturnValueOnce(cutting.promise);
+    let running = run();
+    await vi.waitFor(() => expect(ipc.cutMeshes).toHaveBeenCalled());
+    const { job } = ipc.cutMeshes.mock.calls[0][4] as JobRun;
+    cancelArrange();
+    expect(repairIpc.cancelRepair).toHaveBeenCalledWith(job);
+    cutting.reject(CANCELLED);
+    expect(await running).toBeNull();
+    untouched();
+    // Rust was already done: the worker is never started.
+    const late = deferred<unknown>();
+    ipc.cutMeshes.mockReturnValueOnce(late.promise);
+    running = run();
+    cancelArrange();
+    late.resolve([rustCut(false), rustCut(false)]);
+    await running;
+    expect(manifold.manifoldSplit).not.toHaveBeenCalled();
+    untouched();
+    // While manifold cuts: the worker is stopped, and rejects.
+    ipc.cutMeshes.mockResolvedValueOnce([rustCut(false), rustCut(false)]);
+    const splitting = deferred<unknown>();
+    manifold.manifoldSplit.mockReturnValue(splitting.promise);
+    manifold.cancelManifold.mockImplementation(() => splitting.reject(CANCELLED));
+    running = run();
+    await vi.waitFor(() => expect(manifold.manifoldSplit).toHaveBeenCalledTimes(2));
+    cancelArrange();
+    await running;
+    untouched();
+    expect(byId(a)).toBe(before[0]);
+    manifold.cancelManifold.mockReset();
+    manifold.manifoldSplit.mockReset();
   });
 
   it("cut without capping: Rust for every part, no warning", async () => {

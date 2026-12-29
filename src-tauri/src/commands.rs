@@ -334,11 +334,16 @@ pub async fn merge_meshes(request: Request<'_>) -> Result<Response, String> {
 }
 
 #[tauri::command]
-pub async fn cut_meshes(request: Request<'_>) -> Result<Response, String> {
+pub async fn cut_meshes(window: Window, request: Request<'_>) -> Result<Response, String> {
     let bundle = bundle_of(&request, "cut the part")?;
-    heavy(move || jobs::cut_meshes(bundle))
-        .await
-        .map(Response::new)
+    heavy(move || {
+        let registry = window.state::<RepairJobs>();
+        jobs::cut_meshes(bundle, &registry, &mut |progress| {
+            let _ = window.emit(jobs::SHAPE_PROGRESS, progress);
+        })
+    })
+    .await
+    .map(Response::new)
 }
 
 #[tauri::command]

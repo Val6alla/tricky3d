@@ -5,6 +5,7 @@
 import { create } from "zustand";
 import { browserOnly } from "../io/files";
 import { nextJob } from "../jobs";
+import { cancelManifold } from "../ops/manifoldClient";
 import { isStale, meshOperationRunning, runMeshOperation, staleMessage, WAIT_MESSAGE } from "../ops/meshOps";
 import { CANCELLED, cancelRepair } from "../repair/ipc";
 import { CLOSE_REPAIR_FIRST, isRepairing } from "../repair/session";
@@ -26,12 +27,13 @@ export const useArrange = create<{ busy: ArrangeBusy | null }>(() => ({ busy: nu
 
 const s = () => useStore.getState();
 
-/** Stops the run in progress: Rust stops at once and nothing changes. */
+/** Stops the run in progress: Rust (and the manifold worker, for a plane cut) stops at once and nothing changes. */
 export function cancelArrange(): void {
   const busy = useArrange.getState().busy;
   if (!busy || busy.cancelling) return;
   useArrange.setState({ busy: { ...busy, cancelling: true } });
   cancelRepair(busy.job).catch(() => {});
+  cancelManifold();
 }
 
 /** Says why an arrange command cannot start now, or returns false when it can. */

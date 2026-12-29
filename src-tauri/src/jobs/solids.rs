@@ -136,13 +136,31 @@ impl Tool {
     }
 }
 
+/// Reports a job's progress to the window, at most once per PROGRESS_INTERVAL and never backwards.
+pub(super) fn reporter<'a>(
+    job: u64,
+    emit: &'a mut dyn FnMut(&ShapeProgress),
+) -> impl FnMut(f64) + 'a {
+    let mut last = None::<Instant>;
+    let mut fraction = 0.0f64;
+    move |f| {
+        let now = Instant::now();
+        if last.is_some_and(|t| now.duration_since(t) < PROGRESS_INTERVAL) {
+            return;
+        }
+        last = Some(now);
+        fraction = fraction.max(f.clamp(0.0, 1.0));
+        emit(&ShapeProgress { job, fraction });
+    }
+}
+
 /// Why a part cannot be worked on as a solid; None when it can.
 fn not_solid(part: &Mesh, control: &mut Control) -> RepairResult<Option<&'static str>> {
     let found = status::analyze(part, control)?.status;
     Ok(if !found.closed {
-        Some("It is not closed. Repair it first.")
+        Some("It is not closed. Run Extended repair on it first.")
     } else if !found.oriented || signed_volume(part) <= 0.0 {
-        Some("Some of its triangles face the wrong way. Repair it first.")
+        Some("Some of its triangles face the wrong way. Run Extended repair on it first.")
     } else {
         None
     })
@@ -173,20 +191,7 @@ pub fn shape_run(
     if matches!(&tool, Tool::BasePlate(s) if s.common) {
         parts = vec![crate::ops::concat(&parts.iter().collect::<Vec<_>>())?];
     }
-    let events = RefCell::new((emit, None::<Instant>, 0.0f64));
-    let mut control = Control::new(cancel, |f| {
-        let (emit, last, sent) = &mut *events.borrow_mut();
-        let now = Instant::now();
-        if last.is_some_and(|t| now.duration_since(t) < PROGRESS_INTERVAL) {
-            return;
-        }
-        *last = Some(now);
-        *sent = sent.max(f.clamp(0.0, 1.0));
-        emit(&ShapeProgress {
-            job,
-            fraction: *sent,
-        });
-    });
+    let mut control = Control::new(cancel, reporter(job, emit));
     let mut results = Vec::new();
     let mut notes = Vec::new();
     let share = 1.0 / parts.len().max(1) as f64;

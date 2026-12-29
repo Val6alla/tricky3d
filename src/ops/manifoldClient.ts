@@ -66,10 +66,13 @@ export function manifoldBoolean(job: BooleanJob, onProgress?: BooleanProgress): 
   return send<BooleanOutcome>(request, [...main, ...tool].flatMap((c) => c.buffers), onProgress);
 }
 
-/** The part cut by `plane` into two closed world-space solids, or "invalid" when it is not a closed solid. */
-export function manifoldSplit(part: PartIn, plane: CutPlane, gap: number): Promise<SplitOutcome> {
+/**
+ * The part cut by `plane` into two closed world-space solids, or "invalid" when it is not a closed solid. Progress and
+ * CANCELLED as for manifoldBoolean.
+ */
+export function manifoldSplit(part: PartIn, plane: CutPlane, gap: number, onProgress?: BooleanProgress): Promise<SplitOutcome> {
   const copy = copyPart(part);
-  return send<SplitOutcome>({ op: "split", part: copy.part, plane, gap }, copy.buffers);
+  return send<SplitOutcome>({ op: "split", part: copy.part, plane, gap }, copy.buffers, onProgress);
 }
 
 /**

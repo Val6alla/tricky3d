@@ -204,16 +204,19 @@ export function planeSides(mesh: MeshData, plane: CutPlane): { below: boolean; a
  * the normal points to ("above", cut 2), the second the side it points away from ("below", cut 1).
  * `gap` > 0 moves `above` by gap × normal, baked into its vertices.
  */
-export function splitMesh(wasm: ManifoldToplevel, mesh: MeshData, plane: CutPlane, gap: number): SplitOutcome {
+export function splitMesh(wasm: ManifoldToplevel, mesh: MeshData, plane: CutPlane, gap: number, progress: BooleanProgress = () => {}): SplitOutcome {
   if (mesh.indices.length === 0) return { kind: "invalid" };
   // Not crossed: the whole part is on one side and stays as it is, whether or not it is a solid.
   const sides = planeSides(mesh, plane);
   if (!sides.above || !sides.below) return { kind: "ok", below: null, above: null };
+  progress(0.1, "Reading the part");
   const solid = toManifold(wasm, mesh);
   if (!solid) return { kind: "invalid" };
   let pieces: Manifold[] = [];
   try {
+    progress(0.4, "Cutting the part");
     pieces = solid.splitByPlane(plane.normal, plane.offset);
+    progress(0.8, "Closing the pieces");
     const [above, below] = pieces;
     const moved = above.isEmpty() ? null : checkedMesh(above);
     if (moved && gap > 0) translate(moved.positions, plane.normal.map((n) => n * gap));

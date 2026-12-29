@@ -11,7 +11,7 @@ use std::sync::atomic::Ordering;
 use rayon::prelude::*;
 use serde::Deserialize;
 
-use super::cut::{Plane, cut as plane_cut};
+use super::cut::{Plane, cut_with};
 use super::perforation::walls_on;
 use super::solid::{Keep, Solid, basis, box_round, prism, refusal, round, try_cut};
 use crate::mesh::Mesh;
@@ -397,12 +397,10 @@ pub fn cut(
         return Err(RepairError::Failed(problem));
     }
     control.stage("Cutting the part");
-    let halves = plane_cut(part, plane, true);
+    let halves = cut_with(part, plane, true, &mut control.sub(0.0, 0.1))?;
     let (Some(below), Some(above)) = (halves.below, halves.above) else {
         return Ok(None);
     };
-    control.progress(0.1);
-    control.check()?;
     let solid = Solid::new(part);
     let axis = scale(plane.normal, if settings.swap { -1.0 } else { 1.0 });
     let (u, v) = basis(axis);

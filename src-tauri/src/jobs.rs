@@ -720,24 +720,38 @@ pub fn merge_meshes(bundle: Bundle) -> Result<Vec<u8>, String> {
     Ok(encode_results(&Map::new(), &[(Map::new(), merged)]))
 }
 
-/// `cut_meshes`: meta in {"normal": [x, y, z], "offset", "cap": bool, "gap": mm >= 0 (optional)};
+/// `cut_meshes`: meta in {"job", "normal": [x, y, z], "offset", "cap": bool, "gap": mm >= 0 (optional)};
 /// the plane is dot(normal, p) = offset, normalised here. Out meta {"openOutline": [bool per
 /// input], "sound": [bool per input: capped into two closed solids that together are the part,
 /// `ops::cut::sound`]}; meshes: for each input the plane crosses, its piece below the plane, then
 /// the piece above (moved gap mm along the normal), info {"source": i, "side": "below" | "above",
 /// "stats"} plus problem edges. An input with all of it on one side returns no pieces: it stays as
-/// it is.
-pub fn cut_meshes(bundle: Bundle) -> Result<Vec<u8>, String> {
+/// it is. Progress and Cancel as for `shape_run`.
+pub fn cut_meshes(
+    bundle: Bundle,
+    jobs: &RepairJobs,
+    emit: &mut dyn FnMut(&ShapeProgress),
+) -> Result<Vec<u8>, String> {
     const ACTION: &str = "Could not cut the part";
-    let (plane, cap, gap) = cut_settings(&bundle.meta)
-        .ok_or_else(|| format!("{ACTION}: the cut settings are not valid."))?;
+    let invalid = || format!("{ACTION}: the cut settings are not valid.");
+    let (plane, cap, gap) = cut_settings(&bundle.meta).ok_or_else(invalid)?;
+    let job = bundle
+        .meta
+        .get("job")
+        .and_then(Value::as_u64)
+        .ok_or_else(invalid)?;
     let meshes = world_meshes(bundle, ACTION, false)?;
+    let running = jobs.start(job);
+    let mut control = Control::new(running.cancel_flag(), solids::reporter(job, emit));
     let mut open = Vec::with_capacity(meshes.len());
     let mut sound = vec![false; meshes.len()];
     let mut results = Vec::new();
     let mut analyses = Vec::new();
     for (i, mesh) in meshes.iter().enumerate() {
-        let mut pieces = ops::cut::cut(mesh, &plane, cap);
+        let share = 1.0 / meshes.len() as f64;
+        let mut control = control.sub(i as f64 * share, (i + 1) as f64 * share);
+        let mut pieces =
+            ops::cut::cut_with(mesh, &plane, cap, &mut control.sub(0.0, 0.5)).map_err(run_error)?;
         open.push(pieces.open_outline);
         // A part the plane does not cross stays as it is, so its one side (the whole part) would
         // only be measured and sent back for nothing.
@@ -748,6 +762,8 @@ pub fn cut_meshes(bundle: Bundle) -> Result<Vec<u8>, String> {
             ops::translate(&mut above, plane.normal.map(|v| v * gap));
         }
         let measured = analyze_all([&below, &above].into_iter(), &mut Progress::silent());
+        control.check().map_err(run_error)?;
+        control.progress(0.9);
         sound[i] = cap && ops::cut::sound(mesh, &pieces, &measured[0].stats, &measured[1].stats);
         analyses.extend(measured);
         for (side, piece) in [("below", below), ("above", above)] {
@@ -759,7 +775,9 @@ pub fn cut_meshes(bundle: Bundle) -> Result<Vec<u8>, String> {
     let mut meta = Map::new();
     meta.insert("openOutline".into(), json!(open));
     meta.insert("sound".into(), json!(sound));
-    Ok(encode_measured(&meta, &results, &analyses))
+    let answer = encode_measured(&meta, &results, &analyses);
+    control.check().map_err(run_error)?;
+    Ok(answer)
 }
 
 /// The plane, cap flag and gap of a cut request; None when any of them is missing or unusable.

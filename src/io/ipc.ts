@@ -254,13 +254,23 @@ export async function exportEach(
   meshes: MeshOut[],
   shells: boolean,
   pictures: readonly PictureFile[],
-  run: { job: number; onProgress(fraction: number): void },
+  run: JobRun,
 ): Promise<EachResult> {
+  return withShapeProgress(run, () => invoke<EachResult>("export_each", encodeBundle({ job: run.job, path, format, replace, shells, pictures }, outMeshes(meshes))));
+}
+
+/** A job in Rust: its number, which cancelRepair stops, and who hears its progress (0..1). */
+export interface JobRun {
+  job: number;
+  onProgress(fraction: number): void;
+}
+
+async function withShapeProgress<T>(run: JobRun, work: () => Promise<T>): Promise<T> {
   const unlisten = await listen<{ job: number; fraction: number }>("shape-progress", ({ payload }) => {
     if (payload.job === run.job) run.onProgress(payload.fraction);
   });
   try {
-    return await invoke<EachResult>("export_each", encodeBundle({ job: run.job, path, format, replace, shells, pictures }, outMeshes(meshes)));
+    return await work();
   } finally {
     unlisten();
   }
@@ -387,16 +397,18 @@ export async function mergeMeshes(parts: PartMesh[]): Promise<AnalyzedMesh> {
 /**
  * Cuts each part with the Rust triangle clipper. With `cap` the closed loops of the outline are filled;
  * `openOutline` tells that some loop was open and stays unfilled; `sound`, that the capped pieces are closed solids that
- * together are the part. `gap` moves the "above" piece along the normal.
+ * together are the part. `gap` moves the "above" piece along the normal. `run`: its job number, which cancelRepair
+ * stops (this rejects with CANCELLED then), and progress.
  */
 export async function cutMeshes(
   parts: PartMesh[],
   plane: CutPlane,
   cap: boolean,
   gap: number,
+  run: JobRun,
 ): Promise<{ pieces: CutPiece[]; openOutline: boolean; sound: boolean }[]> {
-  const meta = { normal: plane.normal, offset: plane.offset, cap, gap };
-  const result = opResult(await invoke<ArrayBuffer>("cut_meshes", encodeBundle(meta, partMeshes(parts))));
+  const meta = { job: run.job, normal: plane.normal, offset: plane.offset, cap, gap };
+  const result = opResult(await withShapeProgress(run, () => invoke<ArrayBuffer>("cut_meshes", encodeBundle(meta, partMeshes(parts)))));
   const open = result.meta.openOutline as boolean[];
   const sound = result.meta.sound as boolean[];
   return parts.map((_, i) => ({

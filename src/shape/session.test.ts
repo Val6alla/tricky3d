@@ -45,13 +45,13 @@ describe("cut with pins", () => {
     const ids = add("Hull", "Mast", "Flag");
     s().select(ids);
     const note = "1 of 2 pins was left out.";
-    ipc.runShape.mockResolvedValue([pair([note]), pair([note]), { pieces: [], notes: ["It is not closed. Repair it first."] }]);
+    ipc.runShape.mockResolvedValue([pair([note]), pair([note]), { pieces: [], notes: ["It is not closed. Run Extended repair on it first."] }]);
     expect(await runPinCut({ normal: [0, 0, 2], offset: 10 }, "selected", 5, PINS)).toEqual({ cut: true, refused: null });
     const [parts, tool] = ipc.runShape.mock.calls[0];
     expect(parts.map((p: { matrix: number[] }) => p.matrix[12])).toEqual([0, 30, 60]);
     expect(tool).toEqual({ type: "pins", normal: [0, 0, 1], offset: 5, gap: 5, pins: PINS });
     expect(s().parts.map((p) => p.name)).toEqual(["Hull (cut 1)", "Hull (cut 2)", "Mast (cut 1)", "Mast (cut 2)", "Flag"]);
-    expect(toasts()).toEqual(["Cut into 4 parts", `Hull, Mast: ${note}\nFlag: It is not closed. Repair it first.`]);
+    expect(toasts()).toEqual(["Cut into 4 parts", `Hull, Mast: ${note}\nFlag: It is not closed. Run Extended repair on it first.`]);
     s().undo();
     expect(s().parts.map((p) => p.id)).toEqual(ids);
   });
