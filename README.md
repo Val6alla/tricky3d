@@ -40,6 +40,7 @@ You can also watch the running app from outside and list its connections while y
 | Clip planes along X, Y, Z or any direction | Ready |
 | Information panel: size, volume, area, triangles, shells, open edges | Ready |
 | Split shells into parts, merge parts, cut parts along a plane with or without closing the cut, with pins and holes that fit with the clearance you set | Ready |
+| Groove joints for a plane cut: a straight ridge and a matching groove along the walls, so long pieces line up and do not turn | Ready |
 | Free cut: along a polygon, rectangle or circle drawn in the view, straight through or to a depth | Ready |
 | Boolean union, difference and intersection, with a preview | Ready |
 | Undo and redo, copy and paste | Ready |
@@ -62,7 +63,7 @@ You can also watch the running app from outside and list its connections while y
 | Level of detail: draw big parts with fewer triangles while tools, measures and exports use them all | Ready |
 | Colours and pictures from the file, shown or hidden, and kept in projects and in formats that store them | Ready |
 | Screenshots, PDF and web page reports | Ready |
-| Bridging a gap between two open edges, groove joints for cuts, printing a screenshot, gravity and true shape packing | Coming soon |
+| Bridging a gap between two open edges, printing a screenshot, gravity and true shape packing | Coming soon |
 | Supports, slicing and lattices | Coming soon |
 
 Buttons for features that aren't ready yet carry a "Soon" badge. To hide them, turn on **Hide unavailable features** in Settings › Settings….

@@ -848,7 +848,7 @@ const COLLISIONS = cmd("Collision detection", OctagonAlert, openCollisions, COLL
 const INTERLOCK = cmd("Interlocking test", Link2, () => void interlockingTest(), "Test whether the selected parts (or all shown parts) can be lifted out upwards one after another without hitting each other.", MAIN);
 const LIFT_OUT = needs(1, cmd("Check Z-removability", ArrowUpFromLine, analysis("removability"), ANALYSIS_HINTS.removability, MAIN));
 
-const CUT = rebuilds(needs(1, cmd("Plane cut", Scissors, cut, "Cut the selected parts in two along a plane.", MAIN)));
+const CUT = rebuilds(needs(1, cmd("Plane cut", Scissors, cut, "Cut the selected parts in two along a plane.", { ...MAIN, otherWords: "pins groove joint split" })));
 const BOOLEAN = rebuilds(needs(2, cmd("Boolean", SquaresUnite, boolean, "Unite the selected parts, subtract some from the others, or keep what they share.", MAIN)));
 const SPLIT_SHELLS = rebuilds(needs(1, cmd("Split shells into parts", Split, splitShells, "Make each separate shell its own part.", { ...MAIN, otherWords: "separate loose parts" })));
 const EXTRACT_SHELLS = needs(1, cmd("Extract shells manually", PackageOpen, () => void extractShellsByHand(), "Open repair with the Shell tool: pick the shells, then Extract parts.", MAIN));

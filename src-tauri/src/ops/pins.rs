@@ -4,7 +4,7 @@
 //! A pin only goes where the part has material all round it: neither the pin with its root nor the
 //! hole comes nearer to any surface of the part, a cavity's included, than the least wall asked for
 //! (`Fit::clear`, exact, since pin and hole are prisms). Where none fits, it is left out and the
-//! result says so.
+//! result says so. `groove` has a ridge and a groove instead.
 
 use std::sync::atomic::Ordering;
 
@@ -17,6 +17,8 @@ use super::solid::{Keep, Solid, basis, box_round, prism, refusal, round, try_cut
 use crate::mesh::Mesh;
 use crate::repair::exact::{P3, add, cross, dot, length, scale, sub};
 use crate::repair::{Control, RepairError, RepairResult};
+
+pub mod groove;
 
 /// `PinSettings` in src/shape/types.ts, mm.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
@@ -86,6 +88,7 @@ impl PinSettings {
 pub struct PinnedCut {
     pub below: Mesh,
     pub above: Mesh,
+    /// Or ridges.
     pub pins: usize,
     /// Pins asked for that did not fit.
     pub left_out: usize,
@@ -193,9 +196,18 @@ const WALL_SPOTS: f64 = 1000.0;
 /// Heights along a pin and its hole at which the wall round them is measured.
 const LEVELS: usize = 5;
 
+/// A spot in the middle of a wall.
+#[derive(Clone, Copy)]
+struct WallSpot {
+    middle: P3,
+    /// Across the wall, and how far it goes that way from the middle.
+    inward: P3,
+    half: f64,
+}
+
 /// Points evenly along the outline, moved to the middle of the wall there, so that a wall wide enough
 /// for a pin has a spot however large the part is.
-fn along_walls(fit: &Fit, sides: &[Side]) -> Vec<P3> {
+fn along_walls(fit: &Fit, sides: &[Side]) -> Vec<WallSpot> {
     let long = |s: &Side| length(sub(s.ends[1], s.ends[0]));
     let step = (sides.iter().map(long).sum::<f64>() / WALL_SPOTS).max(0.05);
     let mut from: Vec<(P3, P3)> = Vec::new();
@@ -216,7 +228,7 @@ fn along_walls(fit: &Fit, sides: &[Side]) -> Vec<P3> {
 
 /// The middle of the material across the outline at `p`, as far as it goes straight on along the
 /// whole pin and hole: a wall that leans has less room than its section shows.
-fn wall_middle(fit: &Fit, p: P3, inward: P3) -> Option<P3> {
+fn wall_middle(fit: &Fit, p: P3, inward: P3) -> Option<WallSpot> {
     let [lo, hi] = fit.solid.tree.bounds()?;
     let across = length(sub(hi, lo)) + 1.0;
     // The walls on the line across the outline `height` mm along the pins, as distances from it.
@@ -239,14 +251,15 @@ fn wall_middle(fit: &Fit, p: P3, inward: P3) -> Option<P3> {
             .map(|w| (w.0.max(room.0), w.1.min(room.1)))
             .max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)))?;
     }
-    (room.0 < room.1).then(|| add(p, scale(inward, (room.0 + room.1) / 2.0)))
+    (room.0 < room.1).then(|| WallSpot {
+        middle: add(p, scale(inward, (room.0 + room.1) / 2.0)),
+        inward,
+        half: (room.1 - room.0) / 2.0,
+    })
 }
 
-/// Where the pins go (points on the plane), and how many had no room.
-fn places(fit: &Fit, plane: &Plane, control: &Control) -> RepairResult<(Vec<P3>, usize)> {
-    let s = fit.settings;
-    let base = scale(plane.normal, plane.offset);
-    // The section's outline, and its box in the plane.
+/// The section's outline, and its box in the plane.
+fn section(fit: &Fit, plane: &Plane) -> (Vec<Side>, [f64; 2], [f64; 2]) {
     let mut sides: Vec<Side> = Vec::new();
     let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
     for t in &fit.solid.tris {
@@ -281,6 +294,14 @@ fn places(fit: &Fit, plane: &Plane, control: &Control) -> RepairResult<(Vec<P3>,
             }
         }
     }
+    (sides, lo, hi)
+}
+
+/// Where the pins go (points on the plane), and how many had no room.
+fn places(fit: &Fit, plane: &Plane, control: &Control) -> RepairResult<(Vec<P3>, usize)> {
+    let s = fit.settings;
+    let base = scale(plane.normal, plane.offset);
+    let (sides, lo, hi) = section(fit, plane);
     if lo[0] > hi[0] {
         return Ok((Vec::new(), 0));
     }
@@ -309,6 +330,10 @@ fn places(fit: &Fit, plane: &Plane, control: &Control) -> RepairResult<(Vec<P3>,
         control.check()?;
         Ok((good, bad))
     };
+    let in_walls = || -> Vec<P3> {
+        let spots = along_walls(fit, &sides);
+        spots.into_iter().map(|w| w.middle).collect()
+    };
     let apart = 2.0 * s.reach() + s.wall;
     let Some(count) = s.count else {
         let step = s.spacing.max(apart);
@@ -320,7 +345,7 @@ fn places(fit: &Fit, plane: &Plane, control: &Control) -> RepairResult<(Vec<P3>,
         let (mut good, bad) = sorted(grid(step), s.wall)?;
         // Then along the walls, where the grid put none.
         let free = |good: &[P3], p: P3| good.iter().all(|&q| length(sub(p, q)) >= step);
-        for p in sorted(along_walls(fit, &sides), s.wall)?.0 {
+        for p in sorted(in_walls(), s.wall)?.0 {
             if free(&good, p) {
                 good.push(p);
             }
@@ -339,7 +364,7 @@ fn places(fit: &Fit, plane: &Plane, control: &Control) -> RepairResult<(Vec<P3>,
     };
     let step = (size[0].max(size[1]) / SPOTS).max(0.05);
     let mut spots = grid(step);
-    spots.extend(along_walls(fit, &sides));
+    spots.extend(in_walls());
     let spots = sorted(spots, s.wall)?.0;
     // Well inside the part where there is room for all, up to the least wall where there is not.
     let roomy = sorted(spots.clone(), s.wall.max(s.diameter / 2.0))?.0;
@@ -396,9 +421,7 @@ pub fn cut(
     if let Some(problem) = settings.problem() {
         return Err(RepairError::Failed(problem));
     }
-    control.stage("Cutting the part");
-    let halves = cut_with(part, plane, true, &mut control.sub(0.0, 0.1))?;
-    let (Some(below), Some(above)) = (halves.below, halves.above) else {
+    let Some(halves) = halves_of(part, plane, control)? else {
         return Ok(None);
     };
     let solid = Solid::new(part);
@@ -413,18 +436,69 @@ pub fn cut(
     };
     control.stage("Finding room for the pins");
     let (spots, left_out) = places(&fit, plane, control)?;
+    control.stage("Making the pins");
+    // Pins and holes turn together, or their flat sides would not face each other.
+    let tools = |attempt: usize, hole: bool| -> Option<Vec<Mesh>> {
+        let outline = settings.outline(hole, attempt as f64 * 0.0484);
+        let (back, end) = if hole {
+            (-0.5, settings.length + settings.clearance)
+        } else {
+            (-settings.wall / 2.0, settings.length)
+        };
+        spots
+            .iter()
+            .map(|&p| prism(&outline, p, u, v, back, end))
+            .collect()
+    };
+    let made = fasten(
+        part,
+        halves,
+        settings.swap,
+        spots.len(),
+        tools,
+        [
+            "The pins could not be joined cleanly",
+            "Move the plane a little or change the pins' size.",
+        ],
+        control,
+    )?;
+    Ok(Some(PinnedCut { left_out, ..made }))
+}
+
+/// Both pieces of the plain cut, closed; None when the plane misses the part.
+fn halves_of(
+    part: &Mesh,
+    plane: &Plane,
+    control: &mut Control,
+) -> RepairResult<Option<(Mesh, Mesh)>> {
+    control.stage("Cutting the part");
+    let halves = cut_with(part, plane, true, &mut control.sub(0.0, 0.1))?;
+    Ok(halves.below.zip(halves.above))
+}
+
+/// Joins `count` pins to one of the `halves` of `part` and cuts their holes in the other: the solids
+/// `tools(attempt, hole)` makes, a little different each attempt. `words`: what to say when no
+/// attempt works, and what to do then.
+fn fasten(
+    part: &Mesh,
+    (below, above): (Mesh, Mesh),
+    swap: bool,
+    count: usize,
+    tools: impl Fn(usize, bool) -> Option<Vec<Mesh>>,
+    [refused, advice]: [&str; 2],
+    control: &mut Control,
+) -> RepairResult<PinnedCut> {
     let mut out = PinnedCut {
         below,
         above,
         pins: 0,
-        left_out,
+        left_out: 0,
     };
-    if spots.is_empty() {
-        return Ok(Some(out));
+    if count == 0 {
+        return Ok(out);
     }
     control.progress(0.3);
-    control.stage("Making the pins");
-    let (pinned, holed) = if settings.swap {
+    let (pinned, holed) = if swap {
         (&out.above, &out.below)
     } else {
         (&out.below, &out.above)
@@ -434,21 +508,7 @@ pub fn cut(
     let mut around = crate::repair::bvh::EMPTY;
     for attempt in 0..3 {
         let from = 0.3 + 0.23 * attempt as f64;
-        // Pins and holes turn together, or their flat sides would not face each other.
-        let turn = attempt as f64 * 0.0484;
-        let tools = |hole: bool| -> Option<Vec<Mesh>> {
-            let outline = settings.outline(hole, turn);
-            let (back, end) = if hole {
-                (-0.5, settings.length + settings.clearance)
-            } else {
-                (-settings.wall / 2.0, settings.length)
-            };
-            spots
-                .iter()
-                .map(|&p| prism(&outline, p, u, v, back, end))
-                .collect()
-        };
-        let (Some(pins), Some(holes)) = (tools(false), tools(true)) else {
+        let (Some(pins), Some(holes)) = (tools(attempt, false), tools(attempt, true)) else {
             break;
         };
         around = box_round(pins.iter().chain(&holes));
@@ -470,26 +530,15 @@ pub fn cut(
         )?;
         match (one, two) {
             (Ok(one), Ok(two)) => {
-                (out.below, out.above) = if settings.swap {
-                    (two, one)
-                } else {
-                    (one, two)
-                };
-                out.pins = spots.len();
+                (out.below, out.above) = if swap { (two, one) } else { (one, two) };
+                out.pins = count;
                 control.progress(1.0);
-                return Ok(Some(out));
+                return Ok(out);
             }
             (Err(why), _) | (_, Err(why)) => last = why,
         }
     }
-    Err(refusal(
-        part,
-        &around,
-        "The pins could not be joined cleanly",
-        &last,
-        "Move the plane a little or change the pins' size.",
-        control,
-    )?)
+    Err(refusal(part, &around, refused, &last, advice, control)?)
 }
 
 #[cfg(test)]

@@ -12,7 +12,7 @@ import { CANCELLED } from "../repair/ipc";
 import { useStore, type Part } from "../store";
 import { toast, useUi } from "../ui";
 import { runShape, type ShapeResult } from "./ipc";
-import type { BasePlateSettings, FreeCutSettings, PerforationSettings, PinSettings, ShapeTool } from "./types";
+import type { BasePlateSettings, FreeCutSettings, GrooveSettings, PerforationSettings, PinSettings, ShapeTool } from "./types";
 
 /** A joined plate reaches 0.2 mm up into the parts (src-tauri/src/ops/base_plate.rs); one that starts higher does not touch it. */
 const REACH = 0.15;
@@ -80,14 +80,19 @@ async function runCutTool(label: string, tool: ShapeTool, scope: CutScope, misse
   return { cut, refused: cut ? null : notes || missed };
 }
 
-/** Plane cut with Pins and holes on. */
-export function runPinCut(plane: CutPlane, scope: CutScope, gap: number, pins: PinSettings): Promise<CutOutcome> {
+/** What holds the two pieces of a plane cut together: pins with their holes, or a ridge with its groove. */
+export type Joint = { pins: PinSettings } | { groove: GrooveSettings };
+
+/** Plane cut with Pins or a groove on. */
+export function runJointCut(plane: CutPlane, scope: CutScope, gap: number, joint: Joint): Promise<CutOutcome> {
   const unit = unitCutPlane(plane);
   if (!unit) {
     toast("The cut plane is not valid. Pick a clip plane or enter a position.", "error");
     return Promise.resolve(NOT_CUT);
   }
-  return runCutTool("Cut with pins", { type: "pins", ...unit, gap, pins }, scope, noCutMessage(scope));
+  return "pins" in joint
+    ? runCutTool("Cut with pins", { type: "pins", ...unit, gap, pins: joint.pins }, scope, noCutMessage(scope))
+    : runCutTool("Cut with a groove", { type: "groove", ...unit, gap, groove: joint.groove }, scope, noCutMessage(scope));
 }
 
 export function runFreeCut(settings: FreeCutSettings, scope: CutScope): Promise<CutOutcome> {

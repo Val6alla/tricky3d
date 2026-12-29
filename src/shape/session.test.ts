@@ -18,7 +18,7 @@ import { useUi } from "../ui";
 import { applyView, createCameras, PRESETS, rayFromCamera, setAspect } from "../viewport/cameras";
 import { fitClipPlanes } from "../viewport/scene";
 import { clearOutline, closeOutline, drawnOutline, drawOutline, finishPolygon, openOutline, outlineClick, outlineMove, useOutline } from "./outline";
-import { notesText, runFreeCut, runPinCut } from "./session";
+import { notesText, runFreeCut, runJointCut } from "./session";
 
 vi.stubGlobal("window", { setTimeout: () => 0, clearTimeout: () => {} });
 
@@ -46,7 +46,7 @@ describe("cut with pins", () => {
     s().select(ids);
     const note = "1 of 2 pins was left out.";
     ipc.runShape.mockResolvedValue([pair([note]), pair([note]), { pieces: [], notes: ["It is not closed. Run Extended repair on it first."] }]);
-    expect(await runPinCut({ normal: [0, 0, 2], offset: 10 }, "selected", 5, PINS)).toEqual({ cut: true, refused: null });
+    expect(await runJointCut({ normal: [0, 0, 2], offset: 10 }, "selected", 5, { pins: PINS })).toEqual({ cut: true, refused: null });
     const [parts, tool] = ipc.runShape.mock.calls[0];
     expect(parts.map((p: { matrix: number[] }) => p.matrix[12])).toEqual([0, 30, 60]);
     expect(tool).toEqual({ type: "pins", normal: [0, 0, 1], offset: 5, gap: 5, pins: PINS });
@@ -60,9 +60,9 @@ describe("cut with pins", () => {
     const ids = add("Hull");
     s().select(ids);
     ipc.runShape.mockRejectedValueOnce(CANCELLED);
-    expect(await runPinCut({ normal: [0, 0, 1], offset: 0 }, "selected", 0, PINS)).toEqual({ cut: false, refused: null });
+    expect(await runJointCut({ normal: [0, 0, 1], offset: 0 }, "selected", 0, { pins: PINS })).toEqual({ cut: false, refused: null });
     ipc.runShape.mockResolvedValueOnce([{ pieces: [], notes: [] }]);
-    expect(await runPinCut({ normal: [0, 0, 1], offset: 0 }, "selected", 0, PINS)).toMatchObject({ cut: false, refused: expect.stringContaining("does not cut") });
+    expect(await runJointCut({ normal: [0, 0, 1], offset: 0 }, "selected", 0, { pins: PINS })).toMatchObject({ cut: false, refused: expect.stringContaining("does not cut") });
     expect(s().parts.map((p) => p.id)).toEqual(ids);
     expect(s().history.past).toHaveLength(1);
     expect(toasts()[1]).toContain("does not cut");
@@ -79,6 +79,26 @@ describe("cut with pins", () => {
     expect(checkPins({ ...DEFAULT_PINS, spread: "spacing", count: "x", spacing: "12.5" })).toMatchObject({ pins: { count: null, spacing: 12.5 } });
     expect(checkPins({ ...DEFAULT_PINS, count: "2.5" })).toMatchObject({ bad: "count" });
     expect(checkPins({ ...DEFAULT_PINS, clearance: "-1" })).toMatchObject({ bad: "clearance" });
+    expect(checkPins({ ...DEFAULT_PINS, shape: "square" })).toMatchObject({ pins: { square: true } });
+  });
+
+  it("reads a groove's own fields, and only those", () => {
+    const groove = { ...DEFAULT_PINS, shape: "groove" as const };
+    expect(checkPins({ ...groove, count: "x", diameter: "" })).toEqual({ groove: { width: 2, height: 1.5, clearance: 0.1, wall: 0.8, swap: false } });
+    expect(checkPins({ ...groove, width: "0" })).toEqual({ problem: "Enter a width from 0.5 to 100 mm.", bad: "width" });
+    expect(checkPins({ ...DEFAULT_PINS, width: "0" })).toHaveProperty("pins");
+  });
+
+  it("cuts with a groove as one undo step", async () => {
+    const ids = add("Hull");
+    s().select(ids);
+    const groove = { width: 2, height: 1.5, clearance: 0.1, wall: 0.8, swap: true };
+    ipc.runShape.mockResolvedValue([pair()]);
+    expect(await runJointCut({ normal: [0, 0, 2], offset: 10 }, "selected", 0, { groove })).toEqual({ cut: true, refused: null });
+    expect(ipc.runShape.mock.calls[0][1]).toEqual({ type: "groove", normal: [0, 0, 1], offset: 5, gap: 0, groove });
+    expect(s().history.past.map((e) => e.label)).toEqual(["Add", "Cut with a groove"]);
+    s().undo();
+    expect(s().parts.map((p) => p.id)).toEqual(ids);
   });
 });
 
@@ -168,7 +188,7 @@ describe("free cut's outline", () => {
     expect(outcome.cut).toBe(false);
     expect(outcome.refused).toContain(why);
     ipc.runShape.mockRejectedValueOnce("The outline crosses itself.");
-    expect(await runPinCut({ normal: [0, 0, 1], offset: 0 }, "selected", 0, PINS)).toEqual({ cut: false, refused: "The outline crosses itself." });
+    expect(await runJointCut({ normal: [0, 0, 1], offset: 0 }, "selected", 0, { pins: PINS })).toEqual({ cut: false, refused: "The outline crosses itself." });
     const [points, fields, parts, selection] = [[], {}, s().parts, s().selection];
     const refusal = { why, of: [points, fields, "selected", parts, selection] };
     expect(standingRefusal(refusal, [points, fields, "selected", parts, selection])).toBe(why);

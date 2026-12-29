@@ -17,6 +17,18 @@ export interface PinSettings {
   swap: boolean;
 }
 
+export interface GrooveSettings {
+  width: number;
+  /** How far the ridge stands out of the cut surface. */
+  height: number;
+  /** Between ridge and groove, on every side, at the ends and at the top. */
+  clearance: number;
+  /** The least material left round the ridge and the groove. */
+  wall: number;
+  /** The ridge on the piece above the plane instead of the one below. */
+  swap: boolean;
+}
+
 /** An outline in the plane of `u` and `v` through `at`; the cut runs along `u × v`, the way one looks. */
 export interface Outline {
   outline: [number, number][];
@@ -64,6 +76,7 @@ export interface BasePlateSettings {
 
 export type ShapeTool =
   | { type: "pins"; normal: Vec3; offset: number; gap: number; pins: PinSettings }
+  | { type: "groove"; normal: Vec3; offset: number; gap: number; groove: GrooveSettings }
   | ({ type: "free-cut" } & FreeCutSettings)
   | ({ type: "perforation" } & PerforationSettings)
   | ({ type: "base-plate" } & BasePlateSettings);

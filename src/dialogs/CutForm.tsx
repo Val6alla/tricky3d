@@ -5,8 +5,7 @@ import type { Bounds } from "../mesh";
 import { cutTargets, runCut } from "../ops/meshOps";
 import { axisCutPlane, centreAlong, enabledCutPlanes, type AxisName, type PlaneChoice } from "../ops/planes";
 import type { CutOptions, CutPlane } from "../ops/types";
-import { runPinCut } from "../shape/session";
-import type { PinSettings } from "../shape/types";
+import { runJointCut, type Joint } from "../shape/session";
 import { useStore } from "../store";
 import { formatField, groupBox, MAX_MM, parseField, stepField } from "../transformTools";
 import { useUi } from "../ui";
@@ -33,12 +32,13 @@ export interface CutFields {
   gap: string;
   /** Distance text of a plane picked on the parts, mm along its normal. */
   distance: string;
-  /** Null while Pins and holes is off. */
+  /** Null while Pins or a groove is off. */
   pins: PinFields | null;
 }
 
-/** What Pins and holes' fields hold. */
+/** What the fields of Pins or a groove hold. The clearance, the least wall and the side serve pins and grooves alike. */
 export interface PinFields {
+  shape: "round" | "square" | "groove";
   spread: "count" | "spacing";
   count: string;
   spacing: string;
@@ -46,12 +46,14 @@ export interface PinFields {
   length: string;
   clearance: string;
   wall: string;
-  square: boolean;
+  /** The ridge's, for a groove. */
+  width: string;
+  height: string;
   swap: boolean;
 }
 
 /** Fit for small resin prints. */
-export const DEFAULT_PINS: PinFields = { spread: "count", count: "2", spacing: "20", diameter: "3", length: "4", clearance: "0.1", wall: "0.8", square: false, swap: false };
+export const DEFAULT_PINS: PinFields = { shape: "round", spread: "count", count: "2", spacing: "20", diameter: "3", length: "4", clearance: "0.1", wall: "0.8", width: "2", height: "1.5", swap: false };
 
 const PIN_LIMITS = {
   count: [1, 200, "a number of pins"],
@@ -60,21 +62,28 @@ const PIN_LIMITS = {
   length: [0.5, 200, "a length"],
   clearance: [0, 5, "a clearance"],
   wall: [0.2, 100, "a least wall"],
+  width: [0.5, 100, "a width"],
+  height: [0.5, 200, "a height"],
 } as const;
 export type PinNumber = keyof typeof PIN_LIMITS;
 
-/** The pins the fields ask for, or the first field that is wrong and why. */
-export function checkPins(f: PinFields): { pins: PinSettings } | { problem: string; bad: PinNumber } {
+const GROOVE_FIELDS: readonly PinNumber[] = ["width", "height", "clearance", "wall"];
+
+/** The fields that count for what is chosen; the others are not shown. */
+const usedFields = (f: PinFields): readonly PinNumber[] => (f.shape === "groove" ? GROOVE_FIELDS : [f.spread, "diameter", "length", "clearance", "wall"]);
+
+/** The pins or the groove the fields ask for, or the first field that is wrong and why. */
+export function checkPins(f: PinFields): Joint | { problem: string; bad: PinNumber } {
   const values = {} as Record<PinNumber, number>;
   for (const key of Object.keys(PIN_LIMITS) as PinNumber[]) {
     const [lo, hi, what] = PIN_LIMITS[key];
-    const unused = key === (f.spread === "count" ? "spacing" : "count");
-    const v = unused ? lo : within(f[key], lo, hi);
+    const v = usedFields(f).includes(key) ? within(f[key], lo, hi) : lo;
     if (v === null || (key === "count" && !Number.isInteger(v))) return { problem: `Enter ${what} from ${lo} to ${hi}${key === "count" ? "" : " mm"}.`, bad: key };
     values[key] = v;
   }
-  const { count, spacing, diameter, length, clearance, wall } = values;
-  return { pins: { count: f.spread === "count" ? count : null, spacing, diameter, length, clearance, wall, square: f.square, swap: f.swap } };
+  const { count, spacing, diameter, length, clearance, wall, width, height } = values;
+  if (f.shape === "groove") return { groove: { width, height, clearance, wall, swap: f.swap } };
+  return { pins: { count: f.spread === "count" ? count : null, spacing, diameter, length, clearance, wall, square: f.shape === "square", swap: f.swap } };
 }
 
 export const defaultCutFields = (planes: readonly PlaneChoice[]): CutFields => ({
@@ -91,7 +100,7 @@ export const defaultCutFields = (planes: readonly PlaneChoice[]): CutFields => (
 
 export interface CutCheck {
   /** What Cut runs; null keeps it disabled. */
-  options: (CutOptions & { pins?: PinSettings }) | null;
+  options: (CutOptions & { joint?: Joint }) | null;
   /** The plane to preview, also while a field below it is wrong. */
   plane: CutPlane | null;
   /** Why Cut is disabled. Null when it is enabled, or when the plane list's own note says why. */
@@ -124,14 +133,14 @@ export function checkCut(f: CutFields, planes: readonly PlaneChoice[], box: Boun
   }
   const gap = f.separate ? parseField(f.gap) : 0;
   if (f.separate && !(gap > 0 && gap <= MAX_MM)) return fail(`Enter a distance greater than 0 and up to ${MAX_MM} mm.`, "gap", plane);
-  const pins = f.pins && checkPins(f.pins);
-  if (pins && "problem" in pins) return fail(pins.problem, pins.bad, plane);
+  const joint = f.pins && checkPins(f.pins);
+  if (joint && "problem" in joint) return fail(joint.problem, joint.bad, plane);
   if (targets === 0) {
     const why = scope === "selected" ? "Select a shown, unlocked part to cut." : "There are no shown, unlocked parts to cut.";
     return fail(why, null, plane);
   }
   if (!plane) return { options: null, plane, problem: null, bad: null };
-  return { options: { plane, scope, cap: f.cap || pins !== null, gap, ...(pins ? { pins: pins.pins } : {}) }, plane, problem: null, bad: null };
+  return { options: { plane, scope, cap: f.cap || joint !== null, gap, ...(joint ? { joint } : {}) }, plane, problem: null, bad: null };
 }
 
 const planeKeyOf = (plane: CutPlane | null) => (plane ? `${plane.normal.join()} ${plane.offset}` : "");
@@ -200,8 +209,8 @@ export function CutForm({ planes, box, scope, targets }: CutFormProps) {
     if (!check.options) return;
     // The next cut starts at the centre of what this one leaves selected.
     edit({ position: null });
-    const { pins, plane, scope, gap } = check.options;
-    if (pins) void runPinCut(plane, scope, gap, pins).then((made) => setRefused(made.refused));
+    const { joint, plane, scope, gap } = check.options;
+    if (joint) void runJointCut(plane, scope, gap, joint).then((made) => setRefused(made.refused));
     else void runCut(check.options).then(setRefused);
   }
 
@@ -346,17 +355,29 @@ export function CutForm({ planes, box, scope, targets }: CutFormProps) {
         />
         <span className="dlg-unit">mm</span>
       </div>
-      <CheckRow label="Pins and holes" help="Pins on one cut surface and matching holes in the other, where the part has room for them." checked={fields.pins !== null} onChange={(on) => edit({ pins: on ? DEFAULT_PINS : null })} />
+      <CheckRow label="Pins or a groove" help="Pins or a ridge on one cut surface and matching holes or a groove in the other, where the part has room for them." checked={fields.pins !== null} onChange={(on) => edit({ pins: on ? DEFAULT_PINS : null })} />
       {fields.pins && (
-        <Section title="Pins">
-          <SelectRow label="Spread" value={fields.pins.spread} options={[["count", "Number of pins"], ["spacing", "Spacing"]]} onChange={(spread) => editPins({ spread })} />
-          {fields.pins.spread === "count" ? pinRow("count", "Pins per part") : pinRow("spacing", "Spacing")}
-          <SelectRow label="Shape" value={fields.pins.square ? "square" : "round"} options={[["round", "Round"], ["square", "Square"]]} onChange={(v) => editPins({ square: v === "square" })} />
-          {pinRow("diameter", fields.pins.square ? "Width" : "Diameter")}
-          {pinRow("length", "Length", "How far a pin stands out of the cut surface.")}
-          {pinRow("clearance", "Clearance", "Between pin and hole, on every side and at the end.")}
-          {pinRow("wall", "Least wall", "A pin or hole that would leave less material than this around it is left out.")}
-          <CheckRow label="Pins on the other piece" checked={fields.pins.swap} onChange={(swap) => editPins({ swap })} />
+        <Section title={fields.pins.shape === "groove" ? "Groove" : "Pins"}>
+          <SelectRow label="Shape" value={fields.pins.shape} options={[["round", "Round pins"], ["square", "Square pins"], ["groove", "Groove"]]} onChange={(shape) => editPins({ shape })} />
+          {fields.pins.shape === "groove" ? (
+            <>
+              {pinRow("width", "Width", "Across the ridge. It runs along the longest straight wall, as far as it fits, and one in each other long wall of a hollow part.")}
+              {pinRow("height", "Height", "How far the ridge stands out of the cut surface.")}
+              {pinRow("clearance", "Clearance", "Between ridge and groove, on every side, at the ends and at the top.")}
+              {pinRow("wall", "Least wall", "The least material left round the ridge and the groove.")}
+              <CheckRow label="Ridge on the other piece" checked={fields.pins.swap} onChange={(swap) => editPins({ swap })} />
+            </>
+          ) : (
+            <>
+              <SelectRow label="Spread" value={fields.pins.spread} options={[["count", "Number of pins"], ["spacing", "Spacing"]]} onChange={(spread) => editPins({ spread })} />
+              {fields.pins.spread === "count" ? pinRow("count", "Pins per part") : pinRow("spacing", "Spacing")}
+              {pinRow("diameter", fields.pins.shape === "square" ? "Width" : "Diameter")}
+              {pinRow("length", "Length", "How far a pin stands out of the cut surface.")}
+              {pinRow("clearance", "Clearance", "Between pin and hole, on every side and at the end.")}
+              {pinRow("wall", "Least wall", "A pin or hole that would leave less material than this around it is left out.")}
+              <CheckRow label="Pins on the other piece" checked={fields.pins.swap} onChange={(swap) => editPins({ swap })} />
+            </>
+          )}
         </Section>
       )}
       {check.problem &&

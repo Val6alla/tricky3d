@@ -19,6 +19,7 @@ use crate::ops::cut::Plane;
 use crate::ops::free_cut::{self, FreeCutSettings};
 use crate::ops::lighten;
 use crate::ops::perforation::{self, PerforationSettings};
+use crate::ops::pins::groove::{self, GrooveSettings};
 use crate::ops::pins::{self, PinSettings};
 use crate::ops::{signed_volume, translate};
 use crate::repair::{Control, RepairError, RepairResult, status};
@@ -44,9 +45,25 @@ enum Tool {
         gap: f64,
         pins: PinSettings,
     },
+    /// The same with a ridge and its groove.
+    Groove {
+        normal: [f64; 3],
+        offset: f64,
+        gap: f64,
+        groove: GrooveSettings,
+    },
     FreeCut(FreeCutSettings),
     Perforation(PerforationSettings),
     BasePlate(BasePlateSettings),
+}
+
+/// The plane of a request, its normal made unit length; None when it is not one.
+fn plane_of(normal: &[f64; 3], offset: f64) -> Option<Plane> {
+    let length = normal.iter().map(|x| x * x).sum::<f64>().sqrt();
+    (length.is_finite() && length > 0.0 && offset.is_finite()).then(|| Plane {
+        normal: normal.map(|x| x / length),
+        offset: offset / length,
+    })
 }
 
 /// What a tool made of one part: its pieces, each with what it is (`side`), and what to say about it.
@@ -63,20 +80,18 @@ impl Tool {
                 normal,
                 offset,
                 gap,
-                pins,
-            } => {
-                let length = normal.iter().map(|x| x * x).sum::<f64>().sqrt();
-                let sound = length.is_finite()
-                    && length > 0.0
-                    && offset.is_finite()
-                    && gap.is_finite()
-                    && *gap >= 0.0;
-                if sound {
-                    pins.problem()
-                } else {
-                    Some("The cut plane is not valid.".into())
-                }
+                ..
             }
+            | Tool::Groove {
+                normal,
+                offset,
+                gap,
+                ..
+            } if plane_of(normal, *offset).is_none() || !gap.is_finite() || *gap < 0.0 => {
+                Some("The cut plane is not valid.".into())
+            }
+            Tool::Pins { pins, .. } => pins.problem(),
+            Tool::Groove { groove, .. } => groove.problem(),
             Tool::FreeCut(settings) => settings.problem(),
             Tool::Perforation(settings) => settings.problem(),
             Tool::BasePlate(settings) => settings.problem(),
@@ -92,10 +107,8 @@ impl Tool {
                 gap,
                 pins,
             } => {
-                let length = normal.iter().map(|x| x * x).sum::<f64>().sqrt();
-                let plane = Plane {
-                    normal: normal.map(|x| x / length),
-                    offset: offset / length,
+                let Some(plane) = plane_of(normal, *offset) else {
+                    return Ok(out);
                 };
                 let Some(mut made) = pins::cut(part, &plane, pins, control)? else {
                     return Ok(out);
@@ -113,6 +126,28 @@ impl Tool {
                         if n == 1 { "was" } else { "were" },
                         if n == 1 { "it" } else { "them" },
                     ));
+                }
+                translate(&mut made.above, plane.normal.map(|x| x * gap));
+                out.pieces = vec![("below", made.below), ("above", made.above)];
+            }
+            Tool::Groove {
+                normal,
+                offset,
+                gap,
+                groove,
+            } => {
+                let Some(plane) = plane_of(normal, *offset) else {
+                    return Ok(out);
+                };
+                let Some(mut made) = groove::cut(part, &plane, groove, control)? else {
+                    return Ok(out);
+                };
+                if made.pins == 0 {
+                    out.notes.push(
+                        "Cut without a groove: no straight wall is thick and long enough for a ridge \
+                         three times as long as wide. Try a narrower or lower one, or a smaller least wall."
+                            .into(),
+                    );
                 }
                 translate(&mut made.above, plane.normal.map(|x| x * gap));
                 out.pieces = vec![("below", made.below), ("above", made.above)];
