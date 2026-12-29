@@ -55,10 +55,10 @@ export type Dialog =
   | { kind: "base-plate" }
   | { kind: "select-by-property" }
   | { kind: "display-colour" }
-  | { kind: "settings" }
+  | { kind: "settings"; tab?: "shortcuts" }
   | { kind: "about" }
   | { kind: "formats" }
-  /** Help › Find a command (S). */
+  /** Help › Find a command. */
   | { kind: "find-command" }
   /** Home › Platform statistics. */
   | { kind: "platform-stats" }

@@ -91,7 +91,7 @@ function OpenDialog({ dialog }: { dialog: Exclude<Dialog, null> }) {
     case "display-colour":
       return <DisplayColourDialog onClose={close} />;
     case "settings":
-      return <SettingsDialog onClose={close} />;
+      return <SettingsDialog tab={dialog.tab} onClose={close} />;
     case "about":
       return <AboutDialog onClose={close} />;
     case "formats":

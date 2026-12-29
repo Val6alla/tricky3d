@@ -9,6 +9,7 @@ import {
   type Feature,
 } from "../features";
 import { useRepair } from "../repair/store";
+import { useShortcuts } from "../shortcuts";
 import { useStore } from "../store";
 import { useUi } from "../ui";
 import "../repair/repair.css";
@@ -24,6 +25,8 @@ export function quickFeatures(features: readonly Feature[], hideSoon: boolean): 
  */
 export function QuickActions() {
   const hideSoon = useStore((s) => s.hideSoon);
+  // The tooltips show the keys.
+  useShortcuts((s) => s.overrides);
   const features = quickFeatures(FEATURES, hideSoon);
   if (features.length === 0) return null;
   return (

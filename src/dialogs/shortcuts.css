@@ -1,0 +1,136 @@
+/* Settings › Shortcuts (src/dialogs/ShortcutsTab.tsx). */
+
+.dlg.dlg-settings {
+  width: min(620px, calc(100vw - 32px));
+}
+
+.sc {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: min(440px, calc(100vh - 300px));
+  padding-right: 6px;
+  overflow-y: auto;
+}
+
+.sc-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sc-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 24px;
+  align-items: center;
+  gap: 2px 8px;
+  min-height: 30px;
+  border-top: 1px solid var(--border);
+}
+
+.sc-row:first-child {
+  border-top: 0;
+}
+
+.sc-name .soon-pill {
+  margin-left: 6px;
+}
+
+.sc-keys {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.sc-key {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.sc-button,
+.sc-fixed {
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  line-height: 22px;
+  white-space: nowrap;
+}
+
+.sc-button {
+  cursor: pointer;
+}
+
+.sc-button:hover {
+  background: var(--surface-3);
+}
+
+.sc-button.is-none {
+  color: var(--text-muted);
+}
+
+.sc-button.is-setting {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.sc-fixed {
+  color: var(--text-muted);
+}
+
+.sc-remove,
+.sc-reset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.sc-remove:hover,
+.sc-reset:hover {
+  color: var(--text);
+}
+
+.sc-note {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 6px;
+  font-size: var(--fs-sm);
+}
+
+.sc-note.is-refused {
+  color: var(--danger);
+}
+
+.sc-ask {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.sc-ask > :first-child {
+  flex: 1 1 auto;
+}

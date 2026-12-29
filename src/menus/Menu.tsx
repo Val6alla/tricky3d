@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { createPortal } from "react-dom";
 import { ChevronRight } from "lucide-react";
 import { useBoolean } from "../boolean/store";
-import { activate, blockedReason, effectiveStatus, featureById, hasSubmenu, hoverHintFor, tooltipFor, type Feature } from "../features";
+import { activate, blockedReason, effectiveStatus, featureById, hasSubmenu, hoverHintFor, shortcutOf, tooltipFor, type Feature } from "../features";
 import { useMeasure } from "../measure/store";
 import { useLabel } from "../label/store";
 import { useRepair } from "../repair/store";
@@ -292,7 +292,7 @@ export function MenuItem({ f, open, onHover, onChoose }: ItemProps) {
     >
       <Icon className="menu-icon" size={16} strokeWidth={1.75} aria-hidden />
       <span className="menu-label">{f.label}</span>
-      {f.shortcut && <span className="menu-shortcut">{f.shortcut}</span>}
+      {shortcutOf(f) && <span className="menu-shortcut">{shortcutOf(f)}</span>}
       {soon && <span className="soon-pill">Soon</span>}
       {submenu && <ChevronRight className="menu-chevron" size={14} aria-hidden />}
     </button>

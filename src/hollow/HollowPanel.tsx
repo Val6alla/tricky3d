@@ -11,6 +11,7 @@ import "../shell/shell.css";
 import { estimateParts, estimateText, heavyWarning } from "../shell/settings";
 import { estimateShells } from "../shell/ipc";
 import type { ShellEstimate } from "../shell/types";
+import { shortcutText } from "../shortcuts";
 import { useStore } from "../store";
 import {
   applyHollowNow,
@@ -68,6 +69,7 @@ function Progress({ fraction, stage, what }: { fraction: number; stage: string |
 
 export function HollowPanel() {
   const session = useHollow((h) => h.session);
+  const removeKey = shortcutText("context.delete");
   const options = useHollow((h) => h.options);
   const part = useStore((s) => s.parts.find((p) => p.id === session?.partId));
   const smoothId = useId();
@@ -170,7 +172,7 @@ export function HollowPanel() {
           <Check label="Section view" checked={options.section} onChange={(section) => editOptions({ section })} help="Cut the view through the part's middle, so the cavity shows. Move the cut with the Y plane in Clip planes." />
         </Box>
         <Box title="Drain holes">
-          <p className="dlg-note">Click the part's outside to add a hole there. Drag a hole's handle to move it; Delete removes the selected hole.</p>
+          <p className="dlg-note">Click the part's outside to add a hole there. Drag a hole's handle to move it{removeKey ? `; ${removeKey} removes the selected hole` : ""}.</p>
           <h4 className="hw-subtitle">{chosen ? `Hole ${holes.indexOf(chosen) + 1}` : "New holes"}</h4>
           <SliderNumber label="Diameter" value={shape.diameter} min={0.3} max={50} sliderMax={8} step={0.1} unit="mm" onChange={(diameter) => editShape({ diameter })} />
           <SliderNumber label="Taper" value={shape.taper} min={0} max={45} sliderMax={30} step={1} unit="°" onChange={(taper) => editShape({ taper })} />

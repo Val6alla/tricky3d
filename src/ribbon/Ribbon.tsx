@@ -23,6 +23,7 @@ import { useMeasure } from "../measure/store";
 import { useLabel } from "../label/store";
 import { useModify } from "../modify/session";
 import { useRepair } from "../repair/store";
+import { useShortcuts } from "../shortcuts";
 import { useStore } from "../store";
 import { useUi } from "../ui";
 import { TabMenu } from "./TabMenu";
@@ -44,6 +45,8 @@ export function Ribbon() {
   const measureOpen = useMeasure((m) => m.session !== null);
   const hideSoon = useStore((s) => s.hideSoon);
   const labelOpen = useLabel((l) => l.session !== null);
+  // The tooltips show the keys.
+  useShortcuts((s) => s.overrides);
   const shown = useAnalysis((a) => a.shown);
   const analysisOpen = useStore((s) => shownAnalysis(shown, s.parts) !== null);
   const manipulating = useModify((m) => m.session?.target.kind === "part");

@@ -44,6 +44,7 @@ import {
   isMenu,
   registryProblems,
   runFeature,
+  shortcutOf,
   soonMessage,
   tooltipFor,
   type Feature,
@@ -340,7 +341,7 @@ describe("the registry", () => {
       expect([f.id, f.needsTriangles === true]).toEqual([f.id, MENU_NEEDS_SELECTION.has(f.id) || f.id.startsWith("repair-ctx.drop-")]);
       expect([f.id, f.underCursor === true]).toEqual([f.id, /^repair-ctx\.(add|drop)-/.test(f.id)]);
     }
-    expect([feature("repair-ctx.expand").shortcut, feature("repair-ctx.shrink").shortcut]).toEqual(["=", "-"]);
+    expect([shortcutOf(feature("repair-ctx.expand")), shortcutOf(feature("repair-ctx.shrink"))]).toEqual(["=", "-"]);
   });
 
   it("offers the mesh tools on the Mesh manipulation tab, and Mirror, Invert and Shear on Modify", () => {
@@ -382,7 +383,7 @@ describe("the registry", () => {
       ["home.generate-shell", "modify.hollow"],
     ]) {
       expect([a, typeof feature(a).run]).toEqual([a, "function"]);
-      expect([a, feature(a).run, feature(a).shortcut]).toEqual([a, feature(b).run, feature(b).shortcut]);
+      expect([a, feature(a).run, feature(a).keys]).toEqual([a, feature(b).run, feature(b).keys]);
     }
     const quick = FEATURES.filter((f) => f.tab === "quick");
     expect(quick.map((f) => [f.id, f.label, f.status, f.group])).toEqual([
@@ -1409,7 +1410,7 @@ describe("Export and Save project", () => {
   it("run one Export command from the ribbon, the File menu and the right-click menu, with a row per type before it", () => {
     const run = feature("file.export").run;
     expect(run).toBeTypeOf("function");
-    for (const id of exportIds) expect([id, feature(id).run, isMenu(feature(id)), feature(id).shortcut]).toEqual([id, run, false, feature("file.export").shortcut]);
+    for (const id of exportIds) expect([id, feature(id).run, isMenu(feature(id)), feature(id).keys]).toEqual([id, run, false, feature("file.export").keys]);
     expect(ids(CONTEXT_MENUS.part.entries())).toContain("file.export-menu");
     const rows = childrenOf("file.export-menu");
     expect(rows).toContain(feature("file.export"));

@@ -1,8 +1,10 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import { AUTOSAVE_CHOICES, useStore, type AutosaveMinutes, type ImportPlacement } from "../store";
 import { IS_MAC } from "../platform";
 import type { ScrollAction } from "../viewport/controls";
+import "../measure/measure.css";
 import { Dialog } from "./Dialog";
+import { ShortcutsTab } from "./ShortcutsTab";
 
 const PLACEMENT_OPTIONS: { value: ImportPlacement; label: string }[] = [
   { value: "ask", label: "Ask each time" },
@@ -16,7 +18,29 @@ const SCROLL_OPTIONS: { value: ScrollAction; label: string }[] = [
   { value: "orbit", label: "Always turns the view" },
 ];
 
-export function SettingsDialog({ onClose }: { onClose(): void }) {
+type SettingsTab = "general" | "shortcuts";
+const TABS: { id: SettingsTab; label: string }[] = [
+  { id: "general", label: "General" },
+  { id: "shortcuts", label: "Shortcuts" },
+];
+
+export function SettingsDialog({ tab: start = "general", onClose }: { tab?: SettingsTab; onClose(): void }) {
+  const [tab, setTab] = useState(start);
+  return (
+    <Dialog title="Settings" onClose={onClose} className="dlg-settings">
+      <div className="ms-tabs" role="tablist">
+        {TABS.map((t) => (
+          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={`ms-tab${tab === t.id ? " is-selected" : ""}`} onClick={() => setTab(t.id)}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {tab === "general" ? <GeneralTab /> : <ShortcutsTab />}
+    </Dialog>
+  );
+}
+
+function GeneralTab() {
   const hideSoon = useStore((s) => s.hideSoon);
   const setHideSoon = useStore((s) => s.setHideSoon);
   const importPlacement = useStore((s) => s.importPlacement);
@@ -31,7 +55,7 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
   const autosaveHelpId = useId();
 
   return (
-    <Dialog title="Settings" onClose={onClose}>
+    <>
       <section className="dlg-section">
         <h3 className="dlg-section-title">Interface</h3>
         <label className="dlg-check">
@@ -121,6 +145,6 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
         <span className="soon-pill">Soon</span>
         More settings are coming in a future version.
       </p>
-    </Dialog>
+    </>
   );
 }

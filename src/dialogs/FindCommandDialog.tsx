@@ -1,5 +1,5 @@
 import { useMemo, useState, type KeyboardEvent } from "react";
-import { activate, effectiveStatus, missingFor, type Feature } from "../features";
+import { activate, effectiveStatus, missingFor, shortcutOf, type Feature } from "../features";
 import { findCommands } from "../menus/places";
 import { useStore } from "../store";
 import { toast } from "../ui";
@@ -19,7 +19,7 @@ export function runFound(f: Feature, onClose: () => void): void {
 }
 
 /**
- * Help › Find a command (S): type a few letters, see each match with where it lives, and run it. One that needs a
+ * Help › Find a command: type a few letters, see each match with where it lives, and run it. One that needs a
  * selected part or an open mode first is greyed out with the reason beside it, and running it anyway keeps the window.
  */
 export function FindCommandDialog({ onClose, start = "" }: { onClose(): void; start?: string }) {
@@ -81,7 +81,7 @@ export function FindCommandDialog({ onClose, start = "" }: { onClose(): void; st
                 <span className="find-path">{path.join(" › ")}</span>
               </span>
               {missing && <span className="find-missing">{missing.replace(/\.$/, "")}</span>}
-              {f.shortcut && <kbd className="find-key">{f.shortcut}</kbd>}
+              {shortcutOf(f) && <kbd className="find-key">{shortcutOf(f)}</kbd>}
             </div>
           );
         })}
