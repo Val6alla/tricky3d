@@ -12,9 +12,9 @@ import { makeBox } from "../../mesh";
 import type { LoosePiece, RepairStatus } from "../types";
 import { ApplyRepairDialog, ApplyRepairForm, applyChoices, applySummary, applyWarning, confirmApply, lookAtPiece } from "./ApplyRepairDialog";
 
-const render = (props: { changed?: boolean; changes?: string[]; warnings?: string[]; loose?: LoosePiece[] } = {}) =>
+const render = (props: { changed?: boolean; changes?: string[]; warnings?: string[]; loose?: LoosePiece[]; pictures?: boolean } = {}) =>
   renderToStaticMarkup(
-    <ApplyRepairForm partName="Bracket" changed={props.changed ?? true} changes={props.changes ?? []} warnings={props.warnings ?? []} loose={props.loose ?? []} onClose={() => {}} />,
+    <ApplyRepairForm partName="Bracket" changed={props.changed ?? true} changes={props.changes ?? []} warnings={props.warnings ?? []} loose={props.loose ?? []} pictures={props.pictures} onClose={() => {}} />,
   );
 
 /** The radio input right before the choice labelled `label`. */
@@ -112,6 +112,12 @@ describe("what the window says about the repair", () => {
     });
     expect(applySummary({ mesh, initialMesh: mesh, past: [], status: null }).changes).toEqual(["The part still has 12 triangles."]);
   });
+});
+
+it("says that pictures become colours, and nothing when there are none or nothing changed", () => {
+  expect(render({ pictures: true })).toContain("become one colour per triangle");
+  expect(render()).not.toContain("one colour per triangle");
+  expect(render({ pictures: true, changed: false })).not.toContain("one colour per triangle");
 });
 
 describe("applyChoices and applyWarning", () => {

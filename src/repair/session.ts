@@ -327,14 +327,17 @@ export function applyRepair(mode: ApplyMode): void {
   const part = store.parts.find((p) => p.id === current.partId);
   // They stay listed under the part in the tree (src/loose), next to those the part had.
   const loose = loosened(current);
+  // The colours went along with the triangles, one per triangle; pictures became colours when repair mode opened.
+  const colors = coloursOf(mesh);
+  const look = colors && { colors, ...(part?.showColours === false && { showColours: false }) };
   if (!part) {
-    store.addParts([{ name: current.partName, mesh, loose }], "Repair");
+    store.addParts([{ name: current.partName, mesh, loose, ...look }], "Repair");
     toast(`The original part was removed meanwhile, so "${current.partName}" was added as a new part.`, "warn");
   } else if (mode === "remove") {
     const { name, color, visible, transparent, locked, packing } = part;
-    store.replaceParts([{ remove: [part.id], add: [{ name, mesh, color, visible, transparent, locked, packing, loose, source: part.source }] }], "Repair");
+    store.replaceParts([{ remove: [part.id], add: [{ name, mesh, color, visible, transparent, locked, packing, loose, source: part.source, ...look }] }], "Repair");
   } else {
-    const repaired = { name: `${part.name} (repaired)`, mesh, color: freshColors([part.color], 1)[0], loose, source: part.source };
+    const repaired = { name: `${part.name} (repaired)`, mesh, color: freshColors([part.color], 1)[0], loose, source: part.source, ...look };
     const patch = mode === "compare" ? { ids: [part.id], patch: { transparent: true, visible: true } } : undefined;
     store.replaceParts([{ remove: [], add: [repaired], after: part.id }], "Repair", patch);
   }
