@@ -29,6 +29,7 @@ export const TOPICS: readonly Topic[] = [
   { id: "repair-by-hand", commands: ["repair.*", "repair-ctx.*"] },
   { id: "loose-pieces", commands: ["loose.show", "loose.repair", "loose.remove", "loose.dismiss"] },
   { id: "bridge-a-gap", commands: ["repair-ctx.bridge-gap", "repair-ctx.grow-band", "repair-ctx.offset-holes", "modify.offset-holes"] },
+  { id: "clean-jagged-seams", commands: ["repair.clean-seams", "repair-ctx.clean-seams"] },
   {
     id: "changing-the-mesh",
     commands: [
@@ -126,6 +127,7 @@ const DIALOG_TOPICS: Partial<Record<Exclude<Dialog, null>["kind"], string>> = {
   "repair-apply": "repair",
   "repair-script-picker": "repair",
   "repair-script-settings": "repair",
+  "repair-seams": "clean-jagged-seams",
 };
 
 /** The page of a tool's window, or null for one without a ? (Rename, About…). */

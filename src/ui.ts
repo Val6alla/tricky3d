@@ -102,6 +102,8 @@ export type Dialog =
   | { kind: "repair-choose-part"; ids: string[] }
   | { kind: "repair-apply" }
   | { kind: "repair-script-picker" }
+  /** Clean jagged seams: its limit (src/repair/seams.ts). */
+  | { kind: "repair-seams" }
   /** A repair run's progress bar and Cancel; closes itself when the run ends. */
   | { kind: "repair-progress" }
   /** The gear button: rename a script (`scriptId`), or name a new one (null). */

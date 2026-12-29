@@ -250,6 +250,7 @@ const REPAIR_READY = new Set([
   "repair.extrude",
   "repair.script",
   "repair.edit-scripts",
+  "repair.clean-seams",
   "repair.selection-info",
   "repair.status",
   "repair.damage-warnings",

@@ -46,6 +46,7 @@ const ImportOptionsDialog = onDemand(() => import("./ImportOptionsDialog").then(
 const ChoosePartDialog = onDemand(() => import("../repair/dialogs/ChoosePartDialog").then((m) => m.ChoosePartDialog));
 const ApplyRepairDialog = onDemand(() => import("../repair/dialogs/ApplyRepairDialog").then((m) => m.ApplyRepairDialog));
 const ScriptPickerDialog = onDemand(() => import("../repair/dialogs/ScriptPickerDialog").then((m) => m.ScriptPickerDialog));
+const CleanSeamsDialog = onDemand(() => import("../repair/dialogs/CleanSeamsDialog").then((m) => m.CleanSeamsDialog));
 const RunProgressDialog = onDemand(() => import("../repair/dialogs/RunProgressDialog").then((m) => m.RunProgressDialog));
 const HelpWindow = onDemand(() => import("../help/HelpWindow").then((m) => m.HelpWindow));
 const ScriptSettingsDialog = onDemand(() =>
@@ -153,6 +154,8 @@ function OpenDialog({ dialog }: { dialog: Exclude<Dialog, null> }) {
       return <ApplyRepairDialog onClose={close} />;
     case "repair-script-picker":
       return <ScriptPickerDialog onClose={close} />;
+    case "repair-seams":
+      return <CleanSeamsDialog onClose={close} />;
     case "repair-progress":
       return <RunProgressDialog onClose={close} />;
     case "repair-script-settings":

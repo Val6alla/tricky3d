@@ -85,6 +85,7 @@ import {
   shellList,
   wrapSurface,
 } from "./repair/home";
+import { openCleanSeams } from "./repair/seams";
 import { useRepair, type RepairState } from "./repair/store";
 import { CLOSE_LIBRARY_FIRST, closePartLibrary, createPart, isLibraryOpen, openPartLibrary } from "./library/session";
 import {
@@ -1034,6 +1035,7 @@ function packEntries(tab: TabId): Entry[] {
   return PACK_COMMANDS.map(([name, command]) => ({ id: `${tab}.${name}`, ...command }));
 }
 
+const CLEAN_SEAMS = needs(1, cmd("Clean jagged seams…", Layers2, () => void openCleanSeams(), "Before a repair: sink a small body a little under a larger one where their surfaces nearly coincide, so joining them leaves no small teeth."));
 const moreRepairs = (entries: Entry[]): Entry[] => entries.map((e) => ({ ...e, parent: "repair-ctx.more" }));
 
 export const FEATURES: Feature[] = [
@@ -1399,6 +1401,7 @@ export const FEATURES: Feature[] = [
   ...group("repair", "Repair", [
     { id: "repair.script", label: "Repair script", icon: ScrollText, status: "ready", run: pickScript, size: "large", hint: "Pick a repair script and run it on the part." },
     { id: "repair.edit-scripts", label: "Edit repair scripts", icon: FilePen, status: "ready", run: () => void editRepairScripts(), hint: "Open the repair scripts list.", needs: 1 },
+    { id: "repair.clean-seams", ...CLEAN_SEAMS },
   ]),
   ...group("repair", "Info", [
     { id: "repair.selection-info", label: "Show selection info", icon: BadgeInfo, status: "ready", run: showSelectionInfo, size: "large", hint: "Show how many triangles are selected, their area and the shells they touch." },
@@ -1618,6 +1621,7 @@ export const FEATURES: Feature[] = [
     { id: "repair-ctx.grow-band", label: "Grow a band from a hole edge", icon: CircleFadingPlus, status: "ready", run: () => void offsetHoleEdge(), hint: "Add a band of triangles along an open edge.", needs: 1 },
     { id: "repair-ctx.offset-holes", ...OFFSET_HOLES, label: "Offset hole edges…" },
     { id: "repair-ctx.bridge-gap", label: "Bridge a gap", icon: Bridge, status: "ready", run: () => void bridgeGap(), repairActive: editIs("bridge"), hint: "Click two open edges that face each other to join them with a strip of triangles.", needs: 1 },
+    { id: "repair-ctx.clean-seams", ...CLEAN_SEAMS },
   ])),
   ...group("repair-context", "Points and shells", moreRepairs([
     { id: "repair-ctx.select-criteria", label: "Select damaged triangles", icon: ListFilter, status: "ready", run: () => void selectByCriteria(), hint: "Select every damaged triangle.", needs: 1 },

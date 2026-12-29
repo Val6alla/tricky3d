@@ -18,4 +18,4 @@ Makes a damaged mesh printable: closed, with every triangle facing outward.
 - **may have been filled**: check that a hollow part is still hollow.
 
 ## Watch out for
-Extended repair fills air that is shut in between overlapping bodies.
+Extended repair fills air that is shut in between overlapping bodies. Where bodies lie almost level it can leave small teeth: see [Clean jagged seams](clean-jagged-seams).

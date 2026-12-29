@@ -16,6 +16,7 @@ use serde_json::{Map, Value, json};
 use super::bridge::BridgePick;
 use super::defaults::{self, ParamKind, ParamSpec, TINY_SHELL_MODES};
 use super::nodes::NodeMove;
+use super::seams::{LEAST_LIMIT, MOST_LIMIT, SeamParams};
 use super::surface_cut::{self, CutLine, CutOptions, CutPoint};
 use super::{
     Action, ActionId, DegenerateParams, SanitizeParams, StitchParams, TinyShellMode,
@@ -113,6 +114,15 @@ pub fn parse_action(step: &Step) -> Result<Action, String> {
         ActionId::CutSurface => Action::CutSurface(cut_line(step)?),
         ActionId::SelectProblemTriangles => Action::SelectProblemTriangles,
         ActionId::FindOverlaps => Action::FindOverlaps,
+        ActionId::CleanSeams => {
+            let limit = number(step, "limit")?;
+            if limit > MOST_LIMIT {
+                return Err(format!(
+                    "{label}: the limit must be from {LEAST_LIMIT} to {MOST_LIMIT} mm"
+                ));
+            }
+            Action::CleanSeams(SeamParams { limit })
+        }
         ActionId::PrefixSuffix
         | ActionId::ReduceTriangles
         | ActionId::RefineTriangles
@@ -916,6 +926,10 @@ mod tests {
                 parse_action(&step(ActionId::BridgeGap, bad)),
                 Err("Bridge a gap: the two edges to join are missing".into())
             );
+        }
+        for (limit, ok) in [(0.01, true), (0.5, true), (0.009, false), (0.51, false)] {
+            let parsed = parse_action(&step(ActionId::CleanSeams, json!({ "limit": limit })));
+            assert_eq!(parsed.is_ok(), ok, "{limit}");
         }
         let line = json!({
             "points": [[0.0, 1.0, 2.0, 4], [3.0, 4.0, 5.0, 9]],

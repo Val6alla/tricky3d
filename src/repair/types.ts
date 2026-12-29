@@ -37,6 +37,7 @@ export type ActionId =
   | "cut_surface"
   | "select_problem_triangles"
   | "find_overlaps"
+  | "clean_seams"
   // Catalog only (Soon).
   | "prefix_suffix"
   | "reduce_triangles"

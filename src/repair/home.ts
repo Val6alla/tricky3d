@@ -35,7 +35,8 @@ import { nextJob } from "../jobs";
 
 const DEFAULT_SCRIPT = "builtin.default";
 
-function withRepairSession(fn: () => void | Promise<void>): Promise<void> {
+/** Runs `fn` in the open repair session, or opens one on the selected part first. */
+export function withRepairSession(fn: () => void | Promise<void>): Promise<void> {
   if (!isRepairing() && isBooleanOpen()) {
     toast(CLOSE_BOOLEAN_FIRST);
     return Promise.resolve();

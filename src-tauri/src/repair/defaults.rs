@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use super::scripts::{Script, Step};
+use super::seams::LEAST_LIMIT;
 use super::{
     ActionId, DegenerateParams, SanitizeParams, StitchParams, TinyShellMode, TinyShellParams,
 };
@@ -206,6 +207,10 @@ pub fn params_of(id: ActionId) -> Vec<ParamSpec> {
                 "mm²",
             ),
         ],
+        ActionId::CleanSeams => vec![ParamSpec {
+            min: Some(LEAST_LIMIT),
+            ..mm("limit", "Limit", 2, 0.1)
+        }],
         _ => Vec::new(),
     }
 }
@@ -222,7 +227,7 @@ type Entry = (
 );
 
 /// The catalog, in order.
-const ACTIONS: [Entry; 37] = [
+const ACTIONS: [Entry; 38] = [
     (
         ActionId::CloseAllHoles,
         "Close all holes",
@@ -555,6 +560,15 @@ const ACTIONS: [Entry; 37] = [
         false,
         None,
         "Select triangles that cross or repeat.",
+    ),
+    (
+        ActionId::CleanSeams,
+        "Clean jagged seams",
+        true,
+        false,
+        false,
+        None,
+        "Before a repair: sink a small body's surface under the larger one's where the two nearly coincide.",
     ),
 ];
 
