@@ -79,6 +79,23 @@ describe("Find a command", () => {
     expect(findCommands("  ", false)).toEqual([]);
   });
 
+  it("finds a command by the other words people use for it, after those with the word in their name", () => {
+    const labels = (query: string) => findCommands(query, true).map((f) => f.feature.label);
+    const others: Record<string, string[]> = {
+      "Highlight triangles": ["polygons", "wireframe", "mesh", "edges"],
+      "Show texture and colour": ["textures", "colors", "material", "picture"],
+      "Free cut": ["polygon cut", "lasso"],
+      "Split shells into parts": ["separate", "loose parts"],
+      "Close all holes": ["fill"],
+      "Merge selected parts": ["join", "combine"],
+    };
+    for (const [label, words] of Object.entries(others)) for (const w of words) expect([w, labels(w)]).toEqual([w, expect.arrayContaining([label])]);
+    const mesh = labels("mesh");
+    const named = mesh.filter((l) => l.toLowerCase().includes("mesh"));
+    expect(named.length).toBeGreaterThan(0);
+    expect(mesh.slice(0, named.length + 1)).toEqual([...named, "Highlight triangles"]);
+  });
+
   it("finds every working command by its name", () => {
     for (const { feature } of ribbonPlaces()) {
       if (!feature.run || effectiveStatus(feature) !== "ready") continue;

@@ -52,7 +52,10 @@ export function contextPlaces(): Place[] {
 
 const opensMenu = (f: Feature) => rowsUnder(f).length > 0;
 
-/** Every command once, at the first place it sits (the ribbon before the menus), with the other places it is in. */
+/**
+ * Every command once, at the first place it sits (the ribbon before the menus), with the other places it is in. Those
+ * with the first word in their name come first, then those it is another word for, then those with it in their place.
+ */
 export function findCommands(query: string, hideSoon: boolean): { feature: Feature; path: string[]; more: number }[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
@@ -60,7 +63,7 @@ export function findCommands(query: string, hideSoon: boolean): { feature: Featu
   for (const { path, feature } of [...ribbonPlaces(), ...contextPlaces()]) {
     if (opensMenu(feature) && effectiveStatus(feature) === "ready") continue;
     if (hideSoon && effectiveStatus(feature) === "soon") continue;
-    const text = `${feature.label} ${path.join(" ")}`.toLowerCase();
+    const text = `${feature.label} ${feature.otherWords ?? ""} ${path.join(" ")}`.toLowerCase();
     if (!words.every((w) => text.includes(w))) continue;
     // The same function is the same command under any name; Soon entries go by their name.
     const key = feature.run ?? feature.label.toLowerCase();
@@ -68,6 +71,9 @@ export function findCommands(query: string, hideSoon: boolean): { feature: Featu
     if (known) known.more++;
     else found.set(key, { feature, path, more: 0 });
   }
-  const starts = (f: Feature) => (f.label.toLowerCase().startsWith(words[0]) ? 0 : f.label.toLowerCase().includes(words[0]) ? 1 : 2);
-  return [...found.values()].sort((a, b) => starts(a.feature) - starts(b.feature));
+  const rank = ({ label, otherWords }: Feature) => {
+    const at = label.toLowerCase().indexOf(words[0]);
+    return at === 0 ? 0 : at > 0 ? 1 : otherWords?.includes(words[0]) ? 2 : 3;
+  };
+  return [...found.values()].sort((a, b) => rank(a.feature) - rank(b.feature));
 }
