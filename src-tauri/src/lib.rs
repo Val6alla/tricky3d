@@ -132,6 +132,7 @@ pub fn run() {
             commands::settings_presets_save,
             commands::repair_check,
             commands::repair_shells,
+            commands::repair_open_edges,
             commands::repair_cut_path,
             commands::repair_cut_reset,
             commands::repair_scripts_load,

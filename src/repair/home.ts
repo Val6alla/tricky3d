@@ -12,6 +12,7 @@ import { toast, useUi } from "../ui";
 import { checkFromStatus, primeCheck } from "./badges";
 import { toggleCutMode } from "./cut/session";
 import { runRepair } from "./ipc";
+import { toggleBridge } from "./bridge";
 import { toggleMoveNodes } from "./nodes";
 import { togglePiece } from "./pieces";
 import { loadScripts, scriptById } from "./scripts";
@@ -131,12 +132,9 @@ export function closeHolesCurved(): Promise<void> {
   return withRepairSession(() => runAction("close_holes_curved"));
 }
 
-/**
- * Joins two opposing open edges; with none to join, stitches open edges and closes the holes beside the selection.
- * Parked for now: features.ts lists Bridge a gap as Soon, so nothing calls this until it is ready again.
- */
+/** Bridge a gap: click two open edges to join them with a strip. A second click turns it off. */
 export function bridgeGap(): Promise<void> {
-  return withRepairSession(() => runAction("bridge_gap"));
+  return withRepairSession(toggleBridge);
 }
 
 export function offsetHoleEdge(): Promise<void> {

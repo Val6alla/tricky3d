@@ -582,6 +582,14 @@ pub async fn repair_shells(request: Request<'_>) -> Result<Response, String> {
 }
 
 #[tauri::command]
+pub async fn repair_open_edges(request: Request<'_>) -> Result<Response, String> {
+    let bundle = bundle_of(&request, "list the open edges")?;
+    heavy(move || jobs::repair_open_edges(bundle))
+        .await
+        .map(Response::new)
+}
+
+#[tauri::command]
 pub async fn repair_cut_path(window: Window, request: Request<'_>) -> Result<Response, String> {
     let bundle = bundle_of(&request, "show the cut line")?;
     heavy(move || jobs::repair_cut_path(bundle, &window.state::<CutCache>()))

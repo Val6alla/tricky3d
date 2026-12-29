@@ -24,9 +24,11 @@ use crate::mesh::{
 use crate::ops;
 use crate::progress::{Progress, Stage};
 use crate::project::{self, PartOut};
+use crate::repair::open_edges::open_sides;
 use crate::repair::scripts::{self, Imported, Script, Step, StoredScripts};
 use crate::repair::shape::{self, Shape};
 use crate::repair::status::{self, StatusDetail};
+use crate::repair::topology::Edges;
 use crate::repair::{
     self, Action, ActionId, Control, Origin, RepairError, ScriptOutcome, defaults, shells,
 };
@@ -2190,6 +2192,32 @@ pub fn repair_shells(bundle: Bundle) -> Result<Vec<u8>, String> {
         &meta,
         &[out],
         &[vec![("shellOf", BlobRef::U32(&shell_of))]],
+    ))
+}
+
+/// `repair_open_edges`: the open edges of one working copy, for Bridge a gap to pick from. Mesh 0 has
+/// empty arrays and `extra.openEdges`, two vertices per edge.
+pub fn repair_open_edges(bundle: Bundle) -> Result<Vec<u8>, String> {
+    const ACTION: &str = "Could not list the open edges";
+    let [input] = bundle.meshes.as_slice() else {
+        return Err(format!("{ACTION}: the request from the window is damaged."));
+    };
+    input
+        .mesh
+        .check()
+        .map_err(|reason| format!("{ACTION}: the working copy is damaged ({reason})."))?;
+    let sides = open_sides(&input.mesh, &Edges::new(&input.mesh), &[]);
+    let open: Vec<u32> = sides.iter().flat_map(|s| [s.a, s.b]).collect();
+    let out = OutMesh {
+        info: Map::new(),
+        positions: &[],
+        indices: &[],
+        edges: None,
+    };
+    Ok(bundle::encode_with_extra(
+        &Map::new(),
+        &[out],
+        &[vec![("openEdges", BlobRef::U32(&open))]],
     ))
 }
 

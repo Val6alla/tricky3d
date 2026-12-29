@@ -59,6 +59,7 @@ import {
   addPoint,
   addTriangle,
   batchRepair,
+  bridgeGap,
   closeHolesCurved,
   cutSurfaces,
   damageWarnings,
@@ -622,7 +623,7 @@ export const REPAIR_TOOLS: Record<SelectTool, Tool> = {
   },
 };
 
-/** The status bar's tool while Move nodes or Cut surfaces holds the viewport's clicks. */
+/** The status bar's tool while Move nodes, Cut surfaces or Bridge a gap holds the viewport's clicks. */
 export const EDIT_TOOLS: Record<EditTool, Tool> = {
   "move-nodes": {
     name: "Repair: Move nodes",
@@ -631,6 +632,10 @@ export const EDIT_TOOLS: Record<EditTool, Tool> = {
   cut: {
     name: "Repair: Cut surfaces",
     hint: `Click points on the surface; the line between them follows it. Execute cut in the panel cuts the surface open along it. ${ORBIT_HINT}`,
+  },
+  bridge: {
+    name: "Repair: Bridge a gap",
+    hint: `Click a lit open edge, then the one across the gap, to join them. Esc drops the first edge, then leaves the tool. ${ORBIT_HINT}`,
   },
 };
 
@@ -1615,7 +1620,7 @@ export const FEATURES: Feature[] = [
     { id: "repair-ctx.fill-three-edge", label: "Fill three-edge holes", icon: TriangleRight, status: "ready", run: () => void addTriangle(), hint: "Fill each hole bordered by three edges with one triangle; with none, close the trivial holes.", needs: 1 },
     { id: "repair-ctx.grow-band", label: "Grow a band from a hole edge", icon: CircleFadingPlus, status: "ready", run: () => void offsetHoleEdge(), hint: "Add a band of triangles along an open edge.", needs: 1 },
     { id: "repair-ctx.offset-holes", ...OFFSET_HOLES, label: "Offset hole edges…" },
-    { id: "repair-ctx.bridge-gap", ...soon("Bridge a gap", Bridge) },
+    { id: "repair-ctx.bridge-gap", label: "Bridge a gap", icon: Bridge, status: "ready", run: () => void bridgeGap(), repairActive: editIs("bridge"), hint: "Click two open edges that face each other to join them with a strip of triangles.", needs: 1 },
   ])),
   ...group("repair-context", "Points and shells", moreRepairs([
     { id: "repair-ctx.select-criteria", label: "Select damaged triangles", icon: ListFilter, status: "ready", run: () => void selectByCriteria(), hint: "Select every damaged triangle.", needs: 1 },

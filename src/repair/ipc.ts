@@ -167,6 +167,15 @@ export async function fetchShells(mesh: MeshData): Promise<{ rows: ShellRow[]; s
   return { rows: meta.rows ?? [], shellOf };
 }
 
+/** The working copy's open edges, two vertices each (Bridge a gap). */
+export async function fetchOpenEdges(mesh: MeshData): Promise<Uint32Array> {
+  const request = encodeBundle({}, [{ info: {}, positions: mesh.positions, indices: mesh.indices }]);
+  const { meshes } = decodeBundle<unknown, unknown>(await invoke<ArrayBuffer>("repair_open_edges", request));
+  const edges = meshes[0] ? u32(meshes[0].extra, "openEdges") : null;
+  if (!edges) throw new Error("The answer has no list of open edges.");
+  return edges;
+}
+
 /** A clicked point of a cut line: where, and the working copy's triangle the click hit. */
 export interface CutPointInput {
   at: Vec3;

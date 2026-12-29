@@ -476,8 +476,9 @@ fn only_the_home_searches_and_edits_set_the_selection() {
         .enumerate()
     {
         let id = json!(spec.id);
-        // The two interactive tools need what the window sends them.
+        // The interactive tools need what the window sends them.
         let params = match id.as_str().unwrap() {
+            "bridge_gap" => json!({ "first": [0, 1], "second": [1, 2] }),
             "move_node" => json!({ "vertex": 0, "x": -1.0, "y": -1.0, "z": -1.0 }),
             "cut_surface" => json!({ "points": [] }),
             _ => json!({}),
@@ -966,6 +967,26 @@ fn repair_check_reports_closed_and_holes_per_mesh() {
         jobs::repair_check(through_the_window(Map::new(), &[&broken], &[])).unwrap_err(),
         "Could not check the part: its data is damaged (a triangle refers to a vertex that does not exist)."
     );
+}
+
+#[test]
+fn repair_open_edges_lists_two_vertices_per_open_edge() {
+    let listed = |m: &Mesh| {
+        let bytes = jobs::repair_open_edges(through_the_window(Map::new(), &[m], &[])).unwrap();
+        Answer::read(&bytes).u32s("openEdges")
+    };
+    let sorted = |edges: &[u32]| {
+        let mut v: Vec<[u32; 2]> = edges.as_chunks::<2>().0.to_vec();
+        v.iter_mut().for_each(|e| e.sort_unstable());
+        v.sort_unstable();
+        v
+    };
+    // A cube without its first triangle: that one's three edges.
+    let mut open = cube();
+    let gone: Vec<u32> = open.indices.drain(..3).collect();
+    let [a, b, c] = [gone[0], gone[1], gone[2]];
+    assert_eq!(sorted(&listed(&open)), sorted(&[a, b, b, c, c, a]));
+    assert!(listed(&cube()).is_empty());
 }
 
 #[test]

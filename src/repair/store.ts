@@ -28,7 +28,7 @@ export interface RepairState {
   busy: RepairBusy | null;
   /** What a click in the viewport selects. */
   selectTool: SelectTool;
-  /** Move nodes or Cut surfaces, which take the viewport's clicks instead of the select tool; null for neither. */
+  /** Move nodes, Cut surfaces or Bridge a gap, which take the viewport's clicks instead of the select tool; null for none. */
   editTool: EditTool | null;
   panelTab: RepairTab;
   /** Recompute the status after every action. */
@@ -42,7 +42,7 @@ export interface RepairState {
   /** Show piece (src/repair/pieces.ts): the loose piece on show, as an index into the shape check's list; null for none. */
   shownPiece: number | null;
 
-  /** Picks a select tool, which ends Move nodes or Cut surfaces. */
+  /** Picks a select tool, which ends the edit tool. */
   setSelectTool(tool: SelectTool): void;
   setEditTool(tool: EditTool | null): void;
   setPanelTab(tab: RepairTab): void;

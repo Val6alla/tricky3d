@@ -261,8 +261,8 @@ export interface RunResult {
 
 export type SelectTool = "triangle" | "surface" | "shell" | "area" | "brush";
 
-/** The edit tools that take over the viewport's clicks from the select tools: Move nodes and Cut surfaces. */
-export type EditTool = "move-nodes" | "cut";
+/** The edit tools that take over the viewport's clicks from the select tools: Move nodes, Cut surfaces and Bridge a gap. */
+export type EditTool = "move-nodes" | "cut" | "bridge";
 
 /** One state of the working copy in the inner undo history. */
 export interface RepairSnapshot {

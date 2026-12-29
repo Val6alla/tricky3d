@@ -1,9 +1,10 @@
 // The viewport's side of repair's edit tools. Move nodes: the vertex nearest the pointer on the working copy is
 // marked, with its position in a tooltip by the pointer; a left drag from it moves it in the plane facing the camera,
 // drawn live (the repair layer moves that vertex on the GPU only), and letting go moves it for real in Rust as one
-// undo step (moveNode). Esc or a lost pointer drops the drag. Cut surfaces: the crosshair cursor; its clicks are
-// src/viewport/picking.ts's. Picking and dragging stay here; the working copy changes only through Rust.
+// undo step (moveNode). Esc or a lost pointer drops the drag. Cut surfaces: the crosshair cursor. Bridge a gap: the
+// open edge under the pointer is lit. The clicks of both are src/viewport/picking.ts's. Picking and dragging stay here; the working copy changes only through Rust.
 import { Plane, Ray, Vector3 } from "three";
+import { hoverBridgeEdge, isBridging, useBridge } from "../repair/bridge";
 import { isMovingNodes, formatPosition, moveNode, nearestCorner } from "../repair/nodes";
 import { useRepair } from "../repair/store";
 import type { Vec3 } from "../store";
@@ -20,6 +21,8 @@ export interface EditToolsDeps {
   host: HTMLElement;
   /** The working copy's triangle under the pointer, as clicks pick it. */
   pick: TrianglePickFn;
+  /** The open edge under the pointer, as a place in Bridge a gap's list; -1 for none. */
+  pickEdge(clientX: number, clientY: number): number;
   /** The camera ray through a client position, or null when the canvas has no size. */
   ray(clientX: number, clientY: number): Ray | null;
   /** The camera's forward direction. */
@@ -69,7 +72,7 @@ export function attachEditTools(deps: EditToolsDeps): EditTools {
 
   function updateCursor() {
     const tool = useRepair.getState().session ? useRepair.getState().editTool : null;
-    canvas.style.cursor = drag ? "grabbing" : tool === "cut" ? "crosshair" : tool === "move-nodes" && hover ? "grab" : "";
+    canvas.style.cursor = drag ? "grabbing" : tool === "bridge" ? (useBridge.getState().hover >= 0 ? "pointer" : "crosshair") : tool === "cut" ? "crosshair" : tool === "move-nodes" && hover ? "grab" : "";
   }
 
   function hoverAt(e: PointerEvent) {
@@ -145,6 +148,13 @@ export function attachEditTools(deps: EditToolsDeps): EditTools {
       deps.requestRender();
       return;
     }
+    if (isBridging()) {
+      if (e.buttons === 0) {
+        hoverBridgeEdge(useRepair.getState().busy ? -1 : deps.pickEdge(e.clientX, e.clientY));
+        updateCursor();
+      }
+      return;
+    }
     if (isMovingNodes() && e.buttons === 0) hoverAt(e);
     else if (hover) clearHover();
   };
@@ -173,6 +183,7 @@ export function attachEditTools(deps: EditToolsDeps): EditTools {
 
   const onLeave = () => {
     if (!drag) clearHover();
+    if (isBridging()) hoverBridgeEdge(-1);
   };
   const onLost = () => {
     if (drag) dropDrag();

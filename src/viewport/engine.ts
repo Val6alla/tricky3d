@@ -19,6 +19,7 @@ import {
   Vector3,
 } from "three";
 import { useBoolean, type BooleanState } from "../boolean/store";
+import { useBridge } from "../repair/bridge";
 import { useCut } from "../repair/cut/store";
 import { boundsOf, centreOf, IDENTITY, partBounds, unionBounds, type Bounds } from "../mesh";
 import { IS_MAC } from "../platform";
@@ -35,6 +36,7 @@ import { applyView, createCameras, fitView, MIN_HALF_HEIGHT, PRESETS, rayFromCam
 import { createClipLayer } from "./clipping";
 import { createDepthReader } from "./depthReader";
 import { attachOptionDragPan, attachWheelNavigation, createControls } from "./controls";
+import { edgesNear } from "./edgePick";
 import { attachEditTools } from "./editTools";
 import { createGizmo } from "./gizmo";
 import { createPartsLayer, PLAIN_LOOK, type PartsLook } from "./parts";
@@ -96,6 +98,10 @@ const CAVITY_COLOR = "#d98b3a";
 
 /** The view counts as still after this long without a camera move. */
 const RESTED_MS = 250;
+
+/** Bridge a gap picks an open edge this near the pointer (px), and looks at so many of them for one in sight. */
+const EDGE_REACH = 10;
+const MOST_EDGES_TRIED = 16;
 
 export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement): ViewportEngine {
   // Z is up; set before any camera, light or control copies the default.
@@ -550,10 +556,11 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
     if (dirty) requestRender();
   }
 
-  /** Cut surfaces' points and line, while the cutting mode is on. */
+  /** Cut surfaces' points and line, and Bridge a gap's open edges, while their tool is on. */
   function syncTools() {
     const r = useRepair.getState();
     tools.syncCut(r.session && r.editTool === "cut" ? useCut.getState() : null);
+    tools.syncBridge(r.session && r.editTool === "bridge" ? useBridge.getState() : null);
   }
 
   function onRepairChange(r: RepairState, prev: RepairState) {
@@ -648,6 +655,30 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
     // The working copy is in world space, so the world ray needs no transform.
     const hit = pickTriangle(session.mesh, [o.x, o.y, o.z], [d.x, d.y, d.z], (p) => !clipLayer.isCut(hitPoint.fromArray(p)), session.hiddenTriangles);
     return hit && { triangle: hit.triangle, point: hit.point };
+  }
+
+  /**
+   * Bridge a gap: the open edge drawn nearest the pointer, within a few pixels of it, as a place in the tool's list;
+   * -1 for none. Edges the clip planes cut away or the part itself hides do not count.
+   */
+  function pickOpenEdge(clientX: number, clientY: number): number {
+    const { mesh, edges } = useBridge.getState();
+    if (!mesh || !edges || useRepair.getState().session?.mesh !== mesh || !aim(clientX, clientY)) return -1;
+    const rect = canvas.getBoundingClientRect();
+    const toClip = new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const forward = camera.getWorldDirection(new Vector3());
+    const at = new Vector3();
+    const near = edgesNear(mesh, edges, toClip.elements, rect, clientX - rect.left, clientY - rect.top, EDGE_REACH);
+    for (const found of near.slice(0, MOST_EDGES_TRIED)) {
+      at.fromArray(found.at);
+      if (clipLayer.isCut(at)) continue;
+      const pixel = worldPerPixel(camera, at, rect.height);
+      const depth = at.dot(forward);
+      const p = at.applyMatrix4(toClip);
+      const front = pickWorkingCopy(rect.left + ((p.x + 1) / 2) * rect.width, rect.top + ((1 - p.y) / 2) * rect.height);
+      if (!front || hitPoint.fromArray(front.point).dot(forward) > depth - EDGE_REACH * pixel) return found.edge;
+    }
+    return -1;
   }
 
   /** Shows the box selection's rectangle (canvas pixels; the canvas fills the host), or hides it. */
@@ -901,6 +932,10 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
     requestRender();
   });
   const unwatchTheme = watchColorScheme(onThemeChange);
+  const unsubscribeBridge = useBridge.subscribe(() => {
+    syncTools();
+    requestRender();
+  });
   const unsubscribeCut = useCut.subscribe(() => {
     syncTools();
     requestRender();
@@ -910,6 +945,7 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
     canvas,
     host,
     pick: pickWorkingCopy,
+    pickEdge: pickOpenEdge,
     ray: (x, y) => (aim(x, y) ? raycaster.ray : null),
     viewDirection: () => camera.getWorldDirection(new Vector3()),
     preview: (vertex, at) => {
@@ -929,6 +965,7 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
       select: selectBox,
     },
     pickForMeasure,
+    pickOpenEdge,
   );
   const depthReader = createDepthReader(renderer);
   /** The loose piece on show, in repair mode or outside it. */
@@ -965,6 +1002,7 @@ export function createViewportEngine(host: HTMLElement, cubeOverlay: HTMLElement
       detachOptionPan();
       detachPicking();
       editTools.dispose();
+      unsubscribeBridge();
       unsubscribeCut();
       boxOutline.remove();
       unwatchTheme();

@@ -13,6 +13,7 @@ use quick_xml::reader::Reader;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use super::bridge::BridgePick;
 use super::defaults::{self, ParamKind, ParamSpec, TINY_SHELL_MODES};
 use super::nodes::NodeMove;
 use super::surface_cut::{self, CutLine, CutOptions, CutPoint};
@@ -103,7 +104,7 @@ pub fn parse_action(step: &Step) -> Result<Action, String> {
         ActionId::FlipSelectedTriangles => Action::FlipSelectedTriangles,
         ActionId::SmoothTriangles => Action::SmoothTriangles,
         ActionId::CloseHolesCurved => Action::CloseHolesCurved,
-        ActionId::BridgeGap => Action::BridgeGap,
+        ActionId::BridgeGap => Action::BridgeGap(bridge_pick(step)?),
         ActionId::GrowHoleBand => Action::GrowHoleBand,
         ActionId::SubdivideTriangles => Action::SubdivideTriangles,
         ActionId::AddTriangle => Action::AddTriangle,
@@ -118,6 +119,20 @@ pub fn parse_action(step: &Step) -> Result<Action, String> {
         | ActionId::Remesh
         | ActionId::Scale
         | ActionId::ZCompensation => return unavailable(),
+    })
+}
+
+/// Bridge a gap as the window asks for it: `first` and `second`, each an open edge's two vertices.
+fn bridge_pick(step: &Step) -> Result<BridgePick, String> {
+    let label = defaults::label_of(step.action);
+    let edge = |k: &str| {
+        let v = step.params.get(k).cloned().unwrap_or_default();
+        serde_json::from_value::<[u32; 2]>(v)
+            .map_err(|_| format!("{label}: the two edges to join are missing"))
+    };
+    Ok(BridgePick {
+        first: edge("first")?,
+        second: edge("second")?,
     })
 }
 
@@ -643,8 +658,11 @@ pub fn import_json(text: &str) -> Result<Imported, String> {
             ));
             continue;
         }
-        // The window's tools: they need points picked on the part, which no script holds.
-        if matches!(action, ActionId::MoveNode | ActionId::CutSurface) {
+        // The window's tools: they need places picked on the part, which no script holds.
+        if matches!(
+            action,
+            ActionId::BridgeGap | ActionId::MoveNode | ActionId::CutSurface
+        ) {
             warnings.push(format!(
                 "Skipped {label} (action {n}), which works on points you pick on the part."
             ));
@@ -879,6 +897,26 @@ mod tests {
             parse_action(&step(ActionId::MoveNode, json!({ "vertex": 7 }))),
             Err("Move nodes: the point to move or its new position is missing".into())
         );
+        assert_eq!(
+            parse_action(&step(
+                ActionId::BridgeGap,
+                json!({ "first": [1, 2], "second": [4, 7] })
+            )),
+            Ok(Action::BridgeGap(BridgePick {
+                first: [1, 2],
+                second: [4, 7]
+            }))
+        );
+        for bad in [
+            json!({}),
+            json!({ "first": [1, 2] }),
+            json!({ "first": [1, 2], "second": [4, -7] }),
+        ] {
+            assert_eq!(
+                parse_action(&step(ActionId::BridgeGap, bad)),
+                Err("Bridge a gap: the two edges to join are missing".into())
+            );
+        }
         let line = json!({
             "points": [[0.0, 1.0, 2.0, 4], [3.0, 4.0, 5.0, 9]],
             "smooth": true,
@@ -937,6 +975,7 @@ mod tests {
         for spec in catalog().actions {
             // The two interactive tools take what the window sends; nothing else holds it.
             let params = match spec.id {
+                ActionId::BridgeGap => json!({ "first": [0, 1], "second": [2, 3] }),
                 ActionId::MoveNode => json!({ "vertex": 3, "x": 1.0, "y": 2.0, "z": 3.0 }),
                 ActionId::CutSurface => json!({ "points": [[0.0, 0.0, 0.0, 0]] }),
                 _ => json!({}),

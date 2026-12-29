@@ -482,7 +482,7 @@ const ACTIONS: [Entry; 37] = [
         false,
         false,
         None,
-        "Join the nearest two opposing open edges with two triangles; with none to join, stitch open edges.",
+        "Join two open edges you click with a strip of triangles.",
     ),
     (
         ActionId::GrowHoleBand,

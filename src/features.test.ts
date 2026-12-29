@@ -5,6 +5,7 @@ import type { ActionSpec, Catalog, RunResult } from "./repair/types";
 // Rust and the viewport are stand-ins: runRepair answers what each test says, and zooms are recorded. These tests
 // check the registry (ids, groups, ready and Soon entries) and what the repair commands do with the session.
 const ipc = vi.hoisted(() => ({
+  fetchOpenEdges: vi.fn(),
   runRepair: vi.fn(),
   cancelRepair: vi.fn(),
   fetchCatalog: vi.fn(),
@@ -281,7 +282,6 @@ const REPAIR_READY = new Set([
   "repair.close",
 ]);
 
-const MENU_SOON = new Set(["repair-ctx.bridge-gap"]);
 const MENU_NEEDS_SELECTION = new Set([
   "repair-ctx.expand",
   "repair-ctx.shrink",
@@ -336,7 +336,7 @@ describe("the registry", () => {
     expect(ids(entries)).toContain("-");
     for (const f of rows) {
       if (isMenu(f)) continue;
-      expect([f.id, f.status]).toEqual([f.id, MENU_SOON.has(f.id) ? "soon" : "ready"]);
+      expect([f.id, f.status]).toEqual([f.id, "ready"]);
       expect([f.id, f.needsTriangles === true]).toEqual([f.id, MENU_NEEDS_SELECTION.has(f.id) || f.id.startsWith("repair-ctx.drop-")]);
       expect([f.id, f.underCursor === true]).toEqual([f.id, /^repair-ctx\.(add|drop)-/.test(f.id)]);
     }
@@ -356,7 +356,7 @@ describe("the registry", () => {
 
   it("drops the Soon section of the repair context menu when Soon features are hidden, without a double separator", () => {
     const shown = ids(tidy(CONTEXT_MENUS.repair.entries(), true));
-    expect(shown.some((id) => MENU_SOON.has(id))).toBe(false);
+    expect(shown.some((id) => id !== "-" && feature(id).status === "soon")).toBe(false);
     expect(shown.join(",")).not.toContain("-,-");
     expect(shown[0]).not.toBe("-");
     expect(shown[shown.length - 1]).not.toBe("-");
@@ -439,7 +439,7 @@ describe("the registry", () => {
     for (const id of FORMER_HOME_REPAIR) {
       const f = feature(id);
       expect([id, ["repair", "repair-context"].includes(f.tab)]).toEqual([id, true]);
-      expect([id, effectiveStatus(f)]).toEqual([id, id === "repair-ctx.bridge-gap" ? "soon" : "ready"]);
+      expect([id, effectiveStatus(f)]).toEqual([id, "ready"]);
     }
     expect(FEATURES.some((f) => f.tab === "home" && f.group === "Repair")).toBe(false);
   });
@@ -1138,10 +1138,8 @@ describe("Home repair commands", () => {
     expect(await ran("repair-ctx.invert-shells")).toEqual(["invert_negative_shells"]);
     expect(await ran("repair-ctx.wrap-surface")).toEqual(["wrap_part_surface"]);
 
-    // The local edits: one Rust action each, on the whole part or on the selection. Bridge a gap is Soon.
+    // The local edits: one Rust action each, on the whole part or on the selection.
     expect(await ran("repair-ctx.grow-band")).toEqual(["grow_hole_band"]);
-    expect(await ran("repair-ctx.bridge-gap")).toEqual([]);
-    expect(lastToast()).toBe(soonMessage(feature("repair-ctx.bridge-gap")));
     expect(await ran("repair-ctx.refine")).toEqual(["subdivide_triangles"]);
     expect(await ran("repair-ctx.smooth")).toEqual(["smooth_triangles"]);
     expect(await ran("repair-ctx.fill-three-edge")).toEqual(["add_triangle"]);
@@ -1218,6 +1216,12 @@ describe("Home repair commands", () => {
     runFeature("repair.select-shell");
     await flush();
     expect([r().editTool, r().selectTool]).toEqual([null, "shell"]);
+    // Bridge a gap lists the open edges first, and takes the clicks while it is on.
+    ipc.fetchOpenEdges.mockResolvedValue(new Uint32Array([0, 1, 2, 3]));
+    runFeature("repair-ctx.bridge-gap");
+    await flush();
+    expect(r().editTool).toBe("bridge");
+    expect(feature("repair-ctx.bridge-gap").repairActive?.(r())).toBe(true);
     // Leaving repair mode ends the tools.
     runFeature("repair.cut-surfaces");
     await flush();

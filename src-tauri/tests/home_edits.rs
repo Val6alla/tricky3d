@@ -10,7 +10,9 @@ use std::time::Instant;
 
 use common::torus;
 use tricky3d_lib::mesh::{Mesh, stats};
+use tricky3d_lib::repair::bridge::BridgePick;
 use tricky3d_lib::repair::nodes::NodeMove;
+use tricky3d_lib::repair::open_edges::open_sides;
 use tricky3d_lib::repair::status;
 use tricky3d_lib::repair::surface_cut::{self, CutLine, CutPoint};
 use tricky3d_lib::repair::topology::{Edges, Link, components, keep_triangles};
@@ -47,6 +49,16 @@ fn half(mesh: &Mesh) -> Vec<u32> {
                 .all(|&v| v < rings)
         })
         .collect()
+}
+
+/// The first open edge and the one that goes on from its end.
+fn corner_of_a_hole(mesh: &Mesh) -> BridgePick {
+    let sides = open_sides(mesh, &Edges::new(mesh), &[]);
+    let next = sides.iter().find(|s| s.a == sides[0].b).unwrap();
+    BridgePick {
+        first: [sides[0].a, sides[0].b],
+        second: [next.a, next.b],
+    }
 }
 
 fn run(action: Action, mesh: &Mesh, selection: &[u32]) -> (ScriptOutcome, f64) {
@@ -158,9 +170,12 @@ fn every_home_edit_on_a_big_part_with_a_big_selection() {
     );
     assert_sound("Grow a band", &out);
 
-    let (out, took) = run(Action::BridgeGap, &mesh, &[]);
+    let (out, took) = run(Action::BridgeGap(corner_of_a_hole(&mesh)), &mesh, &[]);
     report("Bridge a gap", &out, took);
-    assert_eq!(out.reports[0].message, "Bridged a gap with 2 triangles.");
+    assert_eq!(
+        out.reports[0].message,
+        "Joined the two edges with 1 triangle."
+    );
     assert_sound("Bridge a gap", &out);
 
     let (out, took) = run(Action::CloseHolesCurved, &mesh, &[]);
@@ -317,7 +332,7 @@ fn every_home_edit_stops_when_cancelled() {
         (Action::CutSurface(big_loop(&whole, 0.5)), false),
         (Action::AddTriangle, false),
         (Action::GrowHoleBand, true),
-        (Action::BridgeGap, false),
+        (Action::BridgeGap(corner_of_a_hole(&mesh)), false),
         (Action::CloseHolesCurved, false),
         (Action::SelectProblemTriangles, false),
         (Action::FindOverlaps, false),

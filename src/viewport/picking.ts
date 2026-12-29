@@ -3,6 +3,7 @@ import { cutPlaneClick } from "../cutPreview";
 import { isOutlineTool, outlineClick, outlineMove, useOutline } from "../shape/outline";
 import type { Vector3 } from "three";
 import { isBooleanOpen, selectInList } from "../boolean/session";
+import { pickBridgeEdge } from "../repair/bridge";
 import { addCutPoint } from "../repair/cut/session";
 import { useBoolean } from "../boolean/store";
 import { IS_MAC } from "../platform";
@@ -54,8 +55,9 @@ export interface BoxSelector {
  * nothing is selected. Parts are never selected from the viewport then. While a repair run is going,
  * clicks do nothing: its result replaces the mesh a pick or the menu's triangle points into, and brings
  * the selection the run started with (its progress dialog covers the window once it has taken a moment).
- * With Cut surfaces on, a left click on the working copy adds a point to the cut line instead of selecting, and with
- * Move nodes on a left click selects nothing (its drags are src/viewport/editTools.ts's); neither draws a rectangle.
+ * With Cut surfaces on, a left click on the working copy adds a point to the cut line instead of selecting, with Bridge
+ * a gap on it picks the open edge under the pointer (`pickEdge`), and with Move nodes on it selects nothing (its drags
+ * are src/viewport/editTools.ts's); none of them draws a rectangle.
  * In Boolean operations a left click on a part in the lists selects it there (empty space clears), and nothing else
  * is selected from the viewport; the Zoom to area tool turns every left drag into a rectangle to zoom into.
  * A press that `onGizmo` claims (a gizmo handle under the pointer) is never a click.
@@ -81,6 +83,7 @@ export function attachPicking(
   onGizmo: () => boolean,
   box: BoxSelector,
   measure: (clientX: number, clientY: number) => MeasureHit | null = () => null,
+  pickEdge: (clientX: number, clientY: number) => number = () => -1,
 ): () => void {
   const presses = new Map<number, { x: number; y: number }>();
   /** A left press on empty space: a box once it moves past the click slop. */
@@ -233,6 +236,7 @@ export function attachPicking(
       const tool = useRepair.getState().editTool;
       if (menu) openRepairMenuAt(e);
       else if (e.button === 0 && tool === "cut") addCutPointAt(e);
+      else if (e.button === 0 && tool === "bridge") void pickBridgeEdge(pickEdge(e.clientX, e.clientY));
       else if (e.button === 0 && tool === null) selectTriangleAt(e);
     } else if (isBooleanOpen()) {
       if (e.button === 0 && !menu) selectListPartAt(e);
