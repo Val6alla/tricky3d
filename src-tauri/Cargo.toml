@@ -1,6 +1,6 @@
 [package]
 name = "tricky3d"
-version = "0.2.0"
+version = "0.3.0"
 description = "Free, offline mesh preparation for 3D printing"
 authors = ["tricky3D contributors"]
 license = "GPL-3.0-only"
