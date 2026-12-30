@@ -124,8 +124,10 @@
 .rp-footer .clip-btn {
   flex: 1 1 0;
   min-width: 0;
-  height: 28px;
-  padding: 0 6px;
+  height: auto;
+  min-height: 28px;
+  padding: 2px 6px;
+  white-space: normal;
 }
 
 /* ---------- Common pieces ---------- */
@@ -400,15 +402,18 @@
 }
 
 @container rp (max-width: 215px) {
-  .rp-grid-2 {
+  .rp-grid-2,
+  :root:not(:lang(en)) .rp-grid-3 {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
 .rp-run {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  height: auto;
+  min-height: 24px;
+  padding-block: 2px;
+  white-space: normal;
 }
 
 /* ---------- Repair scripts ---------- */

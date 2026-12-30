@@ -2,7 +2,7 @@
 // name a new one. Built-in scripts keep their names; the tab offers Save as copy for them instead.
 import { useEffect, useId, useState } from "react";
 import { Dialog } from "../../dialogs/Dialog";
-import { actionCountText } from "../format";
+import { actionCountText, scriptName } from "../format";
 import { createOwnScript, NEW_SCRIPT_NAME, renameOwnScript, uniqueName } from "../scripts";
 import type { RepairScript } from "../types";
 import { useScriptList } from "./ScriptPickerDialog";
@@ -78,7 +78,7 @@ export function ScriptSettingsForm({ script, scripts, onClose }: ScriptSettingsF
       <Dialog title={title} onClose={onClose} className="dlg-rp-settings">
         <label className="dlg-field">
           <span className="dlg-label">{t("Name")}</span>
-          <input className="dlg-input" type="text" value={script.name} readOnly />
+          <input className="dlg-input" type="text" value={scriptName(script)} readOnly />
         </label>
         <p className="dlg-note">{t("Built-in scripts keep their names. Use Save as copy to make a version of your own.")}</p>
       </Dialog>

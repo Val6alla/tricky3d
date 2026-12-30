@@ -406,7 +406,7 @@ pub(crate) fn cut(
         Err(why) => {
             return Ok(Err(text!(
                 "the cut could not be worked out exactly ({why})",
-                why = why
+                why = Text::from(why)
             )));
         }
     };
@@ -1307,9 +1307,9 @@ pub(crate) fn sound_cut(
 pub(crate) fn refusal(
     part: &Mesh,
     at: &Aabb,
-    what: &str,
-    why: &str,
-    advice: &str,
+    what: &'static str,
+    why: &Text,
+    advice: &'static str,
     control: &mut Control,
 ) -> RepairResult<RepairError> {
     let mut own = Vec::new();
@@ -1345,14 +1345,14 @@ pub(crate) fn refusal(
     Ok(RepairError::Failed(if own.is_empty() {
         text!(
             "{what} (the result was {why}). {advice}",
-            what = what,
+            what = Text::from(what),
             why = why,
-            advice = advice
+            advice = Text::from(advice)
         )
     } else {
         text!(
             "{what}, since the part's own surface crosses itself there. Run Extended repair on the part first, then try again.",
-            what = what
+            what = Text::from(what)
         )
     }))
 }

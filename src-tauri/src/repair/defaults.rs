@@ -705,19 +705,19 @@ pub fn builtin_scripts() -> Vec<Script> {
     vec![
         Script {
             id: SIMPLE_ID.into(),
-            name: "Simple repair".into(),
+            name: msg!("Simple repair").into(),
             built_in: true,
             actions: simple,
         },
         Script {
             id: DEFAULT_ID.into(),
-            name: "Default repair".into(),
+            name: msg!("Default repair").into(),
             built_in: true,
             actions: default_steps(),
         },
         Script {
             id: EXTENDED_ID.into(),
-            name: "Extended repair".into(),
+            name: msg!("Extended repair").into(),
             built_in: true,
             actions: extended,
         },

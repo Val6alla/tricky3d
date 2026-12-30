@@ -132,6 +132,17 @@ export function startLanguage(): Promise<void> | null {
 
 export const language = (): Language => current.id;
 
+/** What `make` returns with its texts in English, whatever the window shows. */
+export function inEnglish<T>(make: () => T): T {
+  const shown = current;
+  current = ENGLISH;
+  try {
+    return make();
+  } finally {
+    current = shown;
+  }
+}
+
 export function onLanguageChange(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -187,7 +198,9 @@ export function tm(message: Message | string): string {
 /** A name that stands inside a sentence, without its capital: "merge parts". German keeps the capitals of its nouns. */
 export function mid(text: string): string {
   if (current.id === "en") return text.toLowerCase();
-  return current.id === "de" ? text : text.toLocaleLowerCase(languageTag(current.id));
+  if (current.id === "de") return text;
+  // "QR", and the Z of an axis, keep their capitals.
+  return text.replace(/\p{L}+/gu, (word, at: number) => (word === word.toUpperCase() && (word.length > 1 || at > 0) ? word : word.toLocaleLowerCase(languageTag(current.id))));
 }
 
 /** "a, b and c". */

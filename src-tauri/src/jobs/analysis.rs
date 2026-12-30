@@ -133,7 +133,13 @@ pub fn analyze_part(
         .into_iter()
         .enumerate()
         .map(|(n, m)| {
-            let (name, matrix) = checked_part(&m, n).map_err(|r| format!("{ACTION}: {r}."))?;
+            let (name, matrix) = checked_part(&m, n).map_err(|r| {
+                text!(
+                    "{failed}: {reason}.",
+                    failed = Text::from(ACTION),
+                    reason = r
+                )
+            })?;
             Ok(Placed {
                 name,
                 mesh: m.mesh,

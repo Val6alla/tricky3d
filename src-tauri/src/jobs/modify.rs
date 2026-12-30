@@ -57,7 +57,7 @@ pub fn modify_run(
     let (Some(input), None) = (meshes.next(), meshes.next()) else {
         return Err(damaged());
     };
-    let label = tool.label();
+    let label = Text::from(tool.label());
     input.mesh.check().map_err(|reason| {
         text!(
             "Could not run {label}: the part is damaged ({reason}).",

@@ -226,7 +226,7 @@ impl Concern {
 
     /// The warning once the action `label` left none of it: "1 hole could not be closed. Closed
     /// by Wrap part surface."
-    fn resolved(self, warning: &str, label: &str) -> Text {
+    fn resolved(self, warning: Text, label: &'static str) -> Text {
         let done = match self {
             Concern::Holes => msg!("Closed"),
             Concern::Misoriented | Concern::Inward => msg!("Oriented"),
@@ -236,8 +236,8 @@ impl Concern {
         text!(
             "{warning} {done} by {label}.",
             warning = warning,
-            done = done,
-            label = label
+            done = Text::from(done),
+            label = Text::from(label)
         )
     }
 }
@@ -598,7 +598,7 @@ pub fn run_script(
     resolved.sort_by(|a, b| (a.0, b.1).cmp(&(b.0, a.1)));
     for (report, warning, concern, by) in resolved {
         let text = reports[report].warnings.remove(warning);
-        let note = concern.resolved(&text, &reports[by].label);
+        let note = concern.resolved(text, defaults::label_of(reports[by].action));
         reports[report].resolved.insert(0, note);
     }
     Ok(ScriptOutcome {

@@ -231,6 +231,12 @@ function HelpMenu({ f, at, onClose }: { f: Feature; at: Point; onClose(): void }
   return <Menu entries={[row]} anchor={at} label={t(f.label)} onClose={onClose} />;
 }
 
+/** A name that needs more than the usual width: a long one, or in another language one with a long word. */
+function needsRoom(label: string): boolean {
+  const shown = t(label);
+  return shown.length > 20 || (shown !== label && /\S{13}/.test(shown));
+}
+
 /**
  * `entries` turns the button into a dropdown of those entries (a collapsed group); menus get their children. A
  * blocked button (blockedReason) shows greyed out with the reason in its tooltip, and a click only shows the reason.
@@ -262,7 +268,7 @@ export function RibbonButton({ f, entries }: { f: Feature; entries?: MenuEntry[]
         className={cx(
           "rb-btn",
           large ? "rb-large" : "rb-small",
-          large && f.label.length > 20 && "is-wide",
+          large && needsRoom(f.label) && "is-wide",
           soon && "is-soon",
           blocked !== null && "is-disabled",
           pressed && "is-active",

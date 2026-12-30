@@ -646,14 +646,14 @@ fn parts_from<'b>(bundle: &'b Bundle, file: &str) -> Result<Vec<(String, Matrix,
 fn checked_part(m: &InMesh, n: usize) -> Result<(String, Matrix), Text> {
     let name = formats::clean_name(m.info.get("name").and_then(Value::as_str))
         .unwrap_or_else(|| format!("Part {}", n + 1));
-    let damaged = |reason: &str| {
+    let damaged = |reason: Text| {
         text!(
             "the data for \"{name}\" is damaged ({reason})",
             name = name,
             reason = reason
         )
     };
-    m.mesh.check().map_err(|reason| damaged(&reason))?;
+    m.mesh.check().map_err(damaged)?;
     let matrix = match m.info.get("matrix") {
         None | Some(Value::Null) => IDENTITY,
         Some(Value::Array(values)) => {
@@ -663,9 +663,9 @@ fn checked_part(m: &InMesh, n: usize) -> Result<(String, Matrix), Text> {
                 .collect();
             values
                 .and_then(|v| Matrix::try_from(v.as_slice()).ok())
-                .ok_or_else(|| damaged(msg!("its matrix is not 16 numbers")))?
+                .ok_or_else(|| damaged(msg!("its matrix is not 16 numbers").into()))?
         }
-        Some(_) => return Err(damaged(msg!("its matrix is not 16 numbers"))),
+        Some(_) => return Err(damaged(msg!("its matrix is not 16 numbers").into())),
     };
     Ok((name, matrix))
 }
@@ -676,7 +676,7 @@ fn checked_part(m: &InMesh, n: usize) -> Result<(String, Matrix), Text> {
 
 /// Every mesh of an operation's bundle in world space: checked, then its matrix baked in.
 /// `action` starts the error sentence, such as "Could not split the part".
-fn world_meshes(bundle: Bundle, action: &str, join: bool) -> Result<Vec<Mesh>, Text> {
+fn world_meshes(bundle: Bundle, action: &'static str, join: bool) -> Result<Vec<Mesh>, Text> {
     world_meshes_with(bundle, action, |_, baked| {
         join.then(|| join_coincident(baked)).flatten()
     })
@@ -685,7 +685,7 @@ fn world_meshes(bundle: Bundle, action: &str, join: bool) -> Result<Vec<Mesh>, T
 /// The parts in world space; `join` gets a part and what its matrix made of it, and may join vertices of that.
 fn world_meshes_with(
     bundle: Bundle,
-    action: &str,
+    action: &'static str,
     join: impl Fn(&Mesh, &Mesh) -> Option<Mesh>,
 ) -> Result<Vec<Mesh>, Text> {
     bundle
@@ -693,8 +693,13 @@ fn world_meshes_with(
         .into_iter()
         .enumerate()
         .map(|(n, m)| {
-            let (_, matrix) =
-                checked_part(&m, n).map_err(|reason| format!("{action}: {reason}."))?;
+            let (_, matrix) = checked_part(&m, n).map_err(|reason| {
+                text!(
+                    "{failed}: {reason}.",
+                    failed = Text::from(action),
+                    reason = reason
+                )
+            })?;
             // The window's arrays already are world space for an identity matrix: no copy.
             if matrix == IDENTITY {
                 return Ok(m.mesh);
@@ -745,7 +750,13 @@ pub fn merge_meshes(bundle: Bundle) -> Result<Vec<u8>, Text> {
     }
     let meshes = world_meshes(bundle, ACTION, true)?;
     let refs: Vec<&Mesh> = meshes.iter().collect();
-    let merged = ops::concat(&refs).map_err(|reason| format!("{ACTION}: {reason}."))?;
+    let merged = ops::concat(&refs).map_err(|reason| {
+        text!(
+            "{failed}: {reason}.",
+            failed = Text::from(ACTION),
+            reason = reason
+        )
+    })?;
     drop(meshes); // Before measuring and encoding: a big merge would otherwise be held twice.
     Ok(encode_results(&Map::new(), &[(Map::new(), merged)]))
 }
@@ -1261,9 +1272,9 @@ fn run_response(
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, Text> {
     // Every warning of the run once, in order; the reports carry them per action too.
-    let mut warnings: Vec<&str> = Vec::new();
+    let mut warnings: Vec<&Text> = Vec::new();
     for w in outcome.reports.iter().flat_map(|r| &r.warnings) {
-        if !warnings.contains(&w.as_str()) {
+        if !warnings.contains(&w) {
             warnings.push(w);
         }
     }
@@ -2040,7 +2051,13 @@ pub fn platform_stats(
         .ok_or_else(damaged)?;
     let mut parts = Vec::with_capacity(bundle.meshes.len());
     for (n, m) in bundle.meshes.iter().enumerate() {
-        let (_, matrix) = checked_part(m, n).map_err(|reason| format!("{ACTION}: {reason}."))?;
+        let (_, matrix) = checked_part(m, n).map_err(|reason| {
+            text!(
+                "{failed}: {reason}.",
+                failed = Text::from(ACTION),
+                reason = reason
+            )
+        })?;
         parts.push((matrix, &m.mesh));
     }
     let running = jobs.start(job);
@@ -2416,7 +2433,8 @@ pub fn repair_cut_path(bundle: Bundle, cache: &CutCache) -> Result<Vec<u8>, Text
         enabled: true,
         params: meta,
     };
-    let Action::CutSurface(line) = scripts::parse_action(&step).map_err(|r| format!("{r}."))?
+    let Action::CutSurface(line) =
+        scripts::parse_action(&step).map_err(|r| text!("{reason}.", reason = r))?
     else {
         return Err(text!(
             "{failed}: the request from the window is damaged.",

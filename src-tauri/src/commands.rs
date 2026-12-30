@@ -978,7 +978,7 @@ pub async fn settings_presets_load(
         jobs::preset_file(&group).ok_or_else(|| text!("Could not read the presets."))?;
     let dir = config_dir(
         &app,
-        &text!("Could not read your {what}", what = Text::from(what)),
+        text!("Could not read your {what}", what = Text::from(what)),
     )?;
     blocking(move || jobs::load_preset_file(&dir, file, what)).await
 }
@@ -993,7 +993,7 @@ pub async fn settings_presets_save(
         jobs::preset_file(&group).ok_or_else(|| text!("Could not save the presets."))?;
     let dir = config_dir(
         &app,
-        &text!("Could not save your {what}", what = Text::from(what)),
+        text!("Could not save your {what}", what = Text::from(what)),
     )?;
     blocking(move || jobs::save_preset_file(&dir, file, what, &presets)).await
 }
@@ -1056,11 +1056,12 @@ pub async fn export_picture(
 }
 
 /// The app's config folder, which holds the user's repair scripts. `action` starts the message.
-fn config_dir(app: &AppHandle, action: &str) -> Result<PathBuf, Text> {
+fn config_dir(app: &AppHandle, action: impl Into<Text>) -> Result<PathBuf, Text> {
+    let failed = action.into();
     app.path().app_config_dir().map_err(|e| {
         text!(
             "{failed}: the settings folder cannot be found ({e}).",
-            failed = action,
+            failed = failed,
             e = e
         )
     })

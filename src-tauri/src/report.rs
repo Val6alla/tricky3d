@@ -14,6 +14,12 @@ use crate::label::font::BUNDLED;
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub title: String,
+    /// What the texts are written in, for the page's lang: "en", "sr-Latn".
+    pub language: String,
+    /// The heads of WIDTHS.
+    pub columns: [String; 5],
+    /// "{done} of {all}", at the foot of a PDF page.
+    pub page: String,
     /// Lines under the title.
     pub lines: Vec<String>,
     pub picture: Option<String>,
@@ -25,18 +31,12 @@ pub struct Row {
     pub picture: Option<String>,
     pub name: String,
     pub group: String,
-    /// One per entry of COLUMNS after the name.
+    /// One per entry of `columns` after the name.
     pub cells: [String; 4],
 }
 
-/// The table's columns after the picture, and how wide each is on paper (pt).
-const COLUMNS: [(&str, f64); 5] = [
-    ("Part", 170.0),
-    ("Size (mm)", 125.0),
-    ("Volume (cm³)", 62.0),
-    ("Triangles", 58.0),
-    ("Mesh", 40.0),
-];
+/// How wide the table's columns after the picture are on paper (pt): name, size, volume, triangles, mesh.
+const WIDTHS: [f64; 5] = [170.0, 125.0, 62.0, 58.0, 40.0];
 
 const DAMAGED: &str = "A picture for the report is damaged.";
 
@@ -108,14 +108,15 @@ pub fn html(r: &Report) -> Result<String, String> {
     };
     let title = escaped(&r.title);
     let mut out = format!(
-        "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<title>{title}</title>\n<style>\n\
+        "<!doctype html>\n<html lang=\"{}\">\n<meta charset=\"utf-8\">\n<title>{title}</title>\n<style>\n\
 body{{font:14px system-ui,sans-serif;color:#1b2028;background:#fff;max-width:960px;margin:32px auto;padding:0 16px}}\n\
 h1{{font-size:24px;margin:0 0 8px}}p{{margin:2px 0;color:#5d6877}}\n\
 .all{{display:block;max-width:100%;height:auto;margin:16px 0}}.one{{display:block;width:80px;height:80px}}\n\
 table{{border-collapse:collapse;width:100%;margin-top:16px}}thead{{display:table-header-group}}tr{{break-inside:avoid}}\n\
 th{{text-align:left;color:#5d6877;font-weight:600}}th,td{{padding:6px 8px;border-bottom:1px solid #d3d8df;vertical-align:middle}}\n\
 td{{overflow-wrap:anywhere}}.n{{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}}small{{display:block;color:#5d6877}}\n\
-</style>\n<h1>{title}</h1>\n"
+</style>\n<h1>{title}</h1>\n",
+        escaped(&r.language)
     );
     for line in &r.lines {
         let _ = writeln!(out, "<p>{}</p>", escaped(line));
@@ -126,9 +127,9 @@ td{{overflow-wrap:anywhere}}.n{{text-align:right;white-space:nowrap;font-variant
     if pictures {
         out += "<th></th>";
     }
-    for (i, (name, _)) in COLUMNS.iter().enumerate() {
+    for (i, name) in r.columns.iter().enumerate() {
         let class = if right(i) { " class=\"n\"" } else { "" };
-        let _ = write!(out, "<th{class}>{name}</th>");
+        let _ = write!(out, "<th{class}>{}</th>", escaped(name));
     }
     out += "</tr></thead>\n<tbody>\n";
     for row in &r.rows {
@@ -352,13 +353,16 @@ pub fn pdf(r: &Report) -> Result<Vec<u8>, String> {
     let pictures = r.rows.iter().any(|row| row.picture.is_some());
     let left = MARGIN + if pictures { PICTURE + GAP } else { 0.0 };
     // Without pictures the names get their room.
-    let widths = COLUMNS.map(|(name, w)| {
-        w + if name == "Part" && !pictures {
-            PICTURE + GAP
-        } else {
-            0.0
-        }
-    });
+    let mut widths = WIDTHS;
+    if !pictures {
+        widths[0] += PICTURE + GAP;
+    }
+    // A longer word for the mesh, in another language, takes its room from the names.
+    let states = r.rows.iter().map(|row| pen.width(&row.cells[3], 9.0));
+    let state = states.fold(pen.width(&r.columns[4], 8.0), f64::max);
+    let more = (state - widths[4]).clamp(0.0, 60.0);
+    widths[0] -= more;
+    widths[4] += more;
     let row_height = if pictures { PICTURE + 6.0 } else { 27.0 };
     let line = |sheet: &mut Sheet, grey: f64| {
         let y = sheet.y;
@@ -371,7 +375,7 @@ pub fn pdf(r: &Report) -> Result<Vec<u8>, String> {
     let head = |sheet: &mut Sheet, pen: &mut Pen| {
         sheet.y -= 22.0;
         let mut x = left;
-        for (i, (name, _)) in COLUMNS.iter().enumerate() {
+        for (i, name) in r.columns.iter().enumerate() {
             let shift = if right(i) {
                 widths[i] - GAP - pen.width(name, 8.0)
             } else {
@@ -441,7 +445,9 @@ pub fn pdf(r: &Report) -> Result<Vec<u8>, String> {
     sheets.push(sheet);
     let count = sheets.len();
     for (i, sheet) in sheets.iter_mut().enumerate() {
-        let text = format!("{} of {count}", i + 1);
+        let text = (r.page)
+            .replace("{done}", &(i + 1).to_string())
+            .replace("{all}", &count.to_string());
         let x = PAGE.0 - MARGIN - pen.width(&text, 8.0);
         pen.text(&mut sheet.marks, x, MARGIN - 12.0, 8.0, 0.45, &text);
     }
@@ -521,6 +527,9 @@ mod tests {
         let dot = picture.then(|| DOT.to_string());
         Report {
             title: "Brod <\"Čačak\"> & sons".into(),
+            language: "en".into(),
+            columns: ["Part", "Size (mm)", "Volume (cm³)", "Triangles", "Mesh"].map(String::from),
+            page: "{done} of {all}".into(),
             lines: vec!["24 December 2026".into(), "12 parts, 34.5 cm³".into()],
             picture: dot.clone(),
             rows: (0..rows)
@@ -554,6 +563,20 @@ mod tests {
         bad.picture = Some("\"><script>".into());
         assert!(html(&bad).is_err() && pdf(&bad).is_err());
         assert!(png("iVBORw0KGgo=").is_ok() && png(DOT).is_err());
+    }
+
+    /// The window writes the PDF in English for the languages the font has no letters for (src/report/session.ts).
+    #[test]
+    fn the_font_has_the_letters_of_every_language_but_chinese_and_japanese() {
+        let face = Face::parse(BUNDLED, 0).unwrap();
+        for file in std::fs::read_dir("../src/locales").unwrap().flatten() {
+            let text = std::fs::read_to_string(file.path()).unwrap();
+            let drawn = (text.chars())
+                .filter(|c| c.is_alphabetic())
+                .all(|c| face.glyph_index(c).is_some());
+            let name = file.file_name().into_string().unwrap();
+            assert_eq!(drawn, !["zh.json", "ja.json"].contains(&&*name), "{name}");
+        }
     }
 
     #[test]

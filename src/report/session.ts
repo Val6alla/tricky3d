@@ -10,7 +10,7 @@ import { realParts, useStore, type Part } from "../store";
 import { startTask, toast } from "../ui";
 import { viewport } from "../viewport/api";
 import { exportPicture, exportReport, type Report } from "./ipc";
-import { msg, t, tn } from "../texts";
+import { inEnglish, language, languageTag, msg, t, template, tn } from "../texts";
 
 const NOTHING_DRAWN = msg("The 3D view is not on screen, so there is no picture to take.");
 const fileName = (path: string) => path.split(/[\\/]/).pop();
@@ -80,6 +80,9 @@ export function reportOf(title: string, parts: readonly Pick<Part, "name" | "gro
   const open = stats.length - known.length;
   return {
     title,
+    language: languageTag(language()),
+    columns: [t("Part"), t("Size (mm)"), t("Volume (cm³)"), t("Triangles"), t("Mesh")],
+    page: template("{done} of {all}"),
     lines: [date, partsAndVolume(parts.length, formatFixed2(volume), open)],
     picture: null,
     rows: parts.map((p, i) => {
@@ -94,6 +97,12 @@ export function reportOf(title: string, parts: readonly Pick<Part, "name" | "gro
     }),
   };
 }
+
+/** Whether the font inside the PDF has the letters of the window's language; without them the PDF is written in English. */
+export const pdfHasLetters = (): boolean => !["zh", "ja"].includes(language());
+
+/** Today as the language writes it. English follows the system, as it always did. */
+const today = () => new Date().toLocaleDateString(language() === "en" ? undefined : languageTag(language()), { dateStyle: "long" });
 
 /** Parts drawn before the window gets a turn, so it stays usable. */
 const BATCH = 8;
@@ -120,7 +129,8 @@ export async function runReport(choice: ReportChoice): Promise<boolean> {
   try {
     const measured = parts.map(({ name, mesh, matrix }) => ({ name, mesh, matrix }));
     const stats = await fetchPlatformStats(measured, [...s.platform], [], job, (f) => task.progress(f / 2));
-    const report = reportOf(title, parts, stats.parts, new Date().toLocaleDateString(undefined, { dateStyle: "long" }));
+    const words = () => reportOf(title, parts, stats.parts, today());
+    const report = path.toLowerCase().endsWith(".pdf") && !pdfHasLetters() ? inEnglish(words) : words();
     if (choice.pictures) {
       // A part deleted meanwhile has no picture; the report still lists it as it was.
       const all = viewport.partPictures([parts.map((p) => p.id)], 1200, 620)[0];

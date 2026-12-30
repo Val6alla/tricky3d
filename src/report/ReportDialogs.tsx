@@ -14,7 +14,7 @@ import { exportText } from "../stats/ipc";
 import { loadSetting, saveSetting, useStore } from "../store";
 import { toast } from "../ui";
 import { fetchLayers, largest, layerCells, layersVolume, outline, ticks, type LayerAreas, type LayerReply } from "./layers";
-import { runReport } from "./session";
+import { pdfHasLetters, runReport } from "./session";
 import "./report.css";
 import { namesOf, t } from "../texts";
 
@@ -39,6 +39,7 @@ export function ReportDialog({ onClose }: { onClose(): void }) {
       <CheckRow label={t("Only the selected parts ({n})", { n: formatCount(count) })} checked={selected && count > 0} disabled={count === 0} onChange={setSelected} />
       <CheckRow label={t("With pictures")} help={t("One of all the parts together and a small one of each.")} checked={pictures} onChange={setPictures} />
       <p className="dlg-note">{t("A list of the parts with their size, volume and triangles, as a PDF or a web page (HTML). Pick which in the next window.")}</p>
+      {!pdfHasLetters() && <p className="dlg-note">{t("The PDF is written in English, because its font does not have the letters of this language. The web page is in this language.")}</p>}
     </Dialog>
   );
 }

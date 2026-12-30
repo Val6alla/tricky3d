@@ -14,14 +14,13 @@
 .tf-seg-btn {
   flex: 1 1 0;
   min-width: 0;
-  height: 24px;
-  padding: 0 8px;
+  min-height: 24px;
+  padding: 2px 4px;
   border: 0;
   border-radius: 3px;
   background: none;
   color: var(--text-muted);
   font-weight: 500;
-  white-space: nowrap;
   cursor: pointer;
 }
 

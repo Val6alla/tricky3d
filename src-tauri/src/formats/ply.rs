@@ -313,18 +313,17 @@ fn read_elements<E: PropertyAccess>(
         return Ok(());
     }
     let parser = Parser::<E>::new();
-    let kind = if def.name == "vertex" {
-        "vertices"
-    } else if def.name == "face" {
-        "faces"
-    } else {
-        "elements"
+    // One of the element, and several.
+    let (one, many): (Text, Text) = match def.name.as_str() {
+        "vertex" => (msg!("vertex").into(), msg!("vertices").into()),
+        "face" => (msg!("face").into(), msg!("faces").into()),
+        _ => (Text::from(def.name.clone()), msg!("elements").into()),
     };
     let ends_early = |found: usize| {
         text!(
             "the file ends early (expected {expected} {what}, found {found})",
             expected = fmt_count(def.count as u64),
-            what = kind,
+            what = many,
             found = fmt_count(found as u64)
         )
     };
@@ -337,7 +336,7 @@ fn read_elements<E: PropertyAccess>(
                 let line = std::str::from_utf8(line).map_err(|_| {
                     text!(
                         "its PLY text is not valid at {what} {number}",
-                        what = def.name,
+                        what = one,
                         number = i + 1
                     )
                 })?;
@@ -365,7 +364,7 @@ fn read_elements<E: PropertyAccess>(
             Err(_) => {
                 return Err(text!(
                     "its PLY data is not valid at {what} {number}",
-                    what = def.name,
+                    what = one,
                     number = fmt_count(i as u64 + 1)
                 ));
             }

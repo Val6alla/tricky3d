@@ -116,11 +116,11 @@ pub fn load(
     folder: Option<&Path>,
     warnings: &mut Vec<Text>,
 ) -> Vec<Option<Picture>> {
-    let mut missing = |name: &str, why: &str| {
+    let mut missing = |name: &str, why: &'static str| {
         warnings.push(text!(
             "The picture \"{name}\" {why}, so the part came in without it.",
             name = name,
-            why = why
+            why = Text::from(why)
         ));
         None
     };

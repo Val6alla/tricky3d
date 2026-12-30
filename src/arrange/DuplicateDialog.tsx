@@ -192,7 +192,7 @@ function GridForm({ fields, setFields }: { fields: DuplicateFields; setFields(up
       <section className="dlg-section" aria-label={t("Total expected size")}>
         <h3 className="dlg-section-title">{t("Total expected size")}</h3>
         <div className="tf-row">
-          <span className="dlg-label">{t("Quantity")}</span>
+          <span className="dlg-label">{t("Quantity", {}, "how many copies")}</span>
           <output className="dlg-input tf-num arr-readout">{quantity}</output>
         </div>
         <div className="arr-size" role="table" aria-label={t("Size and platform")}>

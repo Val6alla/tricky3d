@@ -226,7 +226,7 @@ fn cut_line(step: &Step) -> Result<CutLine, Text> {
             )
         }),
     };
-    let length = |k: &str, default: f64, min: f64, name: &str| match given(k) {
+    let length = |k: &str, default: f64, min: f64, name: &'static str| match given(k) {
         None => Ok(default),
         Some(v) => v
             .as_f64()
@@ -235,7 +235,7 @@ fn cut_line(step: &Step) -> Result<CutLine, Text> {
                 text!(
                     "{label}: the {name} must be a number of {min} mm or more",
                     label = Text::from(label),
-                    name = name,
+                    name = Text::from(name),
                     min = min
                 )
             }),
@@ -245,7 +245,12 @@ fn cut_line(step: &Step) -> Result<CutLine, Text> {
         points,
         options: CutOptions {
             smooth: flag("smooth", d.smooth)?,
-            step: length("step", d.step, surface_cut::MIN_STEP, "smooth step length")?,
+            step: length(
+                "step",
+                d.step,
+                surface_cut::MIN_STEP,
+                msg!("smooth step length"),
+            )?,
             snap: length("snap", d.snap, 0.0, msg!("snap distance"))?,
             closed: flag("closed", d.closed)?,
         },

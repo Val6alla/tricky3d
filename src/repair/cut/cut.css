@@ -15,11 +15,10 @@
 
 .cp-buttons .clip-btn {
   min-width: 0;
-  height: 26px;
-  padding: 0 6px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  height: auto;
+  min-height: 26px;
+  padding: 2px 6px;
+  white-space: normal;
 }
 
 .cp-setting {

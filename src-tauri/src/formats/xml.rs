@@ -90,14 +90,19 @@ pub fn unit_scale(unit: &str) -> Option<f64> {
 }
 
 /// The reason part of a message for XML that does not parse.
-pub fn xml_error(what: &str, e: &quick_xml::Error) -> Text {
-    text!("its {what} is not valid XML ({e})", what = what, e = e)
+pub fn xml_error(what: &'static str, e: &quick_xml::Error) -> Text {
+    text!(
+        "its {what} is not valid XML ({e})",
+        what = Text::from(what),
+        e = e
+    )
 }
 
 /// Strips a UTF-8 byte order mark and checks the text is UTF-8.
-pub fn utf8<'a>(bytes: &'a [u8], what: &str) -> Result<&'a str, Text> {
+pub fn utf8<'a>(bytes: &'a [u8], what: &'static str) -> Result<&'a str, Text> {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    std::str::from_utf8(bytes).map_err(|_| text!("its {what} is not UTF-8 text", what = what))
+    std::str::from_utf8(bytes)
+        .map_err(|_| text!("its {what} is not UTF-8 text", what = Text::from(what)))
 }
 
 /// How much one file may ask tricky3D to hold: ten times the 5-million-triangle files it is

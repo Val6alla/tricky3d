@@ -4,6 +4,12 @@ import { invoke } from "../rust";
 /** `Report` in src-tauri/src/report.rs. Pictures are JPEG files in base64, without the "data:" start. */
 export interface Report {
   title: string;
+  /** For the page's lang. */
+  language: string;
+  /** The table's heads after the picture. */
+  columns: [part: string, size: string, volume: string, triangles: string, mesh: string];
+  /** "{done} of {all}", for the foot of a PDF page. */
+  page: string;
   lines: string[];
   picture: string | null;
   rows: { picture: string | null; name: string; group: string; cells: [size: string, volume: string, triangles: string, mesh: string] }[];

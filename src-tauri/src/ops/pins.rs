@@ -488,7 +488,7 @@ fn fasten(
     swap: bool,
     count: usize,
     tools: impl Fn(usize, bool) -> Option<Vec<Mesh>>,
-    [refused, advice]: [&str; 2],
+    [refused, advice]: [&'static str; 2],
     control: &mut Control,
 ) -> RepairResult<PinnedCut> {
     let mut out = PinnedCut {

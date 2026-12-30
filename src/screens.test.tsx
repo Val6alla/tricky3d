@@ -35,7 +35,7 @@ import { useModify } from "./modify/session";
 import { useRepair } from "./repair/store";
 import { Ribbon } from "./ribbon/Ribbon";
 import { useStore, type Part } from "./store";
-import { showTexts, t, type Entry } from "./texts";
+import { LANGUAGES, showTexts, t, type Entry } from "./texts";
 import { useUi, type Dialog, type PanelTool } from "./ui";
 
 /** Texts of the test data, which Rust would send: they are in the made-up language too, so that they must pass t(). */
@@ -75,7 +75,8 @@ function unmarked(text: string): string[] {
   return rest
     .split("\u0001")
     .map((s) => s.trim())
-    .filter((s) => /[A-Za-z]{2,}/.test(s.replace(SAME, "")));
+    // Settings lists each language by its own name.
+    .filter((s) => /[A-Za-z]{2,}/.test(s.replace(SAME, "")) && !LANGUAGES.some((l) => l.name === s));
 }
 
 /** The texts and tooltips of some HTML that a translation cannot reach. */
