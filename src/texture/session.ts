@@ -9,7 +9,7 @@ import { msg, t } from "../texts";
 export function toggleColours(): void {
   const { parts, selection, patchParts } = useStore.getState();
   const { ids, show } = nextShown(parts, selection);
-  if (ids.length === 0) toast(`${NO_COLOURS}.`);
+  if (ids.length === 0) toast(`${t(NO_COLOURS)}.`);
   else patchParts(ids, { showColours: show }, show ? msg("Show texture and colour") : msg("Hide texture and colour"));
 }
 
@@ -30,5 +30,5 @@ export async function mayDropColours(parts: readonly Part[], tool: string): Prom
     toast(lossText(parts), "warn");
     return true;
   }
-  return ask(t("{parts} Go on?", { parts: lossText(parts) }), { title: tool, kind: "warning", okLabel: t("Go on"), cancelLabel: t("Cancel") });
+  return ask(t("{parts} Go on?", { parts: lossText(parts) }), { title: t(tool), kind: "warning", okLabel: t("Go on"), cancelLabel: t("Cancel") });
 }

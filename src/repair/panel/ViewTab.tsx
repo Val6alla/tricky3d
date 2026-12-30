@@ -24,7 +24,7 @@ export function ViewTab() {
         <div className="rp-checks">
           <label
             className="clip-check rp-check"
-            title={coloured ? t("Draw the part in the colours of its file, one colour per triangle. Highlights stay on top.") : `${NO_REPAIR_COLOURS}.`}
+            title={coloured ? t("Draw the part in the colours of its file, one colour per triangle. Highlights stay on top.") : `${t(NO_REPAIR_COLOURS)}.`}
           >
             <input type="checkbox" disabled={!coloured} checked={coloured && view.textures} onChange={(e) => setView({ textures: e.target.checked })} />
             {t("Show textures")}
@@ -37,7 +37,7 @@ export function ViewTab() {
             </label>
           )}
         </div>
-        {!coloured && <p className="rpanel-muted">{NO_REPAIR_COLOURS}.</p>}
+        {!coloured && <p className="rpanel-muted">{t(NO_REPAIR_COLOURS)}.</p>}
       </section>
       <section className="rp-group" aria-label={t("Show slim faces")}>
         <h3 className="rp-title">{t("Show slim faces")}</h3>

@@ -345,7 +345,7 @@ function undo() {
 
 function copyParts() {
   const n = store().copySelected();
-  toast(n === 0 ? `${NEEDS_PART}.` : n === 1 ? t("Copied 1 part.") : t("Copied {n} parts.", { n }));
+  toast(n === 0 ? `${t(NEEDS_PART)}.` : n === 1 ? t("Copied 1 part.") : t("Copied {n} parts.", { n }));
 }
 
 async function pasteParts() {
@@ -495,7 +495,7 @@ function duplicateSelection() {
 
 function packingSettings() {
   const ids = store().selection;
-  if (ids.length === 0) toast(`${NEEDS_PART}.`);
+  if (ids.length === 0) toast(`${t(NEEDS_PART)}.`);
   else ui().openDialog({ kind: "packing-settings", ids: [...ids] });
 }
 

@@ -14,7 +14,7 @@ import { selectTriangles } from "../session";
 import { useRepair } from "../store";
 import type { ShellRow } from "../types";
 import { cx } from "./controls";
-import { msg, t } from "../../texts";
+import { msg, t, tn } from "../../texts";
 
 export type ShellColumn = "triangles" | "area" | "bboxVolume" | "volume" | "watertight";
 
@@ -99,7 +99,7 @@ export function shellCells(row: ShellRow): string[] {
 /** "27 shells, 3 not watertight". */
 export function shellsSummary(rows: readonly ShellRow[]): string {
   const open = rows.filter((r) => !r.watertight).length;
-  const shells = `${formatCount(rows.length)} ${rows.length === 1 ? "shell" : "shells"}`;
+  const shells = tn("{n} shell", "{n} shells", rows.length, { n: formatCount(rows.length) });
   return open === 0 ? shells : t("{shells}, {open} not watertight", { shells, open: formatCount(open) });
 }
 

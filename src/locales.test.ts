@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { LANGUAGES, readEntries } from "./texts";
+import { afterEach, describe, expect, it } from "vitest";
+import { shellsSummary } from "./repair/panel/ShellsTab";
+import { exportCells, statusText, tableRows } from "./stats/format";
+import { LANGUAGES, readEntries, showTexts } from "./texts";
 
 interface Result {
   wrong: string[];
@@ -67,5 +69,25 @@ describe("src/locales", () => {
     expect(check(id, json, english).wrong).toEqual([]);
     expect(readEntries(json).size).toBe(Object.keys(JSON.parse(json) as object).length);
     expect(LANGUAGES.map((l) => l.id)).toContain(id);
+  });
+});
+
+describe("in another language", () => {
+  afterEach(() => showTexts("en", new Map()));
+  const german = () => showTexts("de", new Map(Object.entries({ "Valid mesh": "Gültiges Netz", "{n} holes": { one: "{n} Loch", other: "{n} Löcher" }, "{n} shells": { one: "{n} Hülle", other: "{n} Hüllen" }, "Needs repair: {problems}": "Reparatur nötig: {problems}", "Origin {a} (mm)": "Ursprung {a} (mm)" })));
+  const part = { closed: true, oriented: true, holes: 0, borderEdges: 0, nonManifoldEdges: 0, invertedTriangles: 0, volume: 1, area: 1, triangles: 12, edges: 18, points: 8, min: [0, 0, 0], max: [1, 1, 1] } as never as Parameters<typeof statusText>[0];
+  const open = { ...part, closed: false, holes: 2 };
+
+  it("the platform statistics and the shell count follow", () => {
+    german();
+    expect([statusText(part), statusText(open)]).toEqual(["Gültiges Netz", "2 Löcher"]);
+    expect(shellsSummary([{ watertight: true } as never])).toBe("1 Hülle");
+  });
+
+  it("an exported file stays in English", () => {
+    german();
+    const rows = tableRows([{ id: "a", name: "A", index: 0 }, { id: "b", name: "B", index: 1 }], [part, open]);
+    const cells = exportCells({ layout: "table", namesOnly: false }, rows, {} as never, [1, 1, 1]);
+    expect([cells[0][cells[0].length - 1], cells[1][2], cells[2][2]]).toEqual(["Origin Z (mm)", "Valid mesh", "2 holes"]);
   });
 });

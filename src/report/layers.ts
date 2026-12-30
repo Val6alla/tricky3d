@@ -1,7 +1,7 @@
 // Slice analysis: the area of each layer, measured in Rust (src-tauri/src/analysis/layers.rs), and its chart's shape.
 import { runAnalysis } from "../analysis/ipc";
 import type { PartMesh } from "../io/ipc";
-import { t } from "../texts";
+import { msg } from "../texts";
 
 /** `LayerAreas` in src-tauri/src/analysis/layers.rs. */
 export interface LayerAreas {
@@ -63,5 +63,5 @@ export function outline(areas: readonly number[], top: number, columns: number):
 }
 
 export function layerCells(l: LayerAreas): string[][] {
-  return [[t("Layer"), t("From (mm)"), t("To (mm)"), t("Area (mm²)")], ...l.areas.map((a, i) => [String(i + 1), (l.from + i * l.height).toFixed(3), (l.from + (i + 1) * l.height).toFixed(3), a.toFixed(3)])];
+  return [[msg("Layer"), msg("From (mm)"), msg("To (mm)"), msg("Area (mm²)")], ...l.areas.map((a, i) => [String(i + 1), (l.from + i * l.height).toFixed(3), (l.from + (i + 1) * l.height).toFixed(3), a.toFixed(3)])];
 }

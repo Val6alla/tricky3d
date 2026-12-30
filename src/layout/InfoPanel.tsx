@@ -89,7 +89,7 @@ export function InfoPanel() {
             <dt>{t(row.label)}</dt>
             <dd className={row.status === "value" ? "info-value" : undefined}>
               {row.warning && (
-                <span className="info-warning" role="img" title={row.warning} aria-label={row.warning}>
+                <span className="info-warning" role="img" title={t(row.warning)} aria-label={t(row.warning)}>
                   <TriangleAlert size={13} aria-hidden="true" />
                 </span>
               )}

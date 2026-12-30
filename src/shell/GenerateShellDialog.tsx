@@ -118,7 +118,7 @@ export function GenerateShellDialog({ onClose }: { onClose(): void }) {
       return (
         <Dialog title={t("Generate shell")} onClose={onClose}>
           <p className="dlg-error" role="alert">
-            {phase.message}
+            {t(phase.message)}
           </p>
         </Dialog>
       );

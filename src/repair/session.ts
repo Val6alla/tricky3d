@@ -362,7 +362,7 @@ async function ask(question: string, title: string, yes: string): Promise<boolea
   }
 }
 
-const askDiscard = () => ask(DISCARD_QUESTION, t("Close repair"), DISCARD_LABEL);
+const askDiscard = () => ask(t(DISCARD_QUESTION), t("Close repair"), t(DISCARD_LABEL));
 
 /**
  * Close repair: leaves repair mode without applying. Asks "Discard repair changes?" first when the working copy
@@ -406,7 +406,7 @@ function onProgress(job: number, p: RepairProgress) {
             ...s.busy,
             progress: p.fraction,
             step: p.steps > 1 ? t("{label} ({step} of {steps})", { label: t(p.label), step: p.step + 1, steps: p.steps }) : t(p.label),
-            detail: p.detail ?? null,
+            detail: p.detail ? t(p.detail) : null,
             local: p.local ?? null,
           },
         }

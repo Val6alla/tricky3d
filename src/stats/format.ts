@@ -2,18 +2,18 @@
 // status words, and the CSV and clipboard text. Pure: Rust measured everything (src/stats/ipc.ts), this only lays it
 // out, in the Information panel's units and number formats.
 import { formatCount, formatFixed2, formatFixed3 } from "../info";
-import { badgeText } from "../repair/badges";
+import { badgeText, damageCounts } from "../repair/badges";
 import type { Vec3 } from "../store";
 import type { PartStats, StatsSummary } from "./ipc";
-import { msg, t } from "../texts";
+import { inEnglish, msg, t } from "../texts";
 
 export const VALID_MESH = msg("Valid mesh");
 
 /** "Valid mesh", or what is wrong: "4 holes, 2 inverted triangles" (the parts tree badge's words). */
 export function statusText(s: PartStats): string {
   const text = badgeText(s);
-  if (text === null) return VALID_MESH;
-  const what = text.replace(/^Needs repair: /, "");
+  if (text === null) return t(VALID_MESH);
+  const what = damageCounts(s) || text.replace(/^Needs repair: /, "");
   return what.charAt(0).toUpperCase() + what.slice(1);
 }
 
@@ -24,6 +24,8 @@ export interface TableRow {
   partId: string;
   name: string;
   status: string;
+  /** The same in English, as every exported file is. */
+  statusInFiles: string;
   valid: boolean;
   length: number | null;
   width: number | null;
@@ -71,6 +73,7 @@ export function tableRows(parts: readonly { id: string; name: string; index: num
       partId: p.id,
       name: p.name,
       status: statusText(s),
+      statusInFiles: inEnglish(() => statusText(s)),
       valid: s.closed && s.oriented,
       length: size(0),
       width: size(1),
@@ -156,7 +159,7 @@ function tableCells(rows: readonly TableRow[], namesOnly: boolean): string[][] {
   const body = rows.map((r) => [
     r.name,
     String(r.id),
-    r.status,
+    r.statusInFiles,
     plain(r.length, 2),
     plain(r.width, 2),
     plain(r.height, 2),
@@ -189,16 +192,18 @@ function summaryCells(summary: StatsSummary, platform: Vec3): string[][] {
   ];
 }
 
-/** The cells Export data writes, row by row. */
+/** The cells Export data writes, row by row; in English in every language, like the other exports. */
 export function exportCells(choice: ExportChoice, rows: readonly TableRow[], summary: StatsSummary, platform: Vec3): string[][] {
-  switch (choice.layout) {
-    case "table":
-      return tableCells(rows, choice.namesOnly);
-    case "table-summary":
-      return [...tableCells(rows, choice.namesOnly), [], ...summaryCells(summary, platform)];
-    case "summary":
-      return summaryCells(summary, platform);
-  }
+  return inEnglish(() => {
+    switch (choice.layout) {
+      case "table":
+        return tableCells(rows, choice.namesOnly);
+      case "table-summary":
+        return [...tableCells(rows, choice.namesOnly), [], ...summaryCells(summary, platform)];
+      case "summary":
+        return summaryCells(summary, platform);
+    }
+  });
 }
 
 /** RFC 4180 CSV: commas, CRLF line ends, a field quoted when it holds a comma, quote or line break. */

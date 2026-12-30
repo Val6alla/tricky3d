@@ -3,7 +3,7 @@
 import { formatCount, formatFixed2, formatFixed3 } from "../info";
 import type { Vec3 } from "../store";
 import { KIND_LABELS, type PartAnalysis, type SkinTotals, type Spread } from "./types";
-import { msg, t } from "../texts";
+import { inEnglish, msg, t } from "../texts";
 
 /** One table of results: a header row, then rows whose first cell names the quantity. */
 export interface ResultTable {
@@ -213,6 +213,6 @@ export function resultCells(a: PartAnalysis, partName: string): string[][] {
     [msg("Part"), partName],
     [msg("Analysis"), KIND_LABELS[a.kind]],
   ];
-  for (const table of resultTables(a)) cells.push([], table.columns, ...table.rows);
+  for (const table of inEnglish(() => resultTables(a))) cells.push([], table.columns, ...table.rows);
   return cells;
 }

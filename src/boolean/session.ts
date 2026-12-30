@@ -164,7 +164,7 @@ function setSession(next: BooleanSession) {
 export function log(kind: LogKind, text: string, repair?: string): void {
   const current = session();
   if (!current) return;
-  const line = { id: ++logSeq, kind, text, ...(repair ? { repair } : {}) };
+  const line = { id: ++logSeq, kind, text: t(text), ...(repair ? { repair } : {}) };
   setSession({ ...current, log: [...current.log, line].slice(-LOG_LINES) });
 }
 
@@ -264,9 +264,9 @@ function leave() {
 /** "Discard the Boolean result?": true for Discard. */
 async function askDiscard(): Promise<boolean> {
   // Plain browser (development): no native dialog.
-  if (!isTauri()) return window.confirm(DISCARD_QUESTION);
+  if (!isTauri()) return window.confirm(t(DISCARD_QUESTION));
   try {
-    const answer = await message(DISCARD_QUESTION, {
+    const answer = await message(t(DISCARD_QUESTION), {
       title: t("Close Boolean operations"),
       kind: "warning",
       buttons: { ok: t("Discard"), cancel: t("Cancel") },
