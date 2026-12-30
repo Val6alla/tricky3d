@@ -156,3 +156,6 @@ jobs:
 
       - name: Check THIRD_PARTY.md and the npm licenses
         run: node scripts/third-party.mjs --check
+
+      - name: Check the language files
+        run: node scripts/locales.mjs
