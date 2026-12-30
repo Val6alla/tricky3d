@@ -3,15 +3,16 @@
 // that changes it.
 import { create } from "zustand";
 import type { LibraryCategory, LibraryItem, Picture } from "./ipc";
+import { msg } from "../texts";
 
 export type { LibraryCategory };
 
 /** The categories in the order the library shows them, each with the item whose picture stands for it. */
 export const CATEGORIES: { id: LibraryCategory; label: string; picture: string }[] = [
-  { id: "primitive", label: "Primitive", picture: "sphere" },
-  { id: "design", label: "Design", picture: "gear" },
-  { id: "mathematical", label: "Mathematical", picture: "klein" },
-  { id: "quality", label: "Quality", picture: "tensile" },
+  { id: "primitive", label: msg("Primitive"), picture: "sphere" },
+  { id: "design", label: msg("Design"), picture: "gear" },
+  { id: "mathematical", label: msg("Mathematical"), picture: "klein" },
+  { id: "quality", label: msg("Quality"), picture: "tensile" },
 ];
 
 /** A field's value as the form holds it: text for numbers, texts and choices; true or false for toggles. */

@@ -10,6 +10,7 @@ import { cancelBoolean, moveSelected, repairFirst, runBoolean, selectInList } fr
 import { useBoolean, type BooleanBusy, type BooleanList, type BooleanSession, type LogLine } from "./store";
 import "../repair/repair.css";
 import "./boolean.css";
+import { t } from "../texts";
 
 const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(" ");
 
@@ -37,13 +38,13 @@ export function BooleanPanel() {
     <div className="rp bp">
       <div className="rp-panel rp-body">
         <div className="bp-lists">
-          <PartList list="main" title="Main parts" note="kept" ids={session.main} byId={byId} selected={session.selected} disabled={running} />
-          <div className="bp-arrows" role="group" aria-label="Move the selected part">
+          <PartList list="main" title={t("Main parts")} note={t("kept", {}, "list of the main parts")} ids={session.main} byId={byId} selected={session.selected} disabled={running} />
+          <div className="bp-arrows" role="group" aria-label={t("Move the selected part")}>
             <button
               type="button"
               className="clip-btn bp-arrow"
-              title="Move the selected part to the red list (subtract or intersect with it)"
-              aria-label="Move to the red list"
+              title={t("Move the selected part to the red list (subtract or intersect with it)")}
+              aria-label={t("Move to the red list")}
               disabled={running || !arrows.toTool}
               onClick={() => moveSelected("tool")}
             >
@@ -52,38 +53,38 @@ export function BooleanPanel() {
             <button
               type="button"
               className="clip-btn bp-arrow"
-              title="Move the selected part to the green list (keep it)"
-              aria-label="Move to the green list"
+              title={t("Move the selected part to the green list (keep it)")}
+              aria-label={t("Move to the green list")}
               disabled={running || !arrows.toMain}
               onClick={() => moveSelected("main")}
             >
               <ArrowLeft size={14} aria-hidden="true" />
             </button>
           </div>
-          <PartList list="tool" title="Subtract / intersect" ids={session.tool} byId={byId} selected={session.selected} disabled={running} />
+          <PartList list="tool" title={t("Subtract / intersect")} ids={session.tool} byId={byId} selected={session.selected} disabled={running} />
         </div>
         {busy && <Progress busy={busy} />}
         <Log lines={session.log} running={running} />
         <Settings disabled={running} />
       </div>
       <div className="rp-footer bp-footer">
-        <button type="button" className="clip-btn" disabled={running} title="Fuse every part in both lists" onClick={() => void runBoolean("union")}>
-          Unify
+        <button type="button" className="clip-btn" disabled={running} title={t("Fuse every part in both lists")} onClick={() => void runBoolean("union")}>
+          {t("Unify")}
         </button>
-        <button type="button" className="clip-btn" disabled={running} title="Subtract the red parts from the green parts" onClick={() => void runBoolean("difference")}>
-          Subtract
+        <button type="button" className="clip-btn" disabled={running} title={t("Subtract the red parts from the green parts")} onClick={() => void runBoolean("difference")}>
+          {t("Subtract")}
         </button>
-        <button type="button" className="clip-btn" disabled={running} title="Keep only the volume the green and red parts share" onClick={() => void runBoolean("intersection")}>
-          Intersect
+        <button type="button" className="clip-btn" disabled={running} title={t("Keep only the volume the green and red parts share")} onClick={() => void runBoolean("intersection")}>
+          {t("Intersect")}
         </button>
         <button
           type="button"
           className="clip-btn"
           disabled={!running && !session.result}
-          title={running ? "Stop the operation; nothing changes" : "Discard the result shown"}
+          title={running ? t("Stop the operation; nothing changes") : t("Discard the result shown")}
           onClick={cancelBoolean}
         >
-          Cancel
+          {t("Cancel")}
         </button>
       </div>
     </div>
@@ -131,7 +132,7 @@ function PartList({ list, title, note, ids, byId, selected, disabled }: PartList
             </li>
           );
         })}
-        {ids.length === 0 && <li className="bp-empty">{list === "main" ? "No parts" : "Move parts here with the arrow"}</li>}
+        {ids.length === 0 && <li className="bp-empty">{list === "main" ? t("No parts") : t("Move parts here with the arrow")}</li>}
       </ul>
     </section>
   );
@@ -142,7 +143,7 @@ function Progress({ busy }: { busy: BooleanBusy }) {
   return (
     <div className="bp-progress" role="status">
       <div className="bp-progress-head">
-        <span className="bp-progress-step">{busy.cancelling ? "Cancelling…" : (busy.step ?? `${busy.label}…`)}</span>
+        <span className="bp-progress-step">{busy.cancelling ? t("Cancelling…") : (busy.step ? t(busy.step) : `${t(busy.label)}…`)}</span>
         {percent !== null && <span className="rp-run-percent">{percent}%</span>}
       </div>
       <div className={cx("rp-progress", percent === null && "is-indeterminate")}>
@@ -162,7 +163,7 @@ function Log({ lines, running }: { lines: readonly LogLine[]; running: boolean }
   }, [last]);
   return (
     <div className="rp-group">
-      <h3 className="rp-title">Log</h3>
+      <h3 className="rp-title">{t("Log")}</h3>
       <ol ref={box} className="bp-log" aria-live="polite">
         {lines.map((line) => (
           <li key={line.id} className={cx("bp-log-line", `is-${line.kind}`)}>
@@ -172,11 +173,11 @@ function Log({ lines, running }: { lines: readonly LogLine[]; running: boolean }
                 type="button"
                 className="clip-btn bp-repair"
                 disabled={running}
-                title="Run Extended repair on this part and put the repaired part in its place"
+                title={t("Run Extended repair on this part and put the repaired part in its place")}
                 onClick={() => void repairFirst(line.repair!)}
               >
                 <Wrench size={12} aria-hidden="true" />
-                Repair first
+                {t("Repair first")}
               </button>
             )}
           </li>
@@ -193,19 +194,19 @@ function Settings({ disabled }: { disabled: boolean }) {
   const noiseId = useId();
   return (
     <div className="rp-group">
-      <h3 className="rp-title">Settings</h3>
+      <h3 className="rp-title">{t("Settings")}</h3>
       <div className="rp-checks">
         <label className="clip-check">
           <input type="checkbox" checked={settings.removeOriginals} disabled={disabled} onChange={(e) => set({ removeOriginals: e.target.checked })} />
-          Remove original parts
+          {t("Remove original parts")}
         </label>
         <div className="bp-setting">
           <label className="clip-check">
             <input type="checkbox" checked={settings.removeDegenerate} disabled={disabled} onChange={(e) => set({ removeDegenerate: e.target.checked })} />
-            Remove degenerate faces
+            {t("Remove degenerate faces")}
           </label>
           <span className="bp-tolerance">
-            <label htmlFor={degenerateId}>Tolerance</label>
+            <label htmlFor={degenerateId}>{t("Tolerance")}</label>
             <NumberField
               id={degenerateId}
               value={settings.degenerateTolerance}
@@ -220,10 +221,10 @@ function Settings({ disabled }: { disabled: boolean }) {
         <div className="bp-setting">
           <label className="clip-check">
             <input type="checkbox" checked={settings.filterNoise} disabled={disabled} onChange={(e) => set({ filterNoise: e.target.checked })} />
-            Filter noise shells
+            {t("Filter noise shells")}
           </label>
           <span className="bp-tolerance">
-            <label htmlFor={noiseId}>Tolerance</label>
+            <label htmlFor={noiseId}>{t("Tolerance")}</label>
             <NumberField
               id={noiseId}
               value={settings.noiseVolume}

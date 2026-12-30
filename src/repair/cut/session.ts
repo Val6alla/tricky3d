@@ -12,8 +12,9 @@ import { cutParams, fetchCutPath, forgetCutMesh, type CutLineOptions } from "../
 import { runTool } from "../session";
 import { useRepair } from "../store";
 import { pathStale, sameRoute, useCut, type CutPoint, type CutSettings, type CutState, type InsertOrder } from "./store";
+import { msg, t } from "../../texts";
 
-export const TWO_POINTS_FIRST = "Click at least two points on the surface to cut along.";
+export const TWO_POINTS_FIRST = msg("Click at least two points on the surface to cut along.");
 
 let nextId = 1;
 /** Bumped by every route request and reset: an answer for an older one is dropped. */
@@ -156,7 +157,7 @@ export async function routeCut(): Promise<void> {
     return;
   }
   if (!isTauri()) {
-    useCut.setState({ routing: false, routeError: "Cut surfaces needs the tricky3D desktop app." });
+    useCut.setState({ routing: false, routeError: t("Cut surfaces needs the tricky3D desktop app.") });
     return;
   }
   useCut.setState({ routing: true });
@@ -166,7 +167,7 @@ export async function routeCut(): Promise<void> {
     useCut.setState({ path, routedFor: { points, settings }, routing: false, routeError: null });
   } catch (err) {
     if (seq !== routeSeq) return;
-    useCut.setState({ routing: false, routeError: errorMessage(err, "Could not show the cut line") });
+    useCut.setState({ routing: false, routeError: errorMessage(err, t("Could not show the cut line")) });
   }
 }
 
@@ -188,5 +189,5 @@ export async function executeCut(): Promise<void> {
 export function brokenSpans(s: Pick<CutState, "path" | "points" | "settings" | "routedFor">): string[] {
   const path = s.path;
   if (!path || pathStale(s)) return [];
-  return path.pieces.flatMap((piece, i) => (piece ? [] : [`points ${path.spans[i][0] + 1} and ${path.spans[i][1] + 1}`]));
+  return path.pieces.flatMap((piece, i) => (piece ? [] : [t("points {a} and {b}", { a: path.spans[i][0] + 1, b: path.spans[i][1] + 1 })]));
 }

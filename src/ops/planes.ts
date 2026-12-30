@@ -3,6 +3,7 @@
 import { CLIP_AXES, formatMm, rowDirection, rowOffset, rowRange, type ClipAxis, type ClipSettings } from "../clip";
 import type { Bounds } from "../mesh";
 import type { CutPlane } from "./types";
+import { msg, t } from "../texts";
 
 export type AxisName = "x" | "y" | "z";
 
@@ -15,7 +16,7 @@ export interface PlaneChoice {
   plane: CutPlane;
 }
 
-const AXIS_LABEL: Record<ClipAxis, string> = { x: "X plane", y: "Y plane", z: "Z plane", custom: "Custom plane" };
+const AXIS_LABEL: Record<ClipAxis, string> = { x: msg("X plane"), y: msg("Y plane"), z: msg("Z plane"), custom: msg("Custom plane") };
 
 /**
  * The enabled clip planes as cut planes, in panel order. Each uses the row's direction as its normal (the
@@ -29,7 +30,7 @@ export function enabledCutPlanes(clip: Pick<ClipSettings, "rows" | "customNormal
     if (!row.enabled) continue;
     const offset = rowOffset(row, rowRange(axis, clip, bounds));
     const [x, y, z] = rowDirection(axis, clip.customNormal);
-    out.push({ axis, label: `${AXIS_LABEL[axis]} at ${formatMm(offset)} mm`, plane: { normal: [x, y, z], offset } });
+    out.push({ axis, label: t("{plane} at {offset} mm", { plane: t(AXIS_LABEL[axis]), offset: formatMm(offset) }), plane: { normal: [x, y, z], offset } });
   }
   return out;
 }

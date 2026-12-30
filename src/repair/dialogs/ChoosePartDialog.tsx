@@ -8,6 +8,7 @@ import { useStore, type Part } from "../../store";
 import { badgeText, cachedCheck, useBadges } from "../badges";
 import { enterRepair } from "../session";
 import "./dialogs.css";
+import { t, tn } from "../../texts";
 
 /** One part the dialog offers. */
 export interface PartChoice {
@@ -66,17 +67,17 @@ export function ChoosePartForm({ choices, onClose }: ChoosePartFormProps) {
 
   return (
     <Dialog
-      title="Repair part"
+      title={t("Repair part")}
       onClose={onClose}
       onOk={() => {
         if (current !== null) choosePart(current, onClose);
       }}
-      okLabel="Repair"
+      okLabel={t("Repair")}
       okDisabled={current === null}
       className="dlg-rp-choose"
     >
       <p id={promptId} className="dlg-text">
-        Several parts are selected. Pick the one to repair.
+        {t("Several parts are selected. Pick the one to repair.")}
       </p>
       <div className="dlg-list" role="radiogroup" aria-labelledby={promptId}>
         {choices.map((c) => (
@@ -91,7 +92,7 @@ export function ChoosePartForm({ choices, onClose }: ChoosePartFormProps) {
               </span>
             )}
             <span className="rp-count">
-              {formatCount(c.triangles)} {c.triangles === 1 ? "triangle" : "triangles"}
+              {tn("{n} triangle", "{n} triangles", c.triangles, { n: formatCount(c.triangles) })}
             </span>
           </label>
         ))}

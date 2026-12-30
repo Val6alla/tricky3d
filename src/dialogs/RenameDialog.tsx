@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useStore } from "../store";
 import { Dialog } from "./Dialog";
+import { t } from "../texts";
 
 interface RenameDialogProps {
   partId: string;
@@ -27,9 +28,9 @@ export function RenameDialog({ partId, onClose }: RenameDialogProps) {
   }
 
   return (
-    <Dialog title="Rename part" onClose={onClose} onOk={ok} okDisabled={empty}>
+    <Dialog title={t("Rename part")} onClose={onClose} onOk={ok} okDisabled={empty}>
       <label className="dlg-field">
-        <span className="dlg-label">Name</span>
+        <span className="dlg-label">{t("Name")}</span>
         <input className="dlg-input" type="text" spellCheck={false} value={name} onChange={(e) => setName(e.target.value)} />
       </label>
     </Dialog>

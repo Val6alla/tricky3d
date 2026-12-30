@@ -16,20 +16,21 @@ import {
   type CollisionSettings,
 } from "./collisions";
 import "./analysis.css";
+import { t } from "../texts";
 
 /** "No collisions", "1 collision", "2 collisions, 1 pair too close". */
 export function collisionStatus(pairs: { kind: "collide" | "near" }[]): string {
   const hits = pairs.filter((p) => p.kind === "collide").length;
   const near = pairs.length - hits;
-  const parts = [hits === 0 && near === 0 ? "No collisions" : hits === 1 ? "1 collision" : hits > 1 ? `${hits} collisions` : ""];
-  if (near > 0) parts.push(near === 1 ? "1 pair too close" : `${near} pairs too close`);
+  const parts = [hits === 0 && near === 0 ? t("No collisions") : hits === 1 ? t("1 collision") : hits > 1 ? t("{n} collisions", { n: hits }) : ""];
+  if (near > 0) parts.push(near === 1 ? t("1 pair too close") : t("{n} pairs too close", { n: near }));
   return parts.filter(Boolean).join(", ");
 }
 
 export function CollisionPanel() {
   const state = useCollisions();
   const parts = useStore((s) => s.parts);
-  const nameOf = (id: string) => parts.find((p) => p.id === id)?.name ?? "a part";
+  const nameOf = (id: string) => parts.find((p) => p.id === id)?.name ?? t("a part");
   const { settings, result, running, tab } = state;
   const pairs = result?.pairs ?? [];
   const clear = pairs.length === 0;
@@ -41,33 +42,33 @@ export function CollisionPanel() {
     </label>
   );
   return (
-    <section className="an-panel" aria-label="Collision detection">
+    <section className="an-panel" aria-label={t("Collision detection")}>
       <div className="an-body">
         <div className="an-row an-status-row">
           <span className={`an-status ${result && !state.outdated ? (clear ? "is-pass" : "is-fail") : ""}`} role="status">
-            {running !== null ? "Checking…" : result ? collisionStatus(pairs) : "Not checked yet"}
-            {state.outdated && running === null && result ? " (parts changed since)" : ""}
+            {running !== null ? t("Checking…") : result ? collisionStatus(pairs) : t("Not checked yet")}
+            {state.outdated && running === null && result ? t(" (parts changed since)") : ""}
           </span>
-          <button type="button" className="dlg-btn" onClick={() => void updateCollisions()} title="Check the parts again now.">
-            Update
+          <button type="button" className="dlg-btn" onClick={() => void updateCollisions()} title={t("Check the parts again now.")}>
+            {t("Update")}
           </button>
         </div>
         <div className="ms-tabs an-tabs" role="tablist">
-          {(["settings", "tolerance"] as const).map((t) => (
-            <button key={t} type="button" role="tab" aria-selected={tab === t} className={`ms-tab${tab === t ? " is-selected" : ""}`} onClick={() => useCollisions.setState({ tab: t })}>
-              {t === "settings" ? "Settings" : "Tolerance"}
+          {(["settings", "tolerance"] as const).map((item) => (
+            <button key={item} type="button" role="tab" aria-selected={tab === item} className={`ms-tab${tab === item ? " is-selected" : ""}`} onClick={() => useCollisions.setState({ tab: item })}>
+              {item === "settings" ? t("Settings") : t("Tolerance")}
             </button>
           ))}
         </div>
         {tab === "settings" ? (
           <div className="an-checks">
-            {check("autoUpdate", "Auto-update", "Check again whenever a part moves, turns or is scaled.")}
-            {check("whileDragging", "Update while dragging", "Also check while a part is being dragged, not only when it is dropped.")}
-            {check("display", "Display collisions", "Draw where parts cross in the view; otherwise only the ticks and crosses show.")}
-            {check("checkHidden", "Check hidden parts", "Include hidden parts in the check.")}
-            <div className="an-move" role="group" aria-label="Move by">
+            {check("autoUpdate", t("Auto-update"), t("Check again whenever a part moves, turns or is scaled."))}
+            {check("whileDragging", t("Update while dragging"), t("Also check while a part is being dragged, not only when it is dropped."))}
+            {check("display", t("Display collisions"), t("Draw where parts cross in the view; otherwise only the ticks and crosses show."))}
+            {check("checkHidden", t("Check hidden parts"), t("Include hidden parts in the check."))}
+            <div className="an-move" role="group" aria-label={t("Move by")}>
               <SliderNumber
-                label="Move by"
+                label={t("Move by")}
                 value={settings.moveStep}
                 min={0}
                 max={MAX_MOVE_STEP}
@@ -87,7 +88,7 @@ export function CollisionPanel() {
                         className="dlg-btn"
                         disabled={!hasSelection}
                         onClick={() => nudgeSelected(axis, sign)}
-                        title={`Move the selected parts ${settings.moveStep} mm along ${sign > 0 ? "+" : "−"}${"XYZ"[axis]}.`}
+                        title={t("Move the selected parts {step} mm along {axis}.", { step: settings.moveStep, axis: `${sign > 0 ? "+" : "−"}${"XYZ"[axis]}` })}
                       >
                         {name}
                       </button>
@@ -99,37 +100,37 @@ export function CollisionPanel() {
           </div>
         ) : (
           <div className="an-checks">
-            <SliderNumber label="Minimum distance" value={settings.minDistance} min={0} max={100} sliderMax={6} step={0.1} unit="mm" onChange={(v) => setCollisionSettings({ minDistance: v })} />
-            <p className="rpanel-muted">Parts nearer to each other than this count as too close. At 0 only parts that touch or cross count.</p>
+            <SliderNumber label={t("Minimum distance")} value={settings.minDistance} min={0} max={100} sliderMax={6} step={0.1} unit="mm" onChange={(v) => setCollisionSettings({ minDistance: v })} />
+            <p className="rpanel-muted">{t("Parts nearer to each other than this count as too close. At 0 only parts that touch or cross count.")}</p>
           </div>
         )}
         <div className={`an-big ${clear ? "is-pass" : "is-fail"}`} aria-hidden="true">
           {running !== null && !result ? <LoaderCircle size={56} /> : clear ? <CircleCheck size={64} /> : <CircleX size={64} />}
         </div>
         {pairs.length > 0 && (
-          <ul className="an-pairs" aria-label="Pairs found">
+          <ul className="an-pairs" aria-label={t("Pairs found")}>
             {pairs.map((p) => (
               <li key={`${p.a}-${p.b}`}>
                 <span className="an-pair-names">
-                  {nameOf(p.a)} and {nameOf(p.b)}
+                  {t("{a} and {b}", { a: nameOf(p.a), b: nameOf(p.b) })}
                 </span>
-                <span className="an-pair-kind">{p.kind === "collide" ? "collide" : `${formatFixed2(p.distance)} mm apart`}</span>
+                <span className="an-pair-kind">{p.kind === "collide" ? t("collide") : t("{distance} mm apart", { distance: formatFixed2(p.distance) })}</span>
               </li>
             ))}
           </ul>
         )}
         <div className="an-row">
-          <button type="button" className="dlg-btn" onClick={() => void interlockingTest()} title="Test whether the parts can be lifted out upwards one after another.">
-            Interlocking test
+          <button type="button" className="dlg-btn" onClick={() => void interlockingTest()} title={t("Test whether the parts can be lifted out upwards one after another.")}>
+            {t("Interlocking test")}
           </button>
-          <button type="button" className="dlg-btn" onClick={() => openPack()} title="Open Packing to arrange the parts apart.">
-            Packing…
+          <button type="button" className="dlg-btn" onClick={() => openPack()} title={t("Open Packing to arrange the parts apart.")}>
+            {t("Packing…")}
           </button>
         </div>
       </div>
       <div className="an-actions">
         <button type="button" className="dlg-btn" onClick={closeCollisions}>
-          Close
+          {t("Close")}
         </button>
       </div>
     </section>

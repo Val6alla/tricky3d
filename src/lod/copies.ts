@@ -11,9 +11,10 @@ import { CANCELLED, cancelRepair } from "../repair/ipc";
 import { useStore, type MeshData, type Part, type PartLod } from "../store";
 import { flatColours, showsColours } from "../texture/paint";
 import { startTask, toast } from "../ui";
+import { msg, t } from "../texts";
 
 export const LODS: readonly { lod: PartLod; label: string }[] = [
-  { lod: "auto", label: "Automatic" },
+  { lod: "auto", label: msg("Automatic") },
   { lod: 100, label: "100%" },
   { lod: 50, label: "50%" },
   { lod: 25, label: "25%" },
@@ -88,7 +89,7 @@ async function makeCopy(mesh: MeshData, target: number, job: number, onProgress:
     const answer = decodeBundle(await invoke<ArrayBuffer>("lighten", encodeBundle({ job, target }, [{ info: {}, positions: mesh.positions, indices: mesh.indices }])));
     const [m] = answer.meshes;
     const origin = m?.extra?.origin;
-    if (!(origin instanceof Uint32Array) || origin.length * 3 !== m.indices.length) throw new Error("The lighter copy came back damaged");
+    if (!(origin instanceof Uint32Array) || origin.length * 3 !== m.indices.length) throw new Error(t("The lighter copy came back damaged"));
     return { mesh: { positions: m.positions, indices: m.indices }, origin };
   } finally {
     unlisten();
@@ -110,7 +111,7 @@ async function makeCopies(): Promise<void> {
     const { mesh } = part;
     const job = nextJob();
     let cancelled = false;
-    const task = startTask(`Making ${part.name} lighter to draw`, () => {
+    const task = startTask(t("Making {part} lighter to draw", { part: part.name }), () => {
       cancelled = true;
       void cancelRepair(job);
     });
@@ -125,7 +126,7 @@ async function makeCopies(): Promise<void> {
       if (err === CANCELLED) cancelled = true;
       else {
         failed.add(mesh);
-        toast(`${part.name} is drawn in full: ${err instanceof Error ? err.message : String(err)}`, "warn");
+        toast(t("{part} is drawn in full: {reason}", { part: part.name, reason: err instanceof Error ? err.message : String(err) }), "warn");
       }
     } finally {
       task.end();
@@ -139,8 +140,8 @@ async function makeCopies(): Promise<void> {
           return l !== null && !copies.get(p.mesh)?.has(l);
         })
         .map((p) => p.id);
-      useStore.getState().patchParts(ids, { lod: 100 }, "Level of detail");
-      toast("Cancelled. Parts without a lighter copy are drawn in full.");
+      useStore.getState().patchParts(ids, { lod: 100 }, msg("Level of detail"));
+      toast(t("Cancelled. Parts without a lighter copy are drawn in full."));
     }
   }
 }
@@ -167,6 +168,6 @@ export function startCopies(): () => void {
 /** View › Level of detail: every selected part. */
 export function setLevelOfDetail(lod: PartLod): void {
   const { selection, patchParts } = useStore.getState();
-  if (selection.length === 0) toast("Select the parts to draw lighter first.");
-  else patchParts(selection, { lod }, "Level of detail");
+  if (selection.length === 0) toast(t("Select the parts to draw lighter first."));
+  else patchParts(selection, { lod }, msg("Level of detail"));
 }

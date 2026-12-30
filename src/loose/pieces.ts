@@ -20,6 +20,7 @@ import { useStore, type Part } from "../store";
 import { toast, useUi } from "../ui";
 import { viewport } from "../viewport/api";
 import { NONE, placedPiece, settledPieces, settlePieces, type LooseEntry } from "./carry";
+import { msg, t } from "../texts";
 
 interface LooseState {
   /** Bumped when pieces were found, or found to be gone: the parts tree and the view look again. */
@@ -44,9 +45,9 @@ export function shownLoose(): { part: Part; piece: LoosePiece } | null {
 /** Goes back to the view from before the first piece was shown; null while none is. */
 let restore: (() => void) | null = null;
 
-const WAY_BACK = "Press Esc first to go back to the part, or right-click the piece's row to remove the piece.";
+const WAY_BACK = msg("Press Esc first to go back to the part, or right-click the piece's row to remove the piece.");
 /** The status bar's words while a piece is on show. */
-export const SHOWING_LOOSE = "Showing a loose piece. Press Esc or click its row again to go back.";
+export const SHOWING_LOOSE = msg("Showing a loose piece. Press Esc or click its row again to go back.");
 
 /** Delete with a piece on show would take the whole part, not the piece one looks at: true, and says so, when one is. */
 export function keptWhileShown(): boolean {
@@ -98,10 +99,10 @@ function setEntries(partId: string, change: (list: readonly LoosePiece[]) => rea
 
 /** Takes the row off the part; the piece stays. */
 export function dismissLoose(partId: string, index: number): void {
-  setEntries(partId, (list) => list.filter((_, i) => i !== index), "Dismiss loose piece");
+  setEntries(partId, (list) => list.filter((_, i) => i !== index), msg("Dismiss loose piece"));
 }
 
-export const LOCKED = "The part is locked. Unlock it to change it.";
+export const LOCKED = msg("The part is locked. Unlock it to change it.");
 
 /** Takes the piece out of the part's mesh as one undo step; the rest stays triangle for triangle. */
 export async function removeLoose(partId: string, index: number): Promise<void> {
@@ -111,17 +112,17 @@ export async function removeLoose(partId: string, index: number): Promise<void> 
   if (!part || !piece) return;
   if (isRepairing()) return toast(CLOSE_REPAIR_FIRST);
   if (part.locked) return toast(LOCKED);
-  await runMeshOperation("Remove loose piece", "Could not remove the piece.", async () => {
+  await runMeshOperation(t("Remove loose piece"), t("Could not remove the piece."), async () => {
     const run = await runRepair(part.mesh, [{ type: "remove_selected_triangles", enabled: true, params: {} }], {
       job: nextJob(),
-      label: "Remove loose piece",
+      label: t("Remove loose piece"),
       selection: shellRegion(part.mesh, piece.triangle),
       withStatus: false,
     });
     if (!run.changed) return;
-    if (isStale([part], generation, useStore.getState())) return toast(staleMessage("Remove loose piece"), "warn");
+    if (isStale([part], generation, useStore.getState())) return toast(staleMessage(t("Remove loose piece")), "warn");
     const { name, matrix, color, visible, transparent, locked, packing, source } = part;
-    useStore.getState().replaceParts([{ remove: [part.id], add: [{ name, mesh: run.mesh, matrix, color, visible, transparent, locked, packing, source }] }], "Remove loose piece");
+    useStore.getState().replaceParts([{ remove: [part.id], add: [{ name, mesh: run.mesh, matrix, color, visible, transparent, locked, packing, source }] }], msg("Remove loose piece"));
   });
 }
 

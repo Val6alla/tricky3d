@@ -17,6 +17,7 @@ import { toast, useUi } from "../ui";
 import { runAnalysis } from "./ipc";
 import { closeAnalysisView, useAnalysis } from "./session";
 import type { AnalysisDrawing, InterlockResult } from "./types";
+import { mid, t } from "../texts";
 
 export interface CollisionSettings {
   autoUpdate: boolean;
@@ -92,7 +93,7 @@ function checkedParts(settings: CollisionSettings): Part[] {
 
 /** Opens the panel (leaving the analysis view) and checks at once. */
 export function openCollisions(): void {
-  if (browserOnly("Collision detection")) return;
+  if (browserOnly(t("Collision detection"))) return;
   if (useRepair.getState().session !== null) {
     toast(CLOSE_REPAIR_FIRST);
     return;
@@ -126,11 +127,11 @@ export function nudgeSelected(axis: 0 | 1 | 2, sign: 1 | -1): number {
   const chosen = new Set(s().selection);
   const parts = s().parts.filter((p) => chosen.has(p.id) && !p.locked);
   if (parts.length === 0) {
-    toast(s().parts.some((p) => chosen.has(p.id)) ? "Locked parts do not move." : "Select the parts to move first.");
+    toast(s().parts.some((p) => chosen.has(p.id)) ? t("Locked parts do not move.") : t("Select the parts to move first."));
     return 0;
   }
   if (!(step > 0)) {
-    toast("Enter a step greater than 0 mm.");
+    toast(t("Enter a step greater than 0 mm."));
     return 0;
   }
   const matrices = new Map<string, number[]>();
@@ -139,7 +140,7 @@ export function nudgeSelected(axis: 0 | 1 | 2, sign: 1 | -1): number {
     m[12 + axis] += sign * step;
     matrices.set(p.id, m);
   }
-  s().setPartMatrices(matrices, `Move by ${sign > 0 ? "+" : "−"}${"XYZ"[axis]}`);
+  s().setPartMatrices(matrices, t("Move by {direction}", { direction: `${sign > 0 ? "+" : "−"}${"XYZ"[axis]}` }));
   return parts.length;
 }
 
@@ -171,7 +172,7 @@ export async function updateCollisions(): Promise<void> {
   } catch (err) {
     if (useCollisions.getState().running !== job) return;
     useCollisions.setState({ running: null });
-    if (err !== CANCELLED) toast(typeof err === "string" ? err : "Could not check for collisions.", "error");
+    if (err !== CANCELLED) toast(typeof err === "string" ? err : t("Could not check for collisions."), "error");
   }
 }
 
@@ -225,7 +226,7 @@ useAnalysis.subscribe((a, prev) => {
  * lifted out upwards, one after another, without hitting another. The answer opens in a dialog.
  */
 export async function interlockingTest(): Promise<void> {
-  if (browserOnly("Interlocking test")) return;
+  if (browserOnly(t("Interlocking test"))) return;
   if (useRepair.getState().session !== null) {
     toast(CLOSE_REPAIR_FIRST);
     return;
@@ -237,15 +238,15 @@ export async function interlockingTest(): Promise<void> {
   const selected = new Set(s().selection);
   const parts = selected.size > 0 ? s().parts.filter((p) => selected.has(p.id)) : s().parts.filter((p) => p.visible && !p.zone);
   if (parts.length < 2) {
-    toast("The interlocking test needs two parts or more. Select them, or select none to test every shown part.");
+    toast(t("The interlocking test needs two parts or more. Select them, or select none to test every shown part."));
     return;
   }
   const job = nextJob();
-  const label = "Interlocking test";
+  const label = t("Interlocking test");
   useAnalysis.setState({ busy: { job, label, fraction: 0, cancelling: false } });
   let answer: InterlockResult | null = null;
   try {
-    await runMeshOperation(label, `Could not finish the ${label.toLowerCase()}`, async () => {
+    await runMeshOperation(label, t("Could not finish the {label}", { label: mid(label) }), async () => {
       try {
         const reply = await runAnalysis(
           "interlock",

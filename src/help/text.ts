@@ -4,6 +4,7 @@
 // There is no HTML: anything else is shown as it is written.
 import { IS_MAC, toggleKey } from "../platform";
 import { shortcutById, shortcutText } from "../shortcuts";
+import { t } from "../texts";
 
 export type Inline = { kind: "text" | "bold" | "key"; text: string } | { kind: "link"; text: string; to: string };
 export type Block = { kind: "heading" | "paragraph"; inline: Inline[] } | { kind: "list"; ordered: boolean; items: Inline[][] };
@@ -25,7 +26,7 @@ function readInline(line: string): Inline[] {
     if (m[1] !== undefined) out.push({ kind: "bold", text: m[1] });
     else if (m[2] !== undefined) out.push({ kind: "link", text: m[2], to: m[3] });
     // A command the user left without a key says so.
-    else if (m[4] !== undefined) out.push({ kind: "key", text: shortcutText(m[4]) ?? "(no key set)" });
+    else if (m[4] !== undefined) out.push({ kind: "key", text: shortcutText(m[4]) ?? t("(no key set)") });
     else out.push({ kind: "key", text: toggleKey(IS_MAC) });
   }
   if (from < line.length) out.push({ kind: "text", text: line.slice(from) });

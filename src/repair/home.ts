@@ -33,6 +33,8 @@ import {
 import { useRepair } from "./store";
 import type { ActionId, RepairStatus } from "./types";
 import { nextJob } from "../jobs";
+import { t, tn } from "../texts";
+import { scriptName } from "./format";
 
 const DEFAULT_SCRIPT = "builtin.default";
 
@@ -50,25 +52,26 @@ export function withRepairSession(fn: () => void | Promise<void>): Promise<void>
 }
 
 function damageText(status: RepairStatus): string {
+  // As before the languages: "1 holes" too.
   const rows: [number, string][] = [
-    [status.borderEdges, "border edges"],
-    [status.holes, "holes"],
-    [status.invertedTriangles, "inverted triangles"],
-    [status.degenerateTriangles, "degenerate faces"],
-    [status.nonManifoldEdges, "non-manifold edges"],
+    [status.borderEdges, tn("{n} border edges", "{n} border edges", status.borderEdges)],
+    [status.holes, tn("{n} holes", "{n} holes", status.holes)],
+    [status.invertedTriangles, tn("{n} inverted triangles", "{n} inverted triangles", status.invertedTriangles)],
+    [status.degenerateTriangles, tn("{n} degenerate faces", "{n} degenerate faces", status.degenerateTriangles)],
+    [status.nonManifoldEdges, tn("{n} non-manifold edges", "{n} non-manifold edges", status.nonManifoldEdges)],
   ];
-  const problems = rows.filter(([n]) => n > 0).map(([n, label]) => `${n} ${label}`);
-  if (problems.length === 0 && status.closed && status.oriented) return "No damage warnings: mesh is closed and oriented.";
-  return problems.length > 0 ? `Damage warnings: ${problems.join(", ")}.` : "Damage warnings: mesh is open or not oriented.";
+  const problems = rows.filter(([n]) => n > 0).map(([, text]) => text);
+  if (problems.length === 0 && status.closed && status.oriented) return t("No damage warnings: mesh is closed and oriented.");
+  return problems.length > 0 ? t("Damage warnings: {problems}.", { problems: problems.join(", ") }) : t("Damage warnings: mesh is open or not oriented.");
 }
 
 function countText(status: RepairStatus): string {
   return [
-    `Border edges ${status.borderEdges}`,
-    `Holes ${status.holes}`,
-    `Inv. orientation ${status.invertedTriangles}`,
-    `Degenerate faces ${status.degenerateTriangles}`,
-    `Non-manifold edges ${status.nonManifoldEdges}`,
+    t("Border edges {n}", { n: status.borderEdges }),
+    t("Holes {n}", { n: status.holes }),
+    t("Inv. orientation {n}", { n: status.invertedTriangles }),
+    t("Degenerate faces {n}", { n: status.degenerateTriangles }),
+    t("Non-manifold edges {n}", { n: status.nonManifoldEdges }),
   ].join(", ");
 }
 
@@ -82,7 +85,7 @@ export function damageWarnings(): Promise<void> {
     useRepair.getState().setPanelTab("status");
     useRepair.getState().setHighlight({ holes: true, triangles: true, degenerate: true, errors: true });
     const status = await withStatus();
-    toast(status ? damageText(status) : "Damage warnings are not available yet.");
+    toast(status ? damageText(status) : t("Damage warnings are not available yet."));
   });
 }
 
@@ -91,7 +94,7 @@ export function problemCounts(): Promise<void> {
     useRepair.getState().setPanelTab("status");
     await refreshStatus();
     const status = useRepair.getState().session?.status;
-    toast(status ? countText(status) : "Problem counts are not available yet.");
+    toast(status ? countText(status) : t("Problem counts are not available yet."));
   });
 }
 
@@ -106,7 +109,7 @@ export function extractShellsByHand(): Promise<void> {
   return withRepairSession(() => {
     useRepair.getState().setSelectTool("shell");
     useRepair.getState().setPanelTab("shells");
-    toast("Click the shells to take out, then Extract parts › Selected shells to new part.");
+    toast(t("Click the shells to take out, then Extract parts › Selected shells to new part."));
   });
 }
 
@@ -123,8 +126,8 @@ export function findOverlaps(): Promise<void> {
 export function hideTriangles(): Promise<void> {
   return withRepairSession(() => {
     const result = hideSelectedTriangles();
-    if (result.kind === "hidden") toast(`Hidden ${result.count} triangles. Right-click › Show hidden triangles brings them back.`);
-    else if (result.kind === "shown") toast("All triangles shown.");
+    if (result.kind === "hidden") toast(t("Hidden {n} triangles. Right-click › Show hidden triangles brings them back.", { n: result.count }));
+    else if (result.kind === "shown") toast(t("All triangles shown."));
     else toast(SELECT_TRIANGLES_FIRST);
   });
 }
@@ -213,12 +216,12 @@ export async function batchRepair(): Promise<void> {
     toast(CLOSE_BOOLEAN_FIRST);
     return;
   }
-  if (browserOnly("Repair")) return;
-  await runMeshOperation("Repair", "Could not repair the parts.", async () => {
+  if (browserOnly(t("Repair"))) return;
+  await runMeshOperation(t("Repair"), t("Could not repair the parts."), async () => {
     if (!(await loadScripts())) return;
     const script = scriptById(DEFAULT_SCRIPT);
     if (!script) {
-      toast("Default repair could not be loaded.");
+      toast(t("Default repair could not be loaded."));
       return;
     }
     const store = useStore.getState();
@@ -226,7 +229,7 @@ export async function batchRepair(): Promise<void> {
     const targets = store.parts.filter((p) => !p.locked && (chosen.size === 0 || chosen.has(p.id)) && p.mesh.indices.length >= 3);
     if (targets.length === 0) {
       const lockedLeft = store.parts.some((p) => p.locked && (chosen.size === 0 || chosen.has(p.id)));
-      toast(lockedLeft ? "Locked parts were left as they are." : SELECT_PART_FIRST);
+      toast(lockedLeft ? t("Locked parts were left as they are.") : SELECT_PART_FIRST);
       return;
     }
     const replacements: Replacement[] = [];
@@ -235,7 +238,7 @@ export async function batchRepair(): Promise<void> {
       startColours(part.mesh, part);
       const run = await runRepair(part.mesh, script.actions, {
         job: nextJob(),
-        label: script.name,
+        label: scriptName(script),
         selection: new Uint32Array(0),
         withStatus: true,
         checkShape: true,
@@ -248,13 +251,13 @@ export async function batchRepair(): Promise<void> {
         const show = () => {
           const repaired = useStore.getState().parts.find((p) => p.mesh === run.mesh);
           if (!repaired) {
-            toast("That part no longer exists.");
+            toast(t("That part no longer exists."));
             return;
           }
           if (useRepair.getState().session?.partId !== repaired.id) enterRepair(repaired.id);
           if (useRepair.getState().session?.partId === repaired.id) togglePiece(0);
         };
-        toast(`"${part.name}": ${shape.summary[0]}`, "warn", run.changed && shape.loose.length > 0 ? { label: "Show piece", run: show } : undefined);
+        toast(`"${part.name}": ${shape.summary[0]}`, "warn", run.changed && shape.loose.length > 0 ? { label: t("Show piece"), run: show } : undefined);
       }
       if (!run.changed) {
         if (run.status) primeCheck(part.mesh, checkFromStatus(run.status));
@@ -283,9 +286,9 @@ export async function batchRepair(): Promise<void> {
     }
     const n = replacements.length;
     if (n > 0) {
-      useStore.getState().replaceParts(replacements, n === 1 ? `Repair ${replacements[0].add[0].name}` : `Repair ${n} parts`);
+      useStore.getState().replaceParts(replacements, n === 1 ? t("Repair {name}", { name: replacements[0].add[0].name }) : t("Repair {n} parts", { n }));
     }
-    toast(n === 0 ? "No parts were repaired." : n === 1 ? "Repaired 1 part." : `Repaired ${n} parts.`);
-    if (pictured > 0) toast(`The pictures of ${pictured === 1 ? "1 part" : `${pictured} parts`} became one colour per triangle. Undo brings them back.`, "warn");
+    toast(n === 0 ? t("No parts were repaired.") : n === 1 ? t("Repaired 1 part.") : t("Repaired {n} parts.", { n }));
+    if (pictured > 0) toast(tn("The pictures of {n} part became one colour per triangle. Undo brings them back.", "The pictures of {n} parts became one colour per triangle. Undo brings them back.", pictured), "warn");
   });
 }

@@ -19,6 +19,7 @@ import { InfoPanel } from "./InfoPanel";
 import { QuickActions } from "./QuickActions";
 import { Splitter, usePanelWidth, type PanelSize } from "./Splitter";
 import "./layout.css";
+import { msg, t } from "../texts";
 
 // The mode panels load when a mode first opens, so the app's start parses less code.
 const RepairPanel = lazy(() => import("../repair/panel/RepairPanel").then((m) => ({ default: m.RepairPanel })));
@@ -35,9 +36,9 @@ const HollowPanel = lazy(() => import("../hollow/HollowPanel").then((m) => ({ de
 export const RIGHT_PANEL_SIZE: PanelSize = { storageKey: "tricky3d.rightPanelWidth", min: 200, max: 480, initial: 280 };
 
 const SECTIONS: { id: PanelSection; title: string }[] = [
-  { id: "clip", title: "Clip planes" },
-  { id: "cuts", title: "Cuts" },
-  { id: "information", title: "Information" },
+  { id: "clip", title: msg("Clip planes") },
+  { id: "cuts", title: msg("Cuts") },
+  { id: "information", title: msg("Information") },
 ];
 
 /**
@@ -122,8 +123,8 @@ export function RightPanel() {
   useEffect(() => setFlash(null), [mode]);
 
   return (
-    <aside className="side-panel rpanel" style={{ width, minWidth: RIGHT_PANEL_SIZE.min }} aria-label="Inspector">
-      <Splitter edge="left" size={RIGHT_PANEL_SIZE} width={width} onResize={setWidth} label="Resize right panel" />
+    <aside className="side-panel rpanel" style={{ width, minWidth: RIGHT_PANEL_SIZE.min }} aria-label={t("Inspector")}>
+      <Splitter edge="left" size={RIGHT_PANEL_SIZE} width={width} onResize={setWidth} label={t("Resize right panel")} />
       <div className={`side-panel-content rpanel-content ${mode ? `is-${mode}` : "has-quick"}`}>
         {sections.map(({ id, title }) => (
           <section
@@ -142,7 +143,7 @@ export function RightPanel() {
                 onClick={() => setOpen((o) => ({ ...o, [id]: !o[id] }))}
               >
                 <ChevronRight size={14} className={`rpanel-chevron${open[id] ? " is-open" : ""}`} />
-                {title}
+                {t(title)}
               </button>
             </h2>
             {open[id] && (

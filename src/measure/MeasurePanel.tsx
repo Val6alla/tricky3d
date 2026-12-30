@@ -16,34 +16,35 @@ import { useMeasure, type MeasurePanelTab } from "./store";
 import { GROUP_LABELS, TOOLS, chosenItems, chosenOp, chosenText, describe, nextClickText, toolById, toolForGroup, type MeasureTool, type ToolGroup } from "./tools";
 import type { SnapMode } from "./types";
 import "./measure.css";
+import { msg, t } from "../texts";
 
 const TABS: { id: MeasurePanelTab; label: string }[] = [
-  { id: "measurements", label: "Measurements" },
-  { id: "tools", label: "Tools" },
-  { id: "options", label: "Options" },
+  { id: "measurements", label: msg("Measurements") },
+  { id: "tools", label: msg("Tools") },
+  { id: "options", label: msg("Options") },
 ];
 
 export function MeasurePanel() {
   const tab = useMeasure((s) => s.session?.panelTab ?? "measurements");
   return (
-    <section className="ms-panel" aria-label="Measure">
+    <section className="ms-panel" aria-label={t("Measure")}>
       <div className="ms-tabs" role="tablist">
-        {TABS.map((t) => (
-          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={`ms-tab${tab === t.id ? " is-selected" : ""}`} onClick={() => setPanelTab(t.id)}>
-            {t.label}
+        {TABS.map((entry) => (
+          <button key={entry.id} type="button" role="tab" aria-selected={tab === entry.id} className={`ms-tab${tab === entry.id ? " is-selected" : ""}`} onClick={() => setPanelTab(entry.id)}>
+            {t(entry.label)}
           </button>
         ))}
       </div>
       <div className="ms-body">{tab === "measurements" ? <MeasurementsTab /> : tab === "tools" ? <ToolsTab /> : <OptionsTab />}</div>
       <div className="ms-actions">
-        <button type="button" className="dlg-btn" title="Advanced measurement options are coming in a future version." onClick={() => toast("Advanced measurement options are coming in a future version.")}>
-          Advanced <span className="soon-pill">Soon</span>
+        <button type="button" className="dlg-btn" title={t("Advanced measurement options are coming in a future version.")} onClick={() => toast(t("Advanced measurement options are coming in a future version."))}>
+          {t("Advanced")} <span className="soon-pill">{t("Soon")}</span>
         </button>
-        <button type="button" className="dlg-btn" title="Delete every measurement (one undo step)." onClick={resetMeasurements}>
-          Reset
+        <button type="button" className="dlg-btn" title={t("Delete every measurement (one undo step).")} onClick={resetMeasurements}>
+          {t("Reset")}
         </button>
         <button type="button" className="dlg-btn" onClick={closeMeasure}>
-          Cancel
+          {t("Cancel")}
         </button>
       </div>
     </section>
@@ -62,13 +63,13 @@ function MeasurementsTab() {
     <>
       {tool && session && (
         <p className="ms-next" role="status">
-          {tool.label}: {nextClickText(tool, session.picks.length, session.points.length)}
+          {t(tool.label)}: {nextClickText(tool, session.picks.length, session.points.length)}
         </p>
       )}
       {list.length === 0 ? (
-        <p className="rpanel-muted">No measurements yet. Pick a tool in the Measurement tab and click on a part.</p>
+        <p className="rpanel-muted">{t("No measurements yet. Pick a tool in the Measurement tab and click on a part.")}</p>
       ) : (
-        <ul className="ms-list" aria-label="Measurements">
+        <ul className="ms-list" aria-label={t("Measurements")}>
           {list.map(({ part, measurement }, i) => {
             const entry = results[measurement.id];
             const label = toolById(measurement.tool)?.label ?? measurement.tool;
@@ -76,13 +77,13 @@ function MeasurementsTab() {
               <li key={measurement.id} className={`ms-item${selected === measurement.id ? " is-selected" : ""}`}>
                 <button type="button" className="ms-item-main" aria-pressed={selected === measurement.id} onClick={() => selectMeasurement(selected === measurement.id ? null : measurement.id)}>
                   <span className="ms-item-title">
-                    {i + 1}. {label}
+                    {i + 1}. {t(label)}
                   </span>
                   <span className="ms-item-part">{part.name}</span>
                   <span className="ms-item-value">{entry?.result ? valueText(measurement, entry.result) : (entry?.error ?? "…")}</span>
                   {selected === measurement.id && entry?.result && detailLines(entry.result).map((line) => <span key={line} className="ms-item-detail">{line}</span>)}
                 </button>
-                <button type="button" className="ms-delete" aria-label={`Delete measurement ${i + 1}`} title="Delete this measurement." onClick={() => deleteMeasurement(measurement.id)}>
+                <button type="button" className="ms-delete" aria-label={t("Delete measurement {number}", { number: i + 1 })} title={t("Delete this measurement.")} onClick={() => deleteMeasurement(measurement.id)}>
                   <X size={13} aria-hidden />
                 </button>
               </li>
@@ -114,24 +115,24 @@ function ToolsTab() {
 export function ToolsView({ tool, lastTools }: { tool: MeasureTool | undefined; lastTools: Partial<Record<ToolGroup, string>> }) {
   return (
     <>
-      <Box title="Tool selection">
-        <div className="ms-groups" role="toolbar" aria-label="Measurement tools">
+      <Box title={t("Tool selection")}>
+        <div className="ms-groups" role="toolbar" aria-label={t("Measurement tools")}>
           {GROUP_ORDER.map((group) => (
             <GroupButton key={group} group={group} active={tool?.group === group} last={lastTools[group]} />
           ))}
         </div>
       </Box>
-      <Box title="Chosen tools">
+      <Box title={t("Chosen tools")}>
         {tool && (
           <p className="ms-chosen" aria-label={chosenText(tool)}>
-            <span className="ms-chosen-op">{chosenOp(tool)}:</span>
+            <span className="ms-chosen-op">{t(chosenOp(tool))}:</span>
             <span className="ms-chosen-items">
               {chosenItems(tool).map((item, i) => {
                 const Icon = CHOSEN_ICONS[item.icon];
                 return (
                   <span key={i} className="ms-chosen-item">
                     <Icon size={16} strokeWidth={1.75} aria-hidden />
-                    {item.label}
+                    {t(item.label)}
                   </span>
                 );
               })}
@@ -139,11 +140,11 @@ export function ToolsView({ tool, lastTools }: { tool: MeasureTool | undefined; 
           </p>
         )}
       </Box>
-      <Box title="Description" grow>
+      <Box title={t("Description")} grow>
         {tool && (
           <div className="ms-text">
             {describe(tool).map((line, i) => (
-              <p key={i}>{line}</p>
+              <p key={i}>{t(line)}</p>
             ))}
           </div>
         )}
@@ -158,8 +159,8 @@ function GroupButton({ group, active, last }: { group: ToolGroup; active: boolea
   const dropdown = hasDropdown(group);
   const tool = toolForGroup(group, { [group]: last });
   const Icon = GROUP_ICONS[group];
-  const name = dropdown ? `${GROUP_LABELS[group]}: ${tool.label}` : GROUP_LABELS[group];
-  const listName = `${GROUP_LABELS[group]} tools`;
+  const name = dropdown ? `${t(GROUP_LABELS[group])}: ${t(tool.label)}` : t(GROUP_LABELS[group]);
+  const listName = t("{group} tools", { group: t(GROUP_LABELS[group]) });
   return (
     <div ref={wrap} className={`ms-group${active ? " is-active" : ""}${menuAt ? " is-open" : ""}`} tabIndex={-1}>
       <button
@@ -204,12 +205,12 @@ function Box({ title, grow, children }: { title: string; grow?: boolean; childre
 }
 
 const SNAPS: { id: SnapMode; label: string; hint: string; clip?: boolean }[] = [
-  { id: "auto", label: "Automatic", hint: "A corner when one is near the pointer, else a real edge when one is near, else the point clicked." },
-  { id: "free", label: "Free point", hint: "The point clicked on the surface, not snapped." },
-  { id: "edge", label: "Point on edge", hint: "The nearest point on the nearest real edge, where the surface folds." },
-  { id: "node", label: "Point on node", hint: "The nearest corner of the mesh." },
-  { id: "clip-line", label: "Point on clip line", hint: "Where a clip plane cuts the surface. Needs a clip plane.", clip: true },
-  { id: "clip-corner", label: "Point on clip line corner", hint: "Where a clip plane crosses a real edge. Needs a clip plane.", clip: true },
+  { id: "auto", label: msg("Automatic"), hint: msg("A corner when one is near the pointer, else a real edge when one is near, else the point clicked.") },
+  { id: "free", label: msg("Free point"), hint: msg("The point clicked on the surface, not snapped.") },
+  { id: "edge", label: msg("Point on edge"), hint: msg("The nearest point on the nearest real edge, where the surface folds.") },
+  { id: "node", label: msg("Point on node"), hint: msg("The nearest corner of the mesh.") },
+  { id: "clip-line", label: msg("Point on clip line"), hint: msg("Where a clip plane cuts the surface. Needs a clip plane."), clip: true },
+  { id: "clip-corner", label: msg("Point on clip line corner"), hint: msg("Where a clip plane crosses a real edge. Needs a clip plane."), clip: true },
 ];
 
 function OptionsTab() {
@@ -218,18 +219,18 @@ function OptionsTab() {
   const clipping = useClip((c) => anyEnabled(c));
   return (
     <>
-      <Fieldset title="Snapping">
+      <Fieldset title={t("Snapping")}>
         {SNAPS.map((s) => (
-          <label key={s.id} className="dlg-check" title={s.hint}>
+          <label key={s.id} className="dlg-check" title={t(s.hint)}>
             <input type="radio" name="ms-snap" checked={options.snap === s.id} disabled={s.clip && !clipping} onChange={() => set({ snap: s.id })} />
-            <span className="dlg-check-label">{s.label}</span>
+            <span className="dlg-check-label">{t(s.label)}</span>
           </label>
         ))}
       </Fieldset>
-      <Fieldset title="Distance measurement options">
+      <Fieldset title={t("Distance measurement options")}>
         <div className="ms-row">
           {(["X", "Y", "Z"] as const).map((axis, k) => (
-            <label key={axis} className="dlg-check" title={`Show the distance along ${axis} on the next measurement's label.`}>
+            <label key={axis} className="dlg-check" title={t("Show the distance along {axis} on the next measurement's label.", { axis })}>
               <input
                 type="checkbox"
                 checked={options.axes[k]}
@@ -240,25 +241,25 @@ function OptionsTab() {
           ))}
         </div>
       </Fieldset>
-      <Fieldset title="Radius measurement options">
+      <Fieldset title={t("Radius measurement options")}>
         <div className="ms-row">
           <label className="dlg-check">
             <input type="radio" name="ms-radius" checked={!options.diameter} onChange={() => set({ diameter: false })} />
-            <span className="dlg-check-label">Radius</span>
+            <span className="dlg-check-label">{t("Radius")}</span>
           </label>
           <label className="dlg-check">
             <input type="radio" name="ms-radius" checked={options.diameter} onChange={() => set({ diameter: true })} />
-            <span className="dlg-check-label">Diameter</span>
+            <span className="dlg-check-label">{t("Diameter")}</span>
           </label>
         </div>
       </Fieldset>
-      <Fieldset title="Display options">
-        <Percent label="Marker size" value={options.markerSize} onChange={(markerSize) => set({ markerSize })} />
+      <Fieldset title={t("Display options")}>
+        <Percent label={t("Marker size")} value={options.markerSize} onChange={(markerSize) => set({ markerSize })} />
         <label className="dlg-check">
           <input type="checkbox" checked={options.scaleArrows} onChange={(e) => set({ scaleArrows: e.target.checked })} />
-          <span className="dlg-check-label">Scale arrows when zooming</span>
+          <span className="dlg-check-label">{t("Scale arrows when zooming")}</span>
         </label>
-        <Percent label="Arrow size" value={options.arrowSize} onChange={(arrowSize) => set({ arrowSize })} />
+        <Percent label={t("Arrow size")} value={options.arrowSize} onChange={(arrowSize) => set({ arrowSize })} />
       </Fieldset>
     </>
   );

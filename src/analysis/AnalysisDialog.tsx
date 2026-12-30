@@ -24,6 +24,7 @@ import {
   type WallColors,
   type WallSettings,
 } from "./types";
+import { msg, t } from "../texts";
 
 const SETTINGS_KEY = "tricky3d.analysisSettings.";
 
@@ -142,9 +143,9 @@ export function AnalysisDialog({ kind, partId, otherId, onClose }: { kind: Analy
 }
 
 const WALL_COLORS: { value: WallColors; label: string }[] = [
-  { value: "red-green", label: "Red and green" },
-  { value: "red-green-gradient", label: "Red to green gradient" },
-  { value: "blue-yellow-gradient", label: "Blue to yellow gradient" },
+  { value: "red-green", label: msg("Red and green") },
+  { value: "red-green-gradient", label: msg("Red to green gradient") },
+  { value: "blue-yellow-gradient", label: msg("Blue to yellow gradient") },
 ];
 
 function WallDialog({ partId, onClose }: { partId: string; onClose(): void }) {
@@ -158,63 +159,63 @@ function WallDialog({ partId, onClose }: { partId: string; onClose(): void }) {
     void runPartAnalysis("wall", partId, s);
   }
   return (
-    <Dialog title={KIND_LABELS.wall} onClose={onClose} onOk={run} okDisabled={bad} className="dlg-analysis">
+    <Dialog title={t(KIND_LABELS.wall)} onClose={onClose} onOk={run} okDisabled={bad} className="dlg-analysis">
       <Presets kind="wall" values={s} defaults={DEFAULT_WALL} onLoad={edit} />
-      <Box title="Wall thickness analysis">
-        <SliderNumber label="Wall thickness threshold" value={s.threshold} min={0} max={1000} sliderMax={5} step={0.05} unit="mm" onChange={(v) => edit({ threshold: v })} />
+      <Box title={t("Wall thickness analysis")}>
+        <SliderNumber label={t("Wall thickness threshold")} value={s.threshold} min={0} max={1000} sliderMax={5} step={0.05} unit="mm" onChange={(v) => edit({ threshold: v })} />
       </Box>
-      <Box title="Acceptance test">
-        <SliderNumber label="Thinner surface allowed" value={s.acceptance} min={0} max={100} sliderMax={20} step={0.5} unit="%" onChange={(v) => edit({ acceptance: v })} />
-        <p className="dlg-note">The test fails when more than this share of the surface of the part is thinner than the threshold.</p>
+      <Box title={t("Acceptance test")}>
+        <SliderNumber label={t("Thinner surface allowed")} value={s.acceptance} min={0} max={100} sliderMax={20} step={0.5} unit="%" onChange={(v) => edit({ acceptance: v })} />
+        <p className="dlg-note">{t("The test fails when more than this share of the surface of the part is thinner than the threshold.")}</p>
       </Box>
-      <Box title="Colours">
+      <Box title={t("Colours")}>
         <div className="an-slider-row an-select-row">
           <label className="dlg-label" htmlFor={colorsId}>
-            Result colours
+            {t("Result colours")}
           </label>
           <select id={colorsId} className="dlg-input dlg-select" value={s.colors} onChange={(e) => edit({ colors: e.target.value as WallColors })}>
             {WALL_COLORS.map((c) => (
               <option key={c.value} value={c.value}>
-                {c.label}
+                {t(c.label)}
               </option>
             ))}
           </select>
         </div>
       </Box>
-      <Box title="Fast mode">
+      <Box title={t("Fast mode")}>
         <label className="dlg-check">
           <input type="checkbox" checked={s.stopEarly} onChange={(e) => edit({ stopEarly: e.target.checked })} />
           <span>
-            <span className="dlg-check-label">Stop as soon as the test fails</span>
-            <span className="dlg-help">A quick yes or no for big parts. The colours and numbers are then incomplete.</span>
+            <span className="dlg-check-label">{t("Stop as soon as the test fails")}</span>
+            <span className="dlg-help">{t("A quick yes or no for big parts. The colours and numbers are then incomplete.")}</span>
           </span>
         </label>
         <label className="dlg-check">
           <input type="checkbox" checked={s.simple} onChange={(e) => edit({ simple: e.target.checked })} />
           <span>
-            <span className="dlg-check-label">Simple mode</span>
-            <span className="dlg-help">Stop at the first wall thinner than the threshold. Quickest, and the results are incomplete.</span>
+            <span className="dlg-check-label">{t("Simple mode")}</span>
+            <span className="dlg-help">{t("Stop at the first wall thinner than the threshold. Quickest, and the results are incomplete.")}</span>
           </span>
         </label>
       </Box>
-      <Box title="When closing">
+      <Box title={t("When closing")}>
         <label className="dlg-check">
           <input type="checkbox" checked={s.colouredPart} onChange={(e) => edit({ colouredPart: e.target.checked })} />
           <span>
-            <span className="dlg-check-label">Make a coloured part from the results when closing</span>
-            <span className="dlg-help">Closing the analysis adds a copy of the part painted with its colours.</span>
+            <span className="dlg-check-label">{t("Make a coloured part from the results when closing")}</span>
+            <span className="dlg-help">{t("Closing the analysis adds a copy of the part painted with its colours.")}</span>
           </span>
         </label>
       </Box>
-      {bad && <p className="dlg-error">The threshold must be more than 0 mm.</p>}
+      {bad && <p className="dlg-error">{t("The threshold must be more than 0 mm.")}</p>}
     </Dialog>
   );
 }
 
 const DIRECTIONS: { value: CompareDirection; label: string }[] = [
-  { value: "both", label: "Both ways" },
-  { value: "reference-to-comparison", label: "Reference → comparison" },
-  { value: "comparison-to-reference", label: "Comparison → reference" },
+  { value: "both", label: msg("Both ways") },
+  { value: "reference-to-comparison", label: msg("Reference → comparison") },
+  { value: "comparison-to-reference", label: msg("Comparison → reference") },
 ];
 
 const COMPARE_OPTIONS: { direction: CompareDirection; align: boolean } = { direction: "both", align: false };
@@ -242,22 +243,22 @@ function CompareDialog({ partId, otherId, onClose }: { partId: string; otherId?:
     void runPartAnalysis("compare", reference, settings);
   }
   return (
-    <Dialog title="Compare meshes" onClose={onClose} onOk={run} okDisabled={!comparisonPart || !referencePart} className="dlg-analysis">
+    <Dialog title={t("Compare meshes")} onClose={onClose} onOk={run} okDisabled={!comparisonPart || !referencePart} className="dlg-analysis">
       <Presets kind="compare" values={options} defaults={COMPARE_OPTIONS} onLoad={(v) => setOptions((o) => ({ ...o, ...v }))} />
-      <Box title="Meshes">
+      <Box title={t("Meshes")}>
         <div className="an-slider-row an-select-row">
-          <span className="dlg-label">Reference</span>
+          <span className="dlg-label">{t("Reference")}</span>
           <span className="an-tile" title={referencePart?.name}>
             {referencePart?.name ?? "—"}
           </span>
         </div>
         <div className="an-slider-row an-select-row">
           <label className="dlg-label" htmlFor={listId}>
-            Comparison
+            {t("Comparison")}
           </label>
           <select id={listId} className="dlg-input dlg-select" value={comparisonPart ? comparison : ""} onChange={(e) => setComparison(e.target.value)}>
             <option value="" disabled>
-              Pick a part
+              {t("Pick a part")}
             </option>
             {parts
               .filter((p) => p.id !== reference)
@@ -277,13 +278,13 @@ function CompareDialog({ partId, otherId, onClose }: { partId: string; otherId?:
             setComparison(reference);
           }}
         >
-          Switch reference and comparison
+          {t("Switch reference and comparison")}
         </button>
       </Box>
-      <Box title="Options">
+      <Box title={t("Options")}>
         <div className="an-slider-row an-select-row">
           <label className="dlg-label" htmlFor={directionId}>
-            Comparison direction
+            {t("Comparison direction")}
           </label>
           <select
             id={directionId}
@@ -293,7 +294,7 @@ function CompareDialog({ partId, otherId, onClose }: { partId: string; otherId?:
           >
             {DIRECTIONS.map((d) => (
               <option key={d.value} value={d.value}>
-                {d.label}
+                {t(d.label)}
               </option>
             ))}
           </select>
@@ -301,11 +302,11 @@ function CompareDialog({ partId, otherId, onClose }: { partId: string; otherId?:
         <label className="dlg-check">
           <input type="checkbox" checked={options.align} onChange={(e) => setOptions({ ...options, align: e.target.checked })} />
           <span>
-            <span className="dlg-check-label">Align the meshes first</span>
-            <span className="dlg-help">Fit the comparison onto the reference as well as it goes before measuring. Neither part moves.</span>
+            <span className="dlg-check-label">{t("Align the meshes first")}</span>
+            <span className="dlg-help">{t("Fit the comparison onto the reference as well as it goes before measuring. Neither part moves.")}</span>
           </span>
         </label>
-        <p className="dlg-note">Copies of the parts are made finer for the comparison; the parts themselves do not change.</p>
+        <p className="dlg-note">{t("Copies of the parts are made finer for the comparison; the parts themselves do not change.")}</p>
       </Box>
     </Dialog>
   );
@@ -321,20 +322,20 @@ function SkinDialog({ partId, onClose }: { partId: string; onClose(): void }) {
     void runPartAnalysis("skin", partId, s);
   }
   return (
-    <Dialog title={KIND_LABELS.skin} onClose={onClose} onOk={run} okDisabled={nothing} className="dlg-analysis">
+    <Dialog title={t(KIND_LABELS.skin)} onClose={onClose} onOk={run} okDisabled={nothing} className="dlg-analysis">
       <Presets kind="skin" values={s} defaults={DEFAULT_SKIN} onLoad={edit} />
-      <Box title="Angles">
+      <Box title={t("Angles")}>
         <label className="dlg-check">
           <input type="checkbox" checked={s.upskins} onChange={(e) => edit({ upskins: e.target.checked })} />
-          <span className="dlg-check-label">Upskins</span>
+          <span className="dlg-check-label">{t("Upskins")}</span>
         </label>
-        <SliderNumber label="Upskins up to" value={s.upAngle} min={0} max={MAX_SKIN_ANGLE} step={0.1} unit="°" disabled={!s.upskins} onChange={(v) => edit({ upAngle: v })} />
+        <SliderNumber label={t("Upskins up to")} value={s.upAngle} min={0} max={MAX_SKIN_ANGLE} step={0.1} unit="°" disabled={!s.upskins} onChange={(v) => edit({ upAngle: v })} />
         <label className="dlg-check">
           <input type="checkbox" checked={s.downskins} onChange={(e) => edit({ downskins: e.target.checked })} />
-          <span className="dlg-check-label">Downskins</span>
+          <span className="dlg-check-label">{t("Downskins")}</span>
         </label>
         <SliderNumber
-          label="Downskins up to"
+          label={t("Downskins up to")}
           value={s.downAngle}
           min={0}
           max={MAX_SKIN_ANGLE}
@@ -343,11 +344,11 @@ function SkinDialog({ partId, onClose }: { partId: string; onClose(): void }) {
           disabled={!s.downskins}
           onChange={(v) => edit({ downAngle: v })}
         />
-        <p className="dlg-note">A triangle counts when its surface is tilted against the platform by at most this angle: 0° is flat.</p>
+        <p className="dlg-note">{t("A triangle counts when its surface is tilted against the platform by at most this angle: 0° is flat.")}</p>
       </Box>
-      <Box title="Parameters">
+      <Box title={t("Parameters")}>
         <SliderNumber
-          label="Minimum component size"
+          label={t("Minimum component size")}
           value={Number((s.minComponent / 100).toFixed(4))}
           min={0}
           max={1e6}
@@ -359,12 +360,12 @@ function SkinDialog({ partId, onClose }: { partId: string; onClose(): void }) {
         <label className="dlg-check">
           <input type="checkbox" checked={s.filterSmall} onChange={(e) => edit({ filterSmall: e.target.checked })} />
           <span>
-            <span className="dlg-check-label">Filter small triangles</span>
-            <span className="dlg-help">Small areas at safe angles that a skin surrounds count as that skin.</span>
+            <span className="dlg-check-label">{t("Filter small triangles")}</span>
+            <span className="dlg-help">{t("Small areas at safe angles that a skin surrounds count as that skin.")}</span>
           </span>
         </label>
       </Box>
-      {nothing && <p className="dlg-error">Pick upskins, downskins or both.</p>}
+      {nothing && <p className="dlg-error">{t("Pick upskins, downskins or both.")}</p>}
     </Dialog>
   );
 }
@@ -377,13 +378,12 @@ function SupportDialog({ partId, onClose }: { partId: string; onClose(): void })
     void runPartAnalysis("support", partId, s);
   }
   return (
-    <Dialog title={KIND_LABELS.support} onClose={onClose} onOk={run} className="dlg-analysis">
+    <Dialog title={t(KIND_LABELS.support)} onClose={onClose} onOk={run} className="dlg-analysis">
       <Presets kind="support" values={s} defaults={DEFAULT_SUPPORT} onLoad={(v) => setS((old) => ({ ...old, ...v }))} />
-      <Box title="Support definition">
-        <SliderNumber label="Threshold angle" value={s.angle} min={0} max={90} step={0.5} unit="°" onChange={(angle) => setS({ angle })} />
+      <Box title={t("Support definition")}>
+        <SliderNumber label={t("Threshold angle")} value={s.angle} min={0} max={90} step={0.5} unit="°" onChange={(angle) => setS({ angle })} />
         <p className="dlg-note">
-          Surfaces facing down and tilted against the platform by at most this angle need support. The result is an estimate: solid
-          blocks from those surfaces straight down to the platform.
+          {t("Surfaces facing down and tilted against the platform by at most this angle need support. The result is an estimate: solid blocks from those surfaces straight down to the platform.")}
         </p>
       </Box>
     </Dialog>
@@ -399,11 +399,11 @@ function RemovabilityDialog({ partId, onClose }: { partId: string; onClose(): vo
     void runPartAnalysis("removability", partId, s);
   }
   return (
-    <Dialog title={KIND_LABELS.removability} onClose={onClose} onOk={run} okLabel="Start" className="dlg-analysis">
+    <Dialog title={t(KIND_LABELS.removability)} onClose={onClose} onOk={run} okLabel={t("Start")} className="dlg-analysis">
       <Presets kind="removability" values={s} defaults={DEFAULT_REMOVABILITY} onLoad={(v) => setS((old) => ({ ...old, ...v }))} />
-      <Box title="Settings">
+      <Box title={t("Settings")}>
         <SliderNumber
-          label="Minimum distance between items"
+          label={t("Minimum distance between items")}
           value={s.minDistance}
           min={0}
           max={100}
@@ -413,8 +413,7 @@ function RemovabilityDialog({ partId, onClose }: { partId: string; onClose(): vo
           onChange={(minDistance) => setS({ minDistance })}
         />
         <p className="dlg-note">
-          Each body of the part is lifted straight up alone. It counts as trapped when it would hit another body, or pass closer to one
-          than this distance. At 0 only a hit counts.
+          {t("Each body of the part is lifted straight up alone. It counts as trapped when it would hit another body, or pass closer to one than this distance. At 0 only a hit counts.")}
         </p>
       </Box>
     </Dialog>

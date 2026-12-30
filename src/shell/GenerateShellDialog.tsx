@@ -13,6 +13,7 @@ import { checkFields, estimateParts, estimateText, heavyWarning, kindChoice, KIN
 import "./shell.css";
 import type { ShellEstimate, ShellKind, ShellProgress } from "./types";
 import { nextJob } from "../jobs";
+import { t } from "../texts";
 
 type Phase =
   | { kind: "form" }
@@ -59,12 +60,12 @@ export function GenerateShellDialog({ onClose }: { onClose(): void }) {
           setPhase({ kind: "warnings", made: outcome.made, warnings: outcome.warnings });
         } else {
           onClose();
-          toast(outcome.made === 1 ? "Made 1 new part." : `Made ${outcome.made} new parts.`);
+          toast(outcome.made === 1 ? t("Made 1 new part.") : t("Made {n} new parts.", { n: outcome.made }));
         }
         break;
       case "cancelled":
         onClose();
-        toast("Generate shell was cancelled. Nothing changed.");
+        toast(t("Generate shell was cancelled. Nothing changed."));
         break;
       case "refused":
         setPhase({ kind: "refused", parts: outcome.parts });
@@ -87,35 +88,35 @@ export function GenerateShellDialog({ onClose }: { onClose(): void }) {
       return <ShellForm fields={fields} setFields={setFields} targets={targets.length} onRun={() => void run()} onClose={onClose} />;
     case "running":
       return (
-        <Dialog title="Generate shell" onClose={cancel} closeLabel={phase.cancelling ? "Cancelling…" : "Cancel"} closeDisabled={phase.cancelling}>
+        <Dialog title={t("Generate shell")} onClose={cancel} closeLabel={phase.cancelling ? t("Cancelling…") : t("Cancel")} closeDisabled={phase.cancelling}>
           <Running progress={phase.progress} />
         </Dialog>
       );
     case "refused":
       return (
         <Dialog
-          title="Generate shell"
+          title={t("Generate shell")}
           onClose={onClose}
           onOk={() => {
             onClose();
             repairRefused(phase.parts.map((p) => p.id));
           }}
-          okLabel={phase.parts.length === 1 ? "Repair part" : "Repair a part"}
-          secondary={{ label: "Close", onClick: onClose }}
+          okLabel={phase.parts.length === 1 ? t("Repair part") : t("Repair a part")}
+          secondary={{ label: t("Close"), onClick: onClose }}
         >
           {phase.parts.map((p) => (
             <p key={p.id} className="dlg-text">
               {p.text}
             </p>
           ))}
-          <p className="dlg-text">Generate shell needs a closed part whose triangles all face the same way. Repair can make it so; nothing was changed.</p>
+          <p className="dlg-text">{t("Generate shell needs a closed part whose triangles all face the same way. Repair can make it so; nothing was changed.")}</p>
         </Dialog>
       );
     case "warnings":
       return <ShellWarnings made={phase.made} warnings={phase.warnings} onClose={onClose} />;
     case "failed":
       return (
-        <Dialog title="Generate shell" onClose={onClose}>
+        <Dialog title={t("Generate shell")} onClose={onClose}>
           <p className="dlg-error" role="alert">
             {phase.message}
           </p>
@@ -130,8 +131,8 @@ export function GenerateShellDialog({ onClose }: { onClose(): void }) {
  */
 export function ShellWarnings({ made, warnings, onClose }: { made: number; warnings: string[]; onClose(): void }) {
   return (
-    <Dialog title="Generate shell" onClose={onClose}>
-      {made > 0 && <p className="dlg-text">{made === 1 ? "Made 1 new part." : `Made ${made} new parts.`}</p>}
+    <Dialog title={t("Generate shell")} onClose={onClose}>
+      {made > 0 && <p className="dlg-text">{made === 1 ? t("Made 1 new part.") : t("Made {n} new parts.", { n: made })}</p>}
       <ul className="shell-warnings" role="alert">
         {warnings.map((w, i) => (
           <li key={i}>{w}</li>
@@ -143,8 +144,8 @@ export function ShellWarnings({ made, warnings, onClose }: { made: number; warni
 
 function Running({ progress }: { progress: ShellProgress | null }) {
   const percent = Math.round(Math.min(1, Math.max(0, progress?.fraction ?? 0)) * 100);
-  const step = progress?.stage ?? "Starting";
-  const where = progress && progress.parts > 1 ? `Part ${progress.part + 1} of ${progress.parts}: ` : "";
+  const step = progress?.stage ?? t("Starting");
+  const where = progress && progress.parts > 1 ? t("Part {part} of {parts}: ", { part: progress.part + 1, parts: progress.parts }) : "";
   return (
     <div className="shell-running" role="status">
       <p className="dlg-text">
@@ -154,7 +155,7 @@ function Running({ progress }: { progress: ShellProgress | null }) {
       <div className="shell-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
         <div className="shell-progress-fill" style={{ width: `${percent}%` }} />
       </div>
-      <p className="dlg-note">Cancel stops it at once and leaves the project as it was.</p>
+      <p className="dlg-note">{t("Cancel stops it at once and leaves the project as it was.")}</p>
     </div>
   );
 }
@@ -202,22 +203,22 @@ export function ShellForm({ fields, setFields, targets, onRun, onClose }: ShellF
 
   const refused = estimate?.refused ?? null;
   const warning = estimate && !refused ? heavyWarning(estimate) : null;
-  const noTargets = targets === 0 ? "Select a shown, unlocked part first." : null;
+  const noTargets = targets === 0 ? t("Select a shown, unlocked part first.") : null;
   const problem = check.problem ?? refused ?? noTargets;
   const describe = (field: "thickness" | "accuracy") => (check.bad === field ? problemId : undefined);
 
   return (
     <Dialog
-      title="Generate shell"
+      title={t("Generate shell")}
       onClose={onClose}
       onOk={onRun}
-      okLabel={warning ? "Run anyway" : "OK"}
+      okLabel={warning ? t("Run anyway") : "OK"}
       okDisabled={!settings || refused !== null || targets === 0}
       className="dlg-shell"
     >
       <div className="tf-row">
         <label className="dlg-label" htmlFor={thicknessId}>
-          Shell thickness <span className="dlg-unit">mm</span>
+          {t("Shell thickness")} <span className="dlg-unit">mm</span>
         </label>
         <input
           id={thicknessId}
@@ -234,7 +235,7 @@ export function ShellForm({ fields, setFields, targets, onRun, onClose }: ShellF
       </div>
       <div className="tf-row">
         <label className="dlg-label" htmlFor={kindId}>
-          Shell type
+          {t("Shell type")}
         </label>
         <select
           id={kindId}
@@ -245,32 +246,32 @@ export function ShellForm({ fields, setFields, targets, onRun, onClose }: ShellF
         >
           {KINDS.map((k) => (
             <option key={k.value} value={k.value}>
-              {k.label}
+              {t(k.label)}
             </option>
           ))}
         </select>
       </div>
       <p id={kindHelpId} className="dlg-note shell-kind-help">
-        {kindChoice(fields.kind).help}
+        {t(kindChoice(fields.kind).help)}
       </p>
-      <section className="dlg-section" aria-label="Output">
-        <h3 className="dlg-section-title">Output</h3>
-        <div className="shell-outputs" role="radiogroup" aria-label="Output">
+      <section className="dlg-section" aria-label={t("Output")}>
+        <h3 className="dlg-section-title">{t("Output")}</h3>
+        <div className="shell-outputs" role="radiogroup" aria-label={t("Output")}>
           <label className="dlg-check">
             <input type="radio" name={outputName} checked readOnly />
-            <span className="dlg-check-label">Create part</span>
+            <span className="dlg-check-label">{t("Create part")}</span>
           </label>
-          <label className="dlg-check shell-soon" title="Create slice is coming in a future version.">
+          <label className="dlg-check shell-soon" title={t("Create slice is coming in a future version.")}>
             <input type="radio" name={outputName} disabled />
             <span className="dlg-check-label">
-              Create slice <span className="soon-pill">Soon</span>
+              {t("Create slice")} <span className="soon-pill">{t("Soon")}</span>
             </span>
           </label>
         </div>
         <div className="shell-part-options">
           <div className="tf-row">
             <label className="dlg-label" htmlFor={accuracyId}>
-              Accuracy <span className="dlg-unit">mm</span>
+              {t("Accuracy")} <span className="dlg-unit">mm</span>
             </label>
             <input
               id={accuracyId}
@@ -286,14 +287,14 @@ export function ShellForm({ fields, setFields, targets, onRun, onClose }: ShellF
             />
           </div>
           <p id={estimateId} className="dlg-note">
-            Smaller is finer and slower. {estimate && !refused ? estimateText(estimate) : ""}
+            {t("Smaller is finer and slower.")} {estimate && !refused ? estimateText(estimate) : ""}
           </p>
           <label className="dlg-check">
             <input type="checkbox" checked={fields.smooth} aria-describedby={smoothHelpId} onChange={(e) => edit({ smooth: e.target.checked })} />
             <span>
-              <span className="dlg-check-label">Smooth result</span>
+              <span className="dlg-check-label">{t("Smooth result")}</span>
               <span id={smoothHelpId} className="dlg-help">
-                Round off the new surface's corners for an even mesh.
+                {t("Round off the new surface's corners for an even mesh.")}
               </span>
             </span>
           </label>
@@ -305,9 +306,9 @@ export function ShellForm({ fields, setFields, targets, onRun, onClose }: ShellF
               onChange={(e) => edit({ removeOriginal: e.target.checked })}
             />
             <span>
-              <span className="dlg-check-label">Remove original part</span>
+              <span className="dlg-check-label">{t("Remove original part")}</span>
               <span id={removeHelpId} className="dlg-help">
-                The new part takes the original's place in the tree.
+                {t("The new part takes the original's place in the tree.")}
               </span>
             </span>
           </label>

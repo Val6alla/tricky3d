@@ -4,6 +4,7 @@
 import type { MeshStats } from "./io/ipc";
 import { partBounds, unionBounds } from "./mesh";
 import type { MeshData, Part } from "./store";
+import { msg, t, tn } from "./texts";
 
 /** Stats for a mesh: undefined while they load, null when they are unavailable (plain browser, failed). */
 export type StatsLookup = (mesh: MeshData) => MeshStats | null | undefined;
@@ -23,7 +24,7 @@ export interface InfoResult {
   pendingArea: Part[];
 }
 
-export const NOT_CLOSED = "mesh not closed";
+export const NOT_CLOSED = msg("mesh not closed");
 
 /** Relative tolerance for treating a matrix as rotation × uniform scale (see similarityScale2). */
 const SIMILARITY_TOL = 1e-7;
@@ -231,10 +232,10 @@ const value = (label: string, text: string): InfoRow => ({ label, text, status: 
 const none = (label: string, warning?: string): InfoRow => ({ label, text: "—", status: "none", warning });
 const loading = (label: string): InfoRow => ({ label, text: "…", status: "loading" });
 
-const DIM_LABELS = ["Length (mm)", "Width (mm)", "Height (mm)"] as const;
-const VOLUME = "Volume (cm³)";
-const AREA = "Area (cm²)";
-const COUNT_LABELS = ["Triangles", "Shells", "Open edges"] as const;
+const DIM_LABELS = [msg("Length (mm)"), msg("Width (mm)"), msg("Height (mm)")] as const;
+const VOLUME = msg("Volume (cm³)");
+const AREA = msg("Area (cm²)");
+const COUNT_LABELS = [msg("Triangles"), msg("Shells"), msg("Open edges")] as const;
 
 /**
  * The panel rows for `parts` (the selection, or all visible parts). Dimensions come from the
@@ -301,13 +302,13 @@ export function infoRows(parts: readonly Part[], statsOf: StatsLookup, syncBudge
   // mm³ → cm³ and mm² → cm².
   rows.push(openEdges > 0 ? none(VOLUME, NOT_CLOSED) : value(VOLUME, fixed3.format(volume / 1000)));
   rows.push(areaPending ? loading(AREA) : value(AREA, fixed3.format(area / 100)));
-  rows.push(value("Triangles", formatCount(triangles)));
-  rows.push(value("Shells", formatCount(shells)));
-  rows.push(value("Open edges", formatCount(openEdges)));
+  rows.push(value(t("Triangles"), formatCount(triangles)));
+  rows.push(value(t("Shells"), formatCount(shells)));
+  rows.push(value(t("Open edges"), formatCount(openEdges)));
   return { rows, pendingArea };
 }
 
 /** "2 of 5 parts selected". */
 export function selectionText(selected: number, total: number): string {
-  return `${formatCount(selected)} of ${formatCount(total)} ${total === 1 ? "part" : "parts"} selected`;
+  return tn("{selected} of {n} part selected", "{selected} of {n} parts selected", total, { selected: formatCount(selected), n: formatCount(total) });
 }

@@ -34,7 +34,7 @@ import {
   WAIT_MESSAGE,
   type OpWords,
 } from "../ops/meshOps";
-import { badgeText, cachedCheck, checkFromStatus, primeCheck } from "../repair/badges";
+import { damageCounts, damageText, cachedCheck, checkFromStatus, primeCheck } from "../repair/badges";
 import { cm3 } from "../repair/format";
 import { CANCELLED, cancelRepair, checkMeshes, runRepair } from "../repair/ipc";
 import { loadScripts, scriptById } from "../repair/scripts";
@@ -46,17 +46,18 @@ import { viewport } from "../viewport/api";
 import { useBoolean, type BooleanBusy, type BooleanList, type BooleanResult, type BooleanSession, type InputSnapshot, type LogKind } from "./store";
 import { CLOSE_LABEL_FIRST, isLabelOpen } from "../label/session";
 import { nextJob } from "../jobs";
+import { mid, msg, t, tn } from "../texts";
 
 // ---------------------------------------------------------------------------------------------
 // Words and checks (pure)
 
 /** Main-document commands that would change the parts in the lists refuse with this while the mode is open. */
-export const CLOSE_BOOLEAN_FIRST = "Close Boolean operations first.";
-export const BOOLEAN_WORDS: OpWords = { verb: "combine", past: "combined" };
-export const CHECK_SUCCESSFUL = "Check successful: every part is closed and oriented.";
-export const NO_RESULT = "Run Unify, Subtract or Intersect first.";
-export const REPAIR_FIRST_HINT = "Repair these parts first (Repair first runs Extended repair), then run the operation again.";
-export const DISCARD_QUESTION = "Discard the Boolean result?";
+export const CLOSE_BOOLEAN_FIRST = msg("Close Boolean operations first.");
+export const BOOLEAN_WORDS: OpWords = { verb: msg("combine", "to do"), past: msg("combined", "done") };
+export const CHECK_SUCCESSFUL = msg("Check successful: every part is closed and oriented.");
+export const NO_RESULT = msg("Run Unify, Subtract or Intersect first.");
+export const REPAIR_FIRST_HINT = msg("Repair these parts first (Repair first runs Extended repair), then run the operation again.");
+export const DISCARD_QUESTION = msg("Discard the Boolean result?");
 /** The id the result is drawn with: never a part id (those are "part-1", "part-2"…). */
 export const RESULT_ID = "boolean-result";
 /** The log keeps this many lines; older ones scroll away. */
@@ -64,15 +65,15 @@ export const LOG_LINES = 200;
 /** Extended repair, run by Repair first (src-tauri/src/repair/defaults.rs EXTENDED_ID). */
 export const EXTENDED_SCRIPT = "builtin.extended";
 
-export const OP_NAMES: Record<BooleanOp, string> = { union: "Unify", difference: "Subtract", intersection: "Intersect" };
+export const OP_NAMES: Record<BooleanOp, string> = { union: msg("Unify"), difference: msg("Subtract"), intersection: msg("Intersect") };
 /** What each one makes, for the new part's name and the log. */
-const RESULT_NAMES: Record<BooleanOp, string> = { union: "Union", difference: "Difference", intersection: "Intersection" };
+const RESULT_NAMES: Record<BooleanOp, string> = { union: msg("Union"), difference: msg("Difference"), intersection: msg("Intersection") };
 
 /** Why `op` cannot run on lists of these sizes, or null when it can. */
 export function opProblem(op: BooleanOp, main: number, tool: number): string | null {
-  if (op === "union") return main + tool >= 2 ? null : "Unify needs at least 2 parts in the lists.";
-  if (main === 0) return `${OP_NAMES[op]} needs at least one part in the green list.`;
-  if (tool === 0) return `${OP_NAMES[op]} needs at least one part in the red list. Move a part there with the arrow button.`;
+  if (op === "union") return main + tool >= 2 ? null : t("Unify needs at least 2 parts in the lists.");
+  if (main === 0) return t("{name} needs at least one part in the green list.", { name: t(OP_NAMES[op]) });
+  if (tool === 0) return t("{name} needs at least one part in the red list. Move a part there with the arrow button.", { name: t(OP_NAMES[op]) });
   return null;
 }
 
@@ -84,28 +85,28 @@ export function booleanName(op: BooleanOp, names: readonly string[]): string {
 
 /** The log line for a part that fails the check: "Bracket is not closed: 4 holes." */
 export function checkProblem(name: string, check: RepairCheck): string {
-  const what = [!check.closed && "not closed", !check.oriented && "not oriented"].filter(Boolean).join(" and ");
-  const detail = badgeText(check)?.replace(/^Needs repair: /, "") ?? "";
-  return detail && !detail.startsWith("the mesh is") ? `${name} is ${what}: ${detail}.` : `${name} is ${what}.`;
+  const what = damageText(check);
+  const detail = damageCounts(check);
+  return detail ? t("{name} is {what}: {detail}.", { name, what, detail }) : t("{name} is {what}.", { name, what });
 }
 
 /** The log line when the result is empty. */
 export function emptyMessage(op: BooleanOp): string {
-  if (op === "intersection") return "The result is empty: the green and red parts do not overlap.";
-  if (op === "difference") return "The result is empty: the red parts cover the green parts completely.";
-  return "The result is empty.";
+  if (op === "intersection") return t("The result is empty: the green and red parts do not overlap.");
+  if (op === "difference") return t("The result is empty: the red parts cover the green parts completely.");
+  return t("The result is empty.");
 }
 
 /** "Union ready: 12.000 cm³, 24 triangles, 1 shell. Click OK to add it as a part." */
 export function resultMessage(op: BooleanOp, measured: AnalyzedMesh): string {
   const { volume, triangles, shells } = measured.stats;
-  const tris = `${formatCount(triangles)} ${triangles === 1 ? "triangle" : "triangles"}`;
-  const shellText = `${formatCount(shells)} ${shells === 1 ? "shell" : "shells"}`;
-  return `${RESULT_NAMES[op]} ready: ${cm3(volume)} cm³, ${tris}, ${shellText}. Click OK to add it as a part.`;
+  const tris = tn("{n} triangle", "{n} triangles", triangles, { n: formatCount(triangles) });
+  const shellText = tn("{n} shell", "{n} shells", shells, { n: formatCount(shells) });
+  return t("{name} ready: {volume} cm³, {triangles}, {shells}. Click OK to add it as a part.", { name: t(RESULT_NAMES[op]), volume: cm3(volume), triangles: tris, shells: shellText });
 }
 
 export function noiseMessage(count: number, volume: number): string {
-  return `Removed ${formatCount(count)} noise ${count === 1 ? "shell" : "shells"} smaller than ${volume} cm³.`;
+  return tn("Removed {n} noise shell smaller than {volume} cm³.", "Removed {n} noise shells smaller than {volume} cm³.", count, { n: formatCount(count), volume });
 }
 
 /** The session with the selected part moved to the end of `to`; unchanged when it is already there or none is selected. */
@@ -201,7 +202,7 @@ function watchParts() {
     if (next.result && inputsChanged(next.result.inputs, s.parts)) {
       next = { ...next, result: null };
       setSession(next);
-      log("warn", "The parts changed, so the result was dropped. Run the operation again.");
+      log("warn", t("The parts changed, so the result was dropped. Run the operation again."));
       return;
     }
     if (next !== current) setSession(next);
@@ -231,18 +232,18 @@ export function openBooleanMode(): void {
     return;
   }
   const store = useStore.getState();
-  const t = scopeTargets(store, "selected");
-  const problem = targetProblem(t, BOOLEAN_WORDS, "selected", 2);
+  const item = scopeTargets(store, "selected");
+  const problem = targetProblem(item, BOOLEAN_WORDS, "selected", 2);
   if (problem) {
     toast(problem.message, problem.kind);
     return;
   }
-  const leftOut = leftOutMessage(t, "added to the lists");
+  const leftOut = leftOutMessage(item, msg("added to the lists", "done"));
   if (leftOut) toast(leftOut, "warn");
-  const main = t.parts.map((p) => p.id);
+  const main = item.parts.map((p) => p.id);
   setSession({ main, tool: [], selected: null, log: [], result: null });
   useBoolean.setState({ busy: null, tool: "select" });
-  log("info", `${formatCount(main.length)} parts in the green list. Move the parts to subtract or intersect with to the red list.`);
+  log("info", t("{n} parts in the green list. Move the parts to subtract or intersect with to the red list.", { n: formatCount(main.length) }));
   watchParts();
   tabBefore = ui.ribbonTab === "boolean" ? null : ui.ribbonTab;
   ui.closeContextMenu();
@@ -266,13 +267,13 @@ async function askDiscard(): Promise<boolean> {
   if (!isTauri()) return window.confirm(DISCARD_QUESTION);
   try {
     const answer = await message(DISCARD_QUESTION, {
-      title: "Close Boolean operations",
+      title: t("Close Boolean operations"),
       kind: "warning",
-      buttons: { ok: "Discard", cancel: "Cancel" },
+      buttons: { ok: t("Discard"), cancel: t("Cancel") },
     });
-    return answer === "Discard" || answer === "Ok";
+    return answer === t("Discard") || answer === "Ok";
   } catch (err) {
-    toast(errorMessage(err, "Could not ask about the result"), "error");
+    toast(errorMessage(err, t("Could not ask about the result")), "error");
     return false;
   }
 }
@@ -285,7 +286,7 @@ export async function closeBooleanMode(): Promise<boolean> {
   const current = session();
   if (!current) return true;
   if (state().busy) {
-    toast("Wait for the operation to finish, or cancel it.");
+    toast(t("Wait for the operation to finish, or cancel it."));
     return false;
   }
   if (current.result && !(await askDiscard())) return false;
@@ -313,7 +314,7 @@ export function acceptBoolean(): void {
   const parts = useStore.getState().parts;
   if (inputsChanged(result.inputs, parts)) {
     setSession({ ...current, result: null });
-    log("warn", "The parts changed, so the result was dropped. Run the operation again.");
+    log("warn", t("The parts changed, so the result was dropped. Run the operation again."));
     return;
   }
   const inputs = partsOf(result.inputs.map((i) => i.id), parts);
@@ -390,13 +391,13 @@ export function cancelBoolean(): void {
   const busy = state().busy;
   if (busy) {
     if (busy.cancelling) return;
-    useBoolean.setState({ busy: { ...busy, cancelling: true, step: "Cancelling" } });
+    useBoolean.setState({ busy: { ...busy, cancelling: true, step: t("Cancelling") } });
     stopRun(busy);
     return;
   }
   if (current.result) {
     setSession({ ...current, result: null });
-    log("info", "Result discarded.");
+    log("info", t("Result discarded."));
   }
 }
 
@@ -424,7 +425,7 @@ export async function runBoolean(op: BooleanOp): Promise<void> {
     toast(WAIT_MESSAGE);
     return;
   }
-  if (browserOnly("Boolean operations")) return;
+  if (browserOnly(t("Boolean operations"))) return;
   const problem = opProblem(op, current.main.length, current.tool.length);
   if (problem) {
     log("warn", problem);
@@ -438,7 +439,7 @@ export async function runBoolean(op: BooleanOp): Promise<void> {
   if (current.result) setSession({ ...current, result: null });
   const job = startBusy(name);
   try {
-    setStep(job, null, "Checking the parts");
+    setStep(job, null, t("Checking the parts"));
     const checks = await checksOf(inputs);
     if (!live(job)) return cancelled(job, name);
     const failing = inputs.flatMap((p, i) => (checks[i] && !(checks[i].closed && checks[i].oriented) ? [{ p, check: checks[i] }] : []));
@@ -455,7 +456,7 @@ export async function runBoolean(op: BooleanOp): Promise<void> {
     if (!live(job)) return cancelled(job, name);
     if (outcome.kind === "invalid") {
       for (const i of badIndices(outcome.indices, inputs.length)) {
-        log("error", `${inputs[i].name} is not a solid the Boolean can use (it may touch itself or have stray triangles).`, inputs[i].id);
+        log("error", t("{name} is not a solid the Boolean can use (it may touch itself or have stray triangles).", { name: inputs[i].name }), inputs[i].id);
       }
       log("info", REPAIR_FIRST_HINT);
       return;
@@ -467,10 +468,10 @@ export async function runBoolean(op: BooleanOp): Promise<void> {
     }
     let measured: AnalyzedMesh | null = null;
     if (settings.removeDegenerate) {
-      setStep(job, 0.85, "Removing degenerate faces");
+      setStep(job, 0.85, t("Removing degenerate faces"));
       const run = await runRepair(outcome.mesh, [degenerateStep(settings.degenerateTolerance)], {
         job,
-        label: "Remove degenerate faces",
+        label: t("Remove degenerate faces"),
         selection: new Uint32Array(0),
         withStatus: false,
       });
@@ -479,7 +480,7 @@ export async function runBoolean(op: BooleanOp): Promise<void> {
       if (run.changed && run.stats && run.edges) measured = { mesh: run.mesh, stats: run.stats, edges: run.edges };
       else if (run.changed) [measured] = await measure([run.mesh]);
     }
-    setStep(job, 0.95, "Measuring the result");
+    setStep(job, 0.95, t("Measuring the result"));
     if (!measured) [measured] = await measure([outcome.mesh]);
     if (!live(job)) return cancelled(job, name);
     const parts = useStore.getState().parts;
@@ -499,14 +500,14 @@ export async function runBoolean(op: BooleanOp): Promise<void> {
     if (shells) log("info", shells);
   } catch (err) {
     if (err === CANCELLED) cancelled(job, name);
-    else if (session()) log("error", errorMessage(err, `Could not compute the ${name.toLowerCase()}`));
+    else if (session()) log("error", errorMessage(err, t("Could not compute the {name}", { name: mid(t(name)) })));
   } finally {
     endBusy(job);
   }
 }
 
 function cancelled(job: number, name: string) {
-  if (session() && state().busy?.job === job) log("info", `${name} was cancelled. Nothing changed.`);
+  if (session() && state().busy?.job === job) log("info", t("{name} was cancelled. Nothing changed.", { name: t(name) }));
 }
 
 /**
@@ -521,19 +522,19 @@ export async function repairFirst(partId: string): Promise<void> {
     toast(WAIT_MESSAGE);
     return;
   }
-  if (browserOnly("Repair")) return;
+  if (browserOnly(t("Repair"))) return;
   const part = useStore.getState().parts.find((p) => p.id === partId);
   if (!part) {
-    log("warn", "That part no longer exists.");
+    log("warn", t("That part no longer exists."));
     return;
   }
-  const job = startBusy(`Repairing ${part.name}`);
+  const job = startBusy(t("Repairing {name}", { name: part.name }));
   try {
-    setStep(job, null, "Loading Extended repair");
+    setStep(job, null, t("Loading Extended repair"));
     const script = (await loadScripts()) ? scriptById(EXTENDED_SCRIPT) : undefined;
-    if (!live(job)) return cancelled(job, "Repair");
+    if (!live(job)) return cancelled(job, t("Repair"));
     if (!script) {
-      log("error", "Extended repair could not be loaded.");
+      log("error", t("Extended repair could not be loaded."));
       return;
     }
     const baked = bakeMesh(part.mesh, part.matrix);
@@ -544,23 +545,23 @@ export async function repairFirst(partId: string): Promise<void> {
       label: script.name,
       selection: new Uint32Array(0),
       withStatus: true,
-      onProgress: (p) => setStep(job, p.fraction, p.steps > 1 ? `${p.label} (${p.step + 1} of ${p.steps})` : p.label),
+      onProgress: (p) => setStep(job, p.fraction, p.steps > 1 ? t("{label} ({step} of {steps})", { label: t(p.label), step: p.step + 1, steps: p.steps }) : t(p.label)),
     });
-    if (!live(job)) return cancelled(job, "Repair");
+    if (!live(job)) return cancelled(job, t("Repair"));
     const now = useStore.getState().parts.find((p) => p.id === partId);
     if (!now || now.mesh !== part.mesh || now.matrix !== part.matrix) {
-      log("warn", `${part.name} changed while it was repaired, so the repair was dropped.`);
+      log("warn", t("{part} changed while it was repaired, so the repair was dropped.", { part: part.name }));
       return;
     }
     const check = run.status ? checkFromStatus(run.status) : null;
     if (run.changed) replaceRepaired(now, run.mesh, check);
     else if (check) primeCheck(now.mesh, check);
-    if (!check) log("info", `${part.name}: Extended repair finished.`);
-    else if (check.closed && check.oriented) log("ok", `${part.name} is closed and oriented now.`);
-    else log("warn", `${checkProblem(part.name, check)} Extended repair could not fix it. Close Boolean operations and repair it in repair mode.`);
+    if (!check) log("info", t("{part}: Extended repair finished.", { part: part.name }));
+    else if (check.closed && check.oriented) log("ok", t("{part} is closed and oriented now.", { part: part.name }));
+    else log("warn", t("{problem} Extended repair could not fix it. Close Boolean operations and repair it in repair mode.", { problem: checkProblem(part.name, check) }));
   } catch (err) {
-    if (err === CANCELLED) cancelled(job, "Repair");
-    else if (session()) log("error", errorMessage(err, `Could not repair ${part.name}`));
+    if (err === CANCELLED) cancelled(job, t("Repair"));
+    else if (session()) log("error", errorMessage(err, t("Could not repair {part}", { part: part.name })));
   } finally {
     endBusy(job);
   }
@@ -575,7 +576,7 @@ function replaceRepaired(part: Part, mesh: MeshData, check: RepairCheck | null) 
   const wasSelected = before?.selected === part.id;
   const { name, color, visible, transparent, locked, packing } = part;
   // The store subscription takes the old id out of the lists; the new one goes back where it was.
-  const [id] = useStore.getState().replaceParts([{ remove: [part.id], add: [{ name, mesh, color, visible, transparent, locked, packing, source: part.source }] }], "Repair");
+  const [id] = useStore.getState().replaceParts([{ remove: [part.id], add: [{ name, mesh, color, visible, transparent, locked, packing, source: part.source }] }], msg("Repair"));
   const now = session();
   if (!now || !list || id === undefined) return;
   const ids = [...now[list]];

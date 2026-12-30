@@ -2,10 +2,11 @@
 import { Dialog } from "../dialogs/Dialog";
 import { useStore } from "../store";
 import "./analysis.css";
+import { t } from "../texts";
 
 export function InterlockDialog({ rounds, trapped, onClose }: { rounds: string[][]; trapped: string[]; onClose(): void }) {
   const parts = useStore((s) => s.parts);
-  const name = (id: string) => parts.find((p) => p.id === id)?.name ?? "a deleted part";
+  const name = (id: string) => parts.find((p) => p.id === id)?.name ?? t("a deleted part");
   const tested = rounds.flat().length + trapped.length;
   const select = () => {
     useStore.getState().select(trapped.filter((id) => parts.some((p) => p.id === id)), "replace");
@@ -13,21 +14,21 @@ export function InterlockDialog({ rounds, trapped, onClose }: { rounds: string[]
   };
   return (
     <Dialog
-      title="Interlocking test"
+      title={t("Interlocking test")}
       onClose={onClose}
-      closeLabel="Close"
-      {...(trapped.length > 0 ? { onOk: select, okLabel: "Select them" } : {})}
+      closeLabel={t("Close")}
+      {...(trapped.length > 0 ? { onOk: select, okLabel: t("Select them") } : {})}
       className="dlg-analysis"
     >
       {trapped.length === 0 ? (
         <>
-          <p className={`an-verdict is-pass`}>No parts are interlocked</p>
-          <p className="dlg-note">All {tested} parts can be lifted out upwards, in this order (parts in one step together):</p>
+          <p className={`an-verdict is-pass`}>{t("No parts are interlocked")}</p>
+          <p className="dlg-note">{t("All {n} parts can be lifted out upwards, in this order (parts in one step together):", { n: tested })}</p>
         </>
       ) : (
         <>
-          <p className={`an-verdict is-fail`}>{trapped.length === 1 ? "1 part cannot be lifted out" : `${trapped.length} parts cannot be lifted out`}</p>
-          <p className="dlg-note">Lifted straight up, each of these would hit another part that is still there:</p>
+          <p className={`an-verdict is-fail`}>{trapped.length === 1 ? t("1 part cannot be lifted out") : t("{n} parts cannot be lifted out", { n: trapped.length })}</p>
+          <p className="dlg-note">{t("Lifted straight up, each of these would hit another part that is still there:")}</p>
           <ul className="an-pairs">
             {trapped.map((id) => (
               <li key={id}>
@@ -35,7 +36,7 @@ export function InterlockDialog({ rounds, trapped, onClose }: { rounds: string[]
               </li>
             ))}
           </ul>
-          {rounds.length > 0 && <p className="dlg-note">The others lift out in this order:</p>}
+          {rounds.length > 0 && <p className="dlg-note">{t("The others lift out in this order:")}</p>}
         </>
       )}
       {rounds.length > 0 && (

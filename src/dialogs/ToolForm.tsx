@@ -1,5 +1,6 @@
 import type { KeyboardEvent, ReactNode } from "react";
 import { useUi } from "../ui";
+import { t } from "../texts";
 
 interface ToolFormProps {
   onApply(): void;
@@ -11,7 +12,7 @@ interface ToolFormProps {
 }
 
 /** A tool's fields with Apply and Close under them. Apply leaves the panel open; Enter in a field applies too. */
-export function ToolForm({ onApply, applyLabel = "Apply", applyDisabled = false, extra, children }: ToolFormProps) {
+export function ToolForm({ onApply, applyLabel = t("Apply"), applyDisabled = false, extra, children }: ToolFormProps) {
   const close = () => useUi.getState().setPanelTool(null);
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (e.key === "Escape") {
@@ -31,7 +32,7 @@ export function ToolForm({ onApply, applyLabel = "Apply", applyDisabled = false,
         </button>
         {extra}
         <button type="button" className="dlg-btn" onClick={close}>
-          Close
+          {t("Close")}
         </button>
       </div>
     </div>

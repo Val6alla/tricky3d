@@ -4,12 +4,13 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { Dialog } from "../../dialogs/Dialog";
-import { actionCountText } from "../format";
+import { actionCountText, scriptName } from "../format";
 import { enabledSteps, loadScripts, moveScript, orderedScripts, scriptProblems } from "../scripts";
 import { runScript } from "../session";
 import { useRepair } from "../store";
 import type { Catalog, RepairScript } from "../types";
 import "./dialogs.css";
+import { t } from "../../texts";
 
 /** Whether the catalog and the user's scripts are in the repair store yet. */
 export type ScriptsState = "loading" | "ready" | "failed";
@@ -44,7 +45,7 @@ export function useScriptList(): ScriptList {
 /** The scripts whose name contains `query`, ignoring case and the spaces around it; every script for a blank query. */
 export function filterScripts(scripts: readonly RepairScript[], query: string): RepairScript[] {
   const q = query.trim().toLocaleLowerCase();
-  return q ? scripts.filter((s) => s.name.toLocaleLowerCase().includes(q)) : [...scripts];
+  return q ? scripts.filter((s) => [s.name, scriptName(s)].some((name) => name.toLocaleLowerCase().includes(q))) : [...scripts];
 }
 
 /** The script the picker acts on: the picked one while it is listed, else the first listed; null for an empty list. */
@@ -81,7 +82,7 @@ export function listKey(e: { key: string; altKey: boolean }, inSearch: boolean):
 export function runProblem(script: RepairScript, catalog: Catalog | null): string | null {
   const problem = catalog ? scriptProblems(script, catalog)[0] : undefined;
   if (problem) return problem;
-  return enabledSteps(script).length === 0 ? "This script has no enabled actions." : null;
+  return enabledSteps(script).length === 0 ? t("This script has no enabled actions.") : null;
 }
 
 /** The script last executed from the picker; the picker opens with it picked. */
@@ -157,14 +158,14 @@ export function ScriptPickerForm({ scripts, catalog, state, onClose, initialQuer
     }
   }
 
-  const moveTitle = (where: string, key: string) => (searching ? "Clear the search to change the order." : `Move the script ${where} (Alt+${key})`);
+  const moveTitle = (up: boolean) => (searching ? t("Clear the search to change the order.") : up ? t("Move the script up (Alt+↑)") : t("Move the script down (Alt+↓)"));
 
   return (
     <Dialog
-      title="Run repair script"
+      title={t("Run repair script")}
       onClose={onClose}
       onOk={() => execute(current)}
-      okLabel="Execute"
+      okLabel={t("Execute")}
       okDisabled={current === null || problem !== null}
       className="dlg-rp-picker"
     >
@@ -173,9 +174,9 @@ export function ScriptPickerForm({ scripts, catalog, state, onClose, initialQuer
       <input
         type="search"
         className="dlg-input"
-        placeholder="Search scripts"
+        placeholder={t("Search scripts")}
         role="combobox"
-        aria-label="Search scripts"
+        aria-label={t("Search scripts")}
         aria-controls={listId}
         aria-expanded="true"
         aria-autocomplete="list"
@@ -198,7 +199,7 @@ export function ScriptPickerForm({ scripts, catalog, state, onClose, initialQuer
           id={listId}
           className="rp-scripts"
           role="listbox"
-          aria-label="Repair scripts"
+          aria-label={t("Repair scripts")}
           aria-activedescendant={pickedOption}
           tabIndex={0}
           onKeyDown={(e) => onKey(e, false)}
@@ -210,38 +211,38 @@ export function ScriptPickerForm({ scripts, catalog, state, onClose, initialQuer
               className="rp-script"
               role="option"
               aria-selected={s.id === current?.id}
-              title={s.name}
+              title={scriptName(s)}
               onClick={() => setPickedId(s.id)}
               onDoubleClick={() => execute(s)}
             >
-              <span className="rp-script-name">{s.name}</span>
-              {s.builtIn && <span className="rp-tag">Default</span>}
+              <span className="rp-script-name">{scriptName(s)}</span>
+              {s.builtIn && <span className="rp-tag">{t("Default")}</span>}
               <span className="rp-script-count">{actionCountText(s.actions.length)}</span>
             </li>
           ))}
         </ul>
-        <div className="rp-move" role="group" aria-label="Picker order">
-          <button type="button" className="rp-icon-btn" aria-label="Move script up" title={moveTitle("up", "↑")} disabled={!canUp} onClick={() => move(-1)}>
+        <div className="rp-move" role="group" aria-label={t("Picker order")}>
+          <button type="button" className="rp-icon-btn" aria-label={t("Move script up")} title={moveTitle(true)} disabled={!canUp} onClick={() => move(-1)}>
             <ArrowUp size={14} aria-hidden="true" />
           </button>
-          <button type="button" className="rp-icon-btn" aria-label="Move script down" title={moveTitle("down", "↓")} disabled={!canDown} onClick={() => move(1)}>
+          <button type="button" className="rp-icon-btn" aria-label={t("Move script down")} title={moveTitle(false)} disabled={!canDown} onClick={() => move(1)}>
             <ArrowDown size={14} aria-hidden="true" />
           </button>
         </div>
       </div>
       {state === "loading" && (
         <p className="dlg-note" role="status">
-          Loading the repair scripts…
+          {t("Loading the repair scripts…")}
         </p>
       )}
       {state === "failed" && (
         <p className="dlg-error" role="alert">
-          The repair scripts could not be loaded.
+          {t("The repair scripts could not be loaded.")}
         </p>
       )}
       {state === "ready" && listed.length === 0 && (
         <p className="dlg-note" role="status">
-          {searching ? `No script matches “${query.trim()}”.` : "There are no repair scripts."}
+          {searching ? t("No script matches “{words}”.", { words: query.trim() }) : t("There are no repair scripts.")}
         </p>
       )}
       {problem && (

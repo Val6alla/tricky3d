@@ -5,8 +5,9 @@ import { formatCount, formatFixed2, formatFixed3 } from "../info";
 import { badgeText } from "../repair/badges";
 import type { Vec3 } from "../store";
 import type { PartStats, StatsSummary } from "./ipc";
+import { msg, t } from "../texts";
 
-export const VALID_MESH = "Valid mesh";
+export const VALID_MESH = msg("Valid mesh");
 
 /** "Valid mesh", or what is wrong: "4 holes, 2 inverted triangles" (the parts tree badge's words). */
 export function statusText(s: PartStats): string {
@@ -47,17 +48,17 @@ export interface Column {
 }
 
 export const COLUMNS: Column[] = [
-  { key: "name", label: "Part", numeric: false },
+  { key: "name", label: msg("Part"), numeric: false },
   { key: "id", label: "ID", numeric: true },
-  { key: "status", label: "Status", numeric: false },
-  { key: "length", label: "Length (mm)", numeric: true },
-  { key: "width", label: "Width (mm)", numeric: true },
-  { key: "height", label: "Height (mm)", numeric: true },
-  { key: "volume", label: "Volume (cm³)", numeric: true },
-  { key: "area", label: "Area (cm²)", numeric: true },
-  { key: "triangles", label: "Triangles", numeric: true },
-  { key: "edges", label: "Edges", numeric: true },
-  { key: "points", label: "Points", numeric: true },
+  { key: "status", label: msg("Status"), numeric: false },
+  { key: "length", label: msg("Length (mm)"), numeric: true },
+  { key: "width", label: msg("Width (mm)"), numeric: true },
+  { key: "height", label: msg("Height (mm)"), numeric: true },
+  { key: "volume", label: msg("Volume (cm³)"), numeric: true },
+  { key: "area", label: msg("Area (cm²)"), numeric: true },
+  { key: "triangles", label: msg("Triangles"), numeric: true },
+  { key: "edges", label: msg("Edges"), numeric: true },
+  { key: "points", label: msg("Points"), numeric: true },
 ];
 
 /** The table rows for parts (in list order, `id` their place in it) and their stats, in the same order. */
@@ -133,9 +134,9 @@ export function percentText(value: number | null): string {
 export type ExportLayout = "table" | "table-summary" | "summary";
 
 export const EXPORT_LAYOUTS: { id: ExportLayout; label: string }[] = [
-  { id: "table", label: "Parts table" },
-  { id: "table-summary", label: "Parts table and platform summary" },
-  { id: "summary", label: "Platform summary only" },
+  { id: "table", label: msg("Parts table") },
+  { id: "table-summary", label: msg("Parts table and platform summary") },
+  { id: "summary", label: msg("Platform summary only") },
 ];
 
 /** What Export data writes: the layout, and with `namesOnly` just the Part column of the table. */
@@ -150,8 +151,8 @@ const plain = (value: number | null, digits: number) => (value === null ? "" : v
 const AXES = ["X", "Y", "Z"] as const;
 
 function tableCells(rows: readonly TableRow[], namesOnly: boolean): string[][] {
-  if (namesOnly) return [["Part"], ...rows.map((r) => [r.name])];
-  const header = [...COLUMNS.map((c) => c.label), ...AXES.map((a) => `Origin ${a} (mm)`)];
+  if (namesOnly) return [[msg("Part")], ...rows.map((r) => [r.name])];
+  const header = [...COLUMNS.map((c) => c.label), ...AXES.map((a) => t("Origin {a} (mm)", { a }))];
   const body = rows.map((r) => [
     r.name,
     String(r.id),
@@ -173,18 +174,18 @@ function summaryCells(summary: StatsSummary, platform: Vec3): string[][] {
   const axis = (v: Vec3 | null, k: number) => plain(v ? v[k] : null, 2);
   const size = (k: number) => (summary.min && summary.max ? plain(summary.max[k] - summary.min[k], 2) : "");
   return [
-    ["Part positions", ...AXES],
-    ["Minimum (mm)", ...AXES.map((_, k) => axis(summary.min, k))],
-    ["Maximum (mm)", ...AXES.map((_, k) => axis(summary.max, k))],
-    ["Size (mm)", ...AXES.map((_, k) => size(k))],
+    [msg("Part positions"), ...AXES],
+    [msg("Minimum (mm)"), ...AXES.map((_, k) => axis(summary.min, k))],
+    [msg("Maximum (mm)"), ...AXES.map((_, k) => axis(summary.max, k))],
+    [msg("Size (mm)"), ...AXES.map((_, k) => size(k))],
     [],
-    ["Platform", ...AXES],
-    ["Platform size (mm)", ...platform.map((v) => plain(v, 2))],
-    ["Volume (cm³)", plain(summary.volume === null ? null : summary.volume / 1000, 3)],
-    ["Area (cm²)", plain(summary.area / 100, 3)],
-    ["Packing density (%)", plain(summary.packingDensity, 2)],
-    ["With object height (%)", plain(summary.withObjectHeight, 2)],
-    ["Parts counted", `${summary.onPlatform} of ${summary.parts}`],
+    [msg("Platform"), ...AXES],
+    [msg("Platform size (mm)"), ...platform.map((v) => plain(v, 2))],
+    [msg("Volume (cm³)"), plain(summary.volume === null ? null : summary.volume / 1000, 3)],
+    [msg("Area (cm²)"), plain(summary.area / 100, 3)],
+    [msg("Packing density (%)"), plain(summary.packingDensity, 2)],
+    [msg("With object height (%)"), plain(summary.withObjectHeight, 2)],
+    [msg("Parts counted"), t("{onPlatform} of {parts}", { onPlatform: summary.onPlatform, parts: summary.parts })],
   ];
 }
 

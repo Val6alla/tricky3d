@@ -11,6 +11,7 @@ import { useUi } from "../ui";
 import { submenuEntries, tidy, type MenuEntry } from "./entries";
 import { placeMenu, pointRect, rectOf, type Rect } from "./place";
 import "./menus.css";
+import { t } from "../texts";
 
 let openMenus = 0;
 
@@ -238,7 +239,7 @@ function MenuPanel({ entries, anchor, side, label, onClose, panelRef, focus, onB
           entries={sub.entries}
           anchor={sub.anchor}
           side="right"
-          label={sub.label}
+          label={t(sub.label)}
           onClose={onClose}
           focus={sub.focusFirst ? "first" : undefined}
           onBack={() => {
@@ -282,7 +283,7 @@ export function MenuItem({ f, open, onHover, onChoose }: ItemProps) {
       aria-disabled={blocked !== null ? true : undefined}
       aria-haspopup={submenu ? "menu" : undefined}
       aria-expanded={submenu ? open : undefined}
-      aria-label={f.label}
+      aria-label={t(f.label)}
       title={tooltipFor(f, blocked)}
       data-id={f.id}
       tabIndex={-1}
@@ -291,9 +292,9 @@ export function MenuItem({ f, open, onHover, onChoose }: ItemProps) {
       onClick={(e) => onChoose(f, e.currentTarget)}
     >
       <Icon className="menu-icon" size={16} strokeWidth={1.75} aria-hidden />
-      <span className="menu-label">{f.label}</span>
+      <span className="menu-label">{t(f.label)}</span>
       {shortcutOf(f) && <span className="menu-shortcut">{shortcutOf(f)}</span>}
-      {soon && <span className="soon-pill">Soon</span>}
+      {soon && <span className="soon-pill">{t("Soon")}</span>}
       {submenu && <ChevronRight className="menu-chevron" size={14} aria-hidden />}
     </button>
   );

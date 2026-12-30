@@ -6,6 +6,7 @@ import { cachedStats } from "../meshCache";
 import { loadSetting, saveSetting, type Part } from "../store";
 import { formatField, parseField } from "../transformTools";
 import type { EstimatePart, ShellEstimate, ShellKind, ShellRefusal, ShellSettings } from "./types";
+import { listOf, msg, t, tn } from "../texts";
 
 export interface KindChoice {
   value: ShellKind;
@@ -19,32 +20,32 @@ export interface KindChoice {
 export const KINDS: readonly KindChoice[] = [
   {
     value: "hollow-part",
-    label: "Hollow part",
-    help: "The part with a closed cavity inside, its walls as thick as set, as one part.",
+    label: msg("Hollow part"),
+    help: msg("The part with a closed cavity inside, its walls as thick as set, as one part."),
     suffix: "hollow",
   },
   {
     value: "inner-offset",
-    label: "Inner offset",
-    help: "A slimmer part: every surface moved inward by the thickness.",
-    suffix: "inner offset",
+    label: msg("Inner offset"),
+    help: msg("A slimmer part: every surface moved inward by the thickness."),
+    suffix: msg("inner offset"),
   },
   {
     value: "outer-offset",
-    label: "Outer offset",
-    help: "A fuller part: every surface moved outward by the thickness, outside edges rounded.",
-    suffix: "outer offset",
+    label: msg("Outer offset"),
+    help: msg("A fuller part: every surface moved outward by the thickness, outside edges rounded."),
+    suffix: msg("outer offset"),
   },
   {
     value: "hollowing-shell",
-    label: "Hollowing shell",
-    help: "Only the cavity's surface, facing inward. Merged with the part, it makes the part hollow.",
-    suffix: "hollowing shell",
+    label: msg("Hollowing shell"),
+    help: msg("Only the cavity's surface, facing inward. Merged with the part, it makes the part hollow."),
+    suffix: msg("hollowing shell"),
   },
   {
     value: "hollow-part-improved",
-    label: "Hollow part, improved",
-    help: "Like Hollow part, by a second method that keeps the cavity's sharp edges and leaves out cavity thinner than about two accuracy steps.",
+    label: msg("Hollow part, improved"),
+    help: msg("Like Hollow part, by a second method that keeps the cavity's sharp edges and leaves out cavity thinner than about two accuracy steps."),
     suffix: "hollow",
   },
 ];
@@ -114,29 +115,27 @@ export interface FieldCheck {
 export function checkFields(f: ShellFields): FieldCheck {
   const fail = (problem: string, bad: FieldCheck["bad"]): FieldCheck => ({ settings: null, problem, bad });
   const thickness = parseField(f.thickness);
-  if (!(thickness > 0 && thickness <= MAX_THICKNESS)) return fail(`Enter a shell thickness greater than 0 and up to ${MAX_THICKNESS} mm.`, "thickness");
+  if (!(thickness > 0 && thickness <= MAX_THICKNESS)) return fail(t("Enter a shell thickness greater than 0 and up to {max} mm.", { max: MAX_THICKNESS }), "thickness");
   const accuracy = parseField(f.accuracy);
-  if (!(accuracy >= MIN_ACCURACY)) return fail(`Enter an accuracy of at least ${MIN_ACCURACY} mm.`, "accuracy");
-  if (accuracy > thickness / 2) return fail(`Enter an accuracy of at most half the thickness (${formatField(thickness / 2)} mm).`, "accuracy");
+  if (!(accuracy >= MIN_ACCURACY)) return fail(t("Enter an accuracy of at least {min} mm.", { min: MIN_ACCURACY }), "accuracy");
+  if (accuracy > thickness / 2) return fail(t("Enter an accuracy of at most half the thickness ({thickness} mm).", { thickness: formatField(thickness / 2) }), "accuracy");
   return { settings: { kind: f.kind, thickness, accuracy, smooth: f.smooth }, problem: null, bad: null };
 }
 
 /** "Bracket (hollow)": the original's name and what was made of it. */
 export const resultName = (name: string, kind: ShellKind) => `${name} (${kindChoice(kind).suffix})`;
 
-const plural = (n: number, one: string, many: string) => `${formatCount(n)} ${n === 1 ? one : many}`;
-
 /** "“Bracket” is not closed (4 holes) and not oriented (12 inverted triangles)." */
 export function refusalText(name: string, r: ShellRefusal): string {
   const parts: string[] = [];
   if (!r.closed) {
-    const what = r.holes > 0 ? plural(r.holes, "hole", "holes") : plural(r.borderEdges + r.nonManifoldEdges, "open edge", "open edges");
-    parts.push(`not closed (${what})`);
+    const what = r.holes > 0 ? tn("{n} hole", "{n} holes", r.holes, { n: formatCount(r.holes) }) : tn("{n} open edge", "{n} open edges", r.borderEdges + r.nonManifoldEdges, { n: formatCount(r.borderEdges + r.nonManifoldEdges) });
+    parts.push(t("not closed ({what})", { what }));
   }
   if (!r.oriented) {
-    parts.push(r.invertedTriangles > 0 ? `not oriented (${plural(r.invertedTriangles, "inverted triangle", "inverted triangles")})` : "not oriented");
+    parts.push(r.invertedTriangles > 0 ? t("not oriented ({what})", { what: tn("{n} inverted triangle", "{n} inverted triangles", r.invertedTriangles, { n: formatCount(r.invertedTriangles) }) }) : t("not oriented"));
   }
-  return `“${name}” is ${parts.join(" and ")}.`;
+  return t("“{name}” is {what}.", { name, what: listOf(parts) });
 }
 
 /** The parts' world boxes, surface areas and triangle counts, for the estimate. */
@@ -153,10 +152,10 @@ export function estimateParts(parts: readonly Part[]): EstimatePart[] {
 }
 
 function duration(seconds: number): string {
-  if (seconds < 5) return "a few seconds";
-  if (seconds < 90) return `about ${Math.round(seconds / 5) * 5} seconds`;
-  if (seconds < 90 * 60) return `about ${Math.round(seconds / 60)} minutes`;
-  return "over an hour";
+  if (seconds < 5) return t("a few seconds");
+  if (seconds < 90) return t("about {n} seconds", { n: Math.round(seconds / 5) * 5 });
+  if (seconds < 90 * 60) return t("about {n} minutes", { n: Math.round(seconds / 60) });
+  return t("over an hour");
 }
 
 function memory(megabytes: number): string {
@@ -166,13 +165,13 @@ function memory(megabytes: number): string {
 
 /** "About 2.1 million grid points: about 40 MB, a few seconds." */
 export function estimateText(e: ShellEstimate): string {
-  const points = e.points >= 1e9 ? `${(e.points / 1e9).toFixed(1)} billion` : e.points >= 1e6 ? `${(e.points / 1e6).toFixed(1)} million` : formatCount(Math.round(e.points));
-  return `About ${points} grid points: ${memory(e.megabytes)} of memory, ${duration(e.seconds)}.`;
+  const points = e.points >= 1e9 ? t("{n} billion", { n: (e.points / 1e9).toFixed(1) }) : e.points >= 1e6 ? t("{n} million", { n: (e.points / 1e6).toFixed(1) }) : formatCount(Math.round(e.points));
+  return t("About {points} grid points: {memory} of memory, {time}.", { points, memory: memory(e.megabytes), time: duration(e.seconds) });
 }
 
 /** The warning OK gives before a run that is very slow or needs a lot of memory; null for one that is not. */
 export function heavyWarning(e: ShellEstimate): string | null {
   if (!e.slow && !e.heavy) return null;
-  const what = e.slow && e.heavy ? "will take a long time and need a lot of memory" : e.slow ? "will take a long time" : "will need a lot of memory";
-  return `This run ${what}. A larger accuracy value is faster and lighter; you can cancel the run at any time.`;
+  const what = e.slow && e.heavy ? t("will take a long time and need a lot of memory") : e.slow ? t("will take a long time") : t("will need a lot of memory");
+  return t("This run {what}. A larger accuracy value is faster and lighter; you can cancel the run at any time.", { what });
 }

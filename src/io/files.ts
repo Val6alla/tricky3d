@@ -68,6 +68,7 @@ import {
   type MeshOut,
   type ProjectResult,
 } from "./ipc";
+import { msg, namesOf, t, tn } from "../texts";
 
 // ---------------------------------------------------------------------------------------------
 // Formats
@@ -78,12 +79,12 @@ export const IMPORT_FORMATS: readonly ImportFormat[] = ["stl", "obj", "ply", "3m
 /** Other extensions of the formats above (src-tauri/src/formats/mod.rs `extensions`): gzipped and classic VRML and X3D. */
 const EXTENSION_FORMATS: Readonly<Record<string, ImportFormat>> = { vrml: "wrl", wrz: "wrl", x3dv: "wrl", x3dvz: "wrl", x3dz: "x3d" };
 
-const SUPPORTED_TEXT = "STL, OBJ, PLY, 3MF, AMF, OFF, VRML, X3D, 3DS and GTS";
+const SUPPORTED_TEXT = msg("STL, OBJ, PLY, 3MF, AMF, OFF, VRML, X3D, 3DS and GTS");
 
 /** Millimetres per unit for each Import options unit; null reads the file's own. */
 export const UNIT_MM: Readonly<Record<UnitChoice, number | null>> = { detect: null, mm: 1, cm: 10, m: 1000, inch: 25.4, foot: 304.8 };
 
-const PROJECT_FILTERS: FileFilter[] = [{ name: "tricky3D project (*.3mf)", extensions: ["3mf"] }];
+const projectFilters = (): FileFilter[] => [{ name: t("tricky3D project (*.3mf)"), extensions: ["3mf"] }];
 
 // ---------------------------------------------------------------------------------------------
 // Paths and names (pure)
@@ -208,11 +209,10 @@ function shownFolder(folder: string): string {
 
 /** The question before one file per part replaces files that are there, naming up to three of them. */
 export function replaceQuestion(existing: readonly string[], folder: string): string {
-  const names = existing.slice(0, 3).map((n) => `"${n}"`).join(", ");
-  const more = existing.length > 3 ? ` and ${existing.length - 3} more` : "";
+  const names = namesOf(existing.map((n) => `"${n}"`), 3);
   return existing.length === 1
-    ? `${names} is already in "${shownFolder(folder)}". Replace it?`
-    : `${names}${more} are already in "${shownFolder(folder)}". Replace them?`;
+    ? t("{names} is already in \"{folder}\". Replace it?", { names, folder: shownFolder(folder) })
+    : t("{names} are already in \"{folder}\". Replace them?", { names, folder: shownFolder(folder) });
 }
 
 /**
@@ -239,14 +239,13 @@ export function usedFile(path: string): void {
 
 /** Error text for files tricky3D cannot read, naming up to three of them. */
 export function unsupportedMessage(paths: readonly string[]): string {
-  const names = paths.slice(0, 3).map((p) => `"${fileName(p)}"`).join(", ");
-  const more = paths.length > 3 ? ` and ${paths.length - 3} more` : "";
-  return `Can't import ${names}${more}. tricky3D reads ${SUPPORTED_TEXT} files; see File › Supported formats.`;
+  const names = namesOf(paths.map((p) => `"${fileName(p)}"`), 3);
+  return t("Can't import {names}. tricky3D reads {formats} files; see File › Supported formats.", { names, formats: SUPPORTED_TEXT });
 }
 
 /** "1 part", "3 parts". */
 export function countParts(n: number): string {
-  return `${n} ${n === 1 ? "part" : "parts"}`;
+  return tn("{n} part", "{n} parts", n);
 }
 
 /**
@@ -410,8 +409,8 @@ export function rememberedPlacement(answer: PlaceAnswer): ImportPlacement | null
 
 export type DiscardChoice = "save" | "discard" | "cancel";
 
-const SAVE_LABEL = "Save";
-const DONT_SAVE_LABEL = "Don't save";
+const SAVE_LABEL = msg("Save");
+const DONT_SAVE_LABEL = msg("Don't save");
 
 /**
  * The unsaved-changes message box's answer. With custom buttons the dialog plugin returns the
@@ -419,8 +418,8 @@ const DONT_SAVE_LABEL = "Don't save";
  * Closing the box any other way is Cancel.
  */
 export function discardChoice(result: string): DiscardChoice {
-  if (result === SAVE_LABEL || result === "Yes") return "save";
-  if (result === DONT_SAVE_LABEL || result === "No") return "discard";
+  if (result === t(SAVE_LABEL) || result === "Yes") return "save";
+  if (result === t(DONT_SAVE_LABEL) || result === "No") return "discard";
   return "cancel";
 }
 
@@ -500,7 +499,7 @@ export async function importFile(path: string, env: ImportEnv): Promise<"added" 
   // Reading a big file takes seconds; its parts must not land in a project opened meanwhile.
   const closed = () => {
     if (env.current()) return false;
-    env.warn(`Stopped importing "${name}" because its project was closed.`);
+    env.warn(t("Stopped importing \"{name}\" because its project was closed.", { name }));
     return true;
   };
 
@@ -516,7 +515,7 @@ export async function importFile(path: string, env: ImportEnv): Promise<"added" 
   }
   if (result.meshes.length === 0) {
     for (const w of result.warnings) env.warn(w);
-    env.warn(`"${name}" has no triangles to import.`);
+    env.warn(t("\"{name}\" has no triangles to import.", { name }));
     return "skipped";
   }
 
@@ -547,7 +546,7 @@ export async function importFile(path: string, env: ImportEnv): Promise<"added" 
       ...(m.paint ? { paint: m.paint } : {}),
     }),
   );
-  env.add(parts, `Import ${name}`);
+  env.add(parts, t("Import {name}", { name }));
   for (const w of result.warnings) env.warn(w);
   return "added";
 }
@@ -591,7 +590,7 @@ function appImportEnv(): ImportEnv {
   const generation = documentGeneration();
   return {
     async read(path, merge, units) {
-      const task = startTask(`Importing ${fileName(path)}`);
+      const task = startTask(t("Importing {file}", { file: fileName(path) }));
       try {
         const result = await importMesh(path, merge, progressTo(task), units);
         // Rust measured the meshes while welding; keep that so the info panel and viewport do not redo it.
@@ -618,7 +617,7 @@ function appImportEnv(): ImportEnv {
 /** Toasts that `what` needs the desktop app and returns true when running in a plain browser (development). */
 export function browserOnly(what: string): boolean {
   if (isTauri()) return false;
-  toast(`${what} needs the tricky3D desktop app.`);
+  toast(t("{what} needs the tricky3D desktop app.", { what: t(what) }));
   return true;
 }
 
@@ -650,18 +649,18 @@ export async function separatePieces(
 async function appPieces(name: string, meshes: LoadedMesh[]): Promise<LoadedMesh[] | null> {
   let stop = () => {};
   const cancelled = new Promise<null>((resolve) => (stop = () => resolve(null)));
-  const task = startTask(`Separating ${name}`, () => stop());
+  const task = startTask(t("Separating {name}", { name }), () => stop());
   try {
     const made = await Promise.race([separatePieces(meshes, (parts) => splitShells(parts, true)), cancelled]);
     if (!made) return null;
     for (const m of made.meshes) primeMeshCaches(m.mesh, { stats: m.stats, edges: m.edges });
-    if (made.whole.length > 0) toast(`${made.whole.map((n) => `"${n}"`).join(", ")} stayed in one piece, to keep the colours. Split shells separates it without them.`);
+    if (made.whole.length > 0) toast(t("{names} stayed in one piece, to keep the colours. Split shells separates it without them.", { names: made.whole.map((n) => `"${n}"`).join(", ") }));
     if (made.meshes.length <= MANY_PIECES) return made.meshes;
-    const all = await ask(`"${name}" holds ${made.meshes.length} separate pieces. That many often means a damaged mesh. Make a part of each?`, {
-      title: "Import as separate parts",
+    const all = await ask(t("\"{name}\" holds {n} separate pieces. That many often means a damaged mesh. Make a part of each?", { name, n: made.meshes.length }), {
+      title: t("Import as separate parts"),
       kind: "warning",
-      okLabel: "Make them all",
-      cancelLabel: "Keep it whole",
+      okLabel: t("Make them all"),
+      cancelLabel: t("Keep it whole"),
     });
     return all ? made.meshes : meshes;
   } finally {
@@ -671,8 +670,8 @@ async function appPieces(name: string, meshes: LoadedMesh[]): Promise<LoadedMesh
 
 /** File › Import file as separate parts: one part per object of the file, and per separate piece of an object. */
 export async function importSeparate(): Promise<void> {
-  if (browserOnly("Importing")) return;
-  await pickAndImport("Import file as separate parts", {
+  if (browserOnly(t("Importing"))) return;
+  await pickAndImport(t("Import file as separate parts"), {
     options: () => ({ ...useStore.getState().importOptions, objects: "separate" }),
     pieces: appPieces,
   });
@@ -680,8 +679,8 @@ export async function importSeparate(): Promise<void> {
 
 /** File › Import part…: pick mesh files and import them. */
 export async function importPart(): Promise<void> {
-  if (browserOnly("Importing")) return;
-  await pickAndImport("Import part");
+  if (browserOnly(t("Importing"))) return;
+  await pickAndImport(t("Import part"));
 }
 
 async function pickAndImport(title: string, changes: Partial<ImportEnv> = {}): Promise<void> {
@@ -689,7 +688,7 @@ async function pickAndImport(title: string, changes: Partial<ImportEnv> = {}): P
   try {
     picked = await pickFiles({ title, multiple: true });
   } catch (err) {
-    toast(errorMessage(err, "Could not show the file dialog"), "error");
+    toast(errorMessage(err, t("Could not show the file dialog")), "error");
     return;
   }
   if (picked.length) {
@@ -703,7 +702,7 @@ async function pickAndImport(title: string, changes: Partial<ImportEnv> = {}): P
  * them in parallel, prompts queue, and one file failing does not stop the others.
  */
 export async function importPaths(paths: string[], changes: Partial<ImportEnv> = {}): Promise<void> {
-  if (browserOnly("Importing")) return;
+  if (browserOnly(t("Importing"))) return;
   const unsupported = paths.filter((p) => importFormatOf(p) === null);
   if (unsupported.length) toast(unsupportedMessage(unsupported), "error");
   const supported = paths.filter((p) => importFormatOf(p) !== null);
@@ -715,7 +714,7 @@ export async function importPaths(paths: string[], changes: Partial<ImportEnv> =
       try {
         await importFile(path, env);
       } catch (err) {
-        toast(errorMessage(err, `Could not import "${fileName(path)}"`), "error");
+        toast(errorMessage(err, t("Could not import \"{name}\"", { name: fileName(path) })), "error");
       }
     }),
   );
@@ -730,7 +729,7 @@ function partsToExport(): Part[] | null {
   const ids = new Set(targetIds(s));
   const parts = realParts(s.parts).filter((p) => ids.has(p.id));
   if (parts.length === 0) {
-    toast(s.parts.some((p) => p.zone && ids.has(p.id)) ? "No-build zones are not exported. Select or show a part first." : "Nothing to export. Add or show a part first.");
+    toast(s.parts.some((p) => p.zone && ids.has(p.id)) ? t("No-build zones are not exported. Select or show a part first.") : t("Nothing to export. Add or show a part first."));
     return null;
   }
   return parts;
@@ -742,7 +741,7 @@ async function pickSavePath(options: { title: string; filters: FileFilter[] } & 
     if (picked) usedFile(picked);
     return picked;
   } catch (err) {
-    toast(errorMessage(err, "Could not show the save dialog"), "error");
+    toast(errorMessage(err, t("Could not show the save dialog")), "error");
     return null;
   }
 }
@@ -793,10 +792,10 @@ export async function exportParts(
   const { type } = options;
   const picked = await env.pick({
     title: shells
-      ? `Export ${countParts(parts.length)}, one file per shell`
+      ? t("Export {parts}, one file per shell", { parts: countParts(parts.length) })
       : each
-        ? `Export ${countParts(parts.length)}, one file each`
-        : `Export ${countParts(parts.length)}`,
+        ? t("Export {parts}, one file each", { parts: countParts(parts.length) })
+        : t("Export {parts}", { parts: countParts(parts.length) }),
     format: type,
     each,
     ...(each ? eachDialogDefault(parts, type, context.lastFolder) : exportDialogDefault(parts, type, context.projectName, context.lastFolder)),
@@ -828,9 +827,9 @@ export function shellCount(parts: readonly Part[]): number {
 
 /** The toast after an export of `count` parts. */
 export function exportedMessage(count: number, { folder, files, stopped }: Exported): string {
-  if (stopped) return `Export stopped. ${files.length} ${files.length === 1 ? "file was" : "files were"} written to ${shownFolder(folder)}.`;
-  if (files.length === 1) return `Exported ${countParts(count)} to ${files[0]}`;
-  return `Exported ${countParts(count)} to ${files.length} files in ${shownFolder(folder)}`;
+  if (stopped) return tn("Export stopped. {n} file was written to {folder}.", "Export stopped. {n} files were written to {folder}.", files.length, { folder: shownFolder(folder) });
+  if (files.length === 1) return t("Exported {parts} to {file}", { parts: countParts(count), file: files[0] });
+  return tn("Exported {parts} to {n} file in {folder}", "Exported {parts} to {n} files in {folder}", files.length, { parts: countParts(count), folder: shownFolder(folder) });
 }
 
 /** A part's one colour on every triangle, when it is not just one the palette gave it: a file with a single colour. */
@@ -866,7 +865,7 @@ export function exportOut(parts: readonly Part[], format: ExportFormat): { meshe
 
 /** Runs `write` as a status-bar task named after the file. */
 async function exportTask<T>(path: string, write: () => Promise<T>): Promise<T> {
-  const task = startTask(`Exporting ${fileName(path)}`);
+  const task = startTask(t("Exporting {file}", { file: fileName(path) }));
   try {
     return await write();
   } finally {
@@ -891,11 +890,11 @@ function appExportEnv(): ExportEnv {
     writeEach: (path, format, replace, parts, shells) => {
       const { meshes, pictures } = exportOut(parts, format);
       const job = nextJob();
-      const task = startTask(`Exporting ${countParts(parts.length)}`, () => void cancelRepair(job));
+      const task = startTask(t("Exporting {parts}", { parts: countParts(parts.length) }), () => void cancelRepair(job));
       return exportEach(path, format, replace, meshes, shells === true, pictures, { job, onProgress: task.progress }).finally(task.end);
     },
     askReplace: (existing, folder) =>
-      ask(replaceQuestion(existing, folder), { title: "Replace files?", kind: "warning", okLabel: "Replace", cancelLabel: "Cancel" }),
+      ask(replaceQuestion(existing, folder), { title: t("Replace files?"), kind: "warning", okLabel: t("Replace"), cancelLabel: t("Cancel") }),
   };
 }
 
@@ -904,7 +903,7 @@ function appExportEnv(): ExportEnv {
  * selected, through exportParts. The options open as used last, but for what `preset` sets ("Export part › as OBJ").
  */
 export async function exportSelection(preset: Partial<ExportOptions> = {}): Promise<void> {
-  if (browserOnly("Exporting")) return;
+  if (browserOnly(t("Exporting"))) return;
   const parts = partsToExport();
   if (parts) await runExport(parts, preset, appExportEnv());
 }
@@ -914,7 +913,7 @@ export async function exportSelection(preset: Partial<ExportOptions> = {}): Prom
  * Export's, numbered as the parts tree lists them.
  */
 export async function exportMany(): Promise<void> {
-  if (browserOnly("Exporting")) return;
+  if (browserOnly(t("Exporting"))) return;
   const found = partsToExport();
   if (!found) return;
   const parts = treeOrder(found);
@@ -939,7 +938,7 @@ export async function exportMany(): Promise<void> {
 function otherPlatforms(): string {
   const s = useStore.getState();
   const n = s.plates.filter((p) => p.id !== s.plate && realParts(p.parts).length > 0).length;
-  return n === 0 ? "" : ` Only the shown platform's parts: ${n === 1 ? "1 other platform has" : `${n} other platforms have`} parts too.`;
+  return n === 0 ? "" : ` ${tn("Only the shown platform's parts: {n} other platform has parts too.", "Only the shown platform's parts: {n} other platforms have parts too.", n)}`;
 }
 
 async function runExport(parts: Part[], preset: Partial<ExportOptions>, env: ExportEnv): Promise<void> {
@@ -948,7 +947,7 @@ async function runExport(parts: Part[], preset: Partial<ExportOptions>, env: Exp
     const done = await exportParts(parts, { options: { ...exportOptions, ...preset }, projectName, lastFolder }, env);
     if (done) toast(exportedMessage(parts.length, done) + otherPlatforms());
   } catch (err) {
-    toast(errorMessage(err, "Could not export"), "error");
+    toast(errorMessage(err, t("Could not export")), "error");
   }
 }
 
@@ -960,13 +959,13 @@ async function runExport(parts: Part[], preset: Partial<ExportOptions>, env: Exp
  * as a project; any other mesh file starts a new project holding its parts.
  */
 export async function openFile(): Promise<void> {
-  if (browserOnly("Opening a file")) return;
+  if (browserOnly(t("Opening a file"))) return;
   if (!(await confirmDiscard())) return;
   let path: string | null;
   try {
     path = await pickOpenFile();
   } catch (err) {
-    toast(errorMessage(err, "Could not show the file dialog"), "error");
+    toast(errorMessage(err, t("Could not show the file dialog")), "error");
     return;
   }
   if (!path) return;
@@ -982,13 +981,13 @@ export async function openFile(): Promise<void> {
  * project, a mesh file as a new project holding its parts. Rust checks the file is on its list and still there.
  */
 export async function openRecentFile(path: string, grant: (path: string) => Promise<"project" | "mesh">): Promise<void> {
-  if (browserOnly("Opening a file")) return;
+  if (browserOnly(t("Opening a file"))) return;
   if (!(await confirmDiscard())) return;
   let kind: "project" | "mesh";
   try {
     kind = await grant(path);
   } catch (err) {
-    toast(errorMessage(err, `Could not open "${fileName(path)}"`), "error");
+    toast(errorMessage(err, t("Could not open \"{name}\"", { name: fileName(path) })), "error");
     return;
   }
   usedFile(path);
@@ -1009,7 +1008,7 @@ export async function loadRecovered(result: ProjectResult, savedAt: Date): Promi
   // Nothing of it is in a file of the user's: it counts as unsaved.
   useStore.setState({ saved: { parts: [], platform } });
   for (const w of result.warnings) toast(w, "warn");
-  toast(`Restored the project saved automatically at ${savedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`);
+  toast(t("Restored the project saved automatically at {time}.", { time: savedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }));
   viewport.zoomTo("everything");
 }
 
@@ -1023,7 +1022,7 @@ export async function loadRecovered(result: ProjectResult, savedAt: Date): Promi
 async function mayReplace(name: string, generation: number, before: AppState): Promise<boolean> {
   const stale = () => documentGeneration() !== generation;
   if (stale()) {
-    toast(`Stopped opening "${name}" because another project was opened or started meanwhile.`, "warn");
+    toast(t("Stopped opening \"{name}\" because another project was opened or started meanwhile.", { name }), "warn");
     return false;
   }
   const now = useStore.getState();
@@ -1045,7 +1044,7 @@ async function openMesh(path: string): Promise<void> {
   try {
     if ((await importFile(path, env)) !== "added") return;
   } catch (err) {
-    toast(errorMessage(err, `Could not open "${name}"`), "error");
+    toast(errorMessage(err, t("Could not open \"{name}\"", { name })), "error");
     return;
   }
   if (!(await mayReplace(name, generation, before))) return;
@@ -1059,12 +1058,12 @@ async function openProject(path: string): Promise<void> {
   const name = fileName(path);
   const generation = documentGeneration();
   const before = useStore.getState();
-  const task = startTask(`Opening ${name}`);
+  const task = startTask(t("Opening {name}", { name }));
   let result: ProjectResult;
   try {
     result = await openProjectFile(path, progressTo(task));
   } catch (err) {
-    toast(errorMessage(err, `Could not open "${name}"`), "error");
+    toast(errorMessage(err, t("Could not open \"{name}\"", { name })), "error");
     return;
   } finally {
     task.end();
@@ -1085,7 +1084,7 @@ async function openProject(path: string): Promise<void> {
     for (const w of result.warnings) toast(w, "warn");
     viewport.zoomTo("everything");
   } catch (err) {
-    toast(errorMessage(err, `Could not open "${name}"`), "error");
+    toast(errorMessage(err, t("Could not open \"{name}\"", { name })), "error");
   }
 }
 
@@ -1095,18 +1094,18 @@ async function writeProject(path: string): Promise<boolean> {
   const project = useStore.getState();
   const generation = documentGeneration();
   const name = fileName(path);
-  const task = startTask(`Saving ${name}`);
+  const task = startTask(t("Saving {name}", { name }));
   try {
     const { meshes, extras } = projectOut(project);
     await saveProjectFile(path, project.platform, meshes, extras);
   } catch (err) {
-    toast(errorMessage(err, `Could not save "${name}"`), "error");
+    toast(errorMessage(err, t("Could not save \"{name}\"", { name })), "error");
     return false;
   } finally {
     task.end();
   }
 
-  toast(`Saved ${name}`);
+  toast(t("Saved {name}", { name }));
   // Another project was opened (or a new one started) while the file was written: the file holds
   // the old project, so the open one keeps its own name, path and saved state.
   if (documentGeneration() !== generation) return true;
@@ -1118,9 +1117,9 @@ async function writeProject(path: string): Promise<boolean> {
 async function saveWithDialog(): Promise<boolean> {
   const s = useStore.getState();
   const picked = await pickSavePath({
-    title: "Save project",
+    title: t("Save project"),
     ...saveDialogDefault(s.parts, s.projectName, s.projectPath, s.lastFolder),
-    filters: PROJECT_FILTERS,
+    filters: projectFilters(),
   });
   return picked ? writeProject(withExtension(picked, "3mf")) : false;
 }
@@ -1129,7 +1128,7 @@ const saves = createSaveQueue();
 
 /** File › Save project: writes to the project's file, or asks for one first. Resolves true when saved. */
 export function saveProject(): Promise<boolean> {
-  if (browserOnly("Saving")) return Promise.resolve(false);
+  if (browserOnly(t("Saving"))) return Promise.resolve(false);
   return saves.add((behindAnother) => {
     const s = useStore.getState();
     // Pressed again (or key repeat) while a save was writing, and that save wrote everything.
@@ -1140,24 +1139,24 @@ export function saveProject(): Promise<boolean> {
 
 /** File › Save project as (.3mf)…: asks for a file, then saves. Resolves true when saved. */
 export function saveProjectAs(): Promise<boolean> {
-  if (browserOnly("Saving")) return Promise.resolve(false);
+  if (browserOnly(t("Saving"))) return Promise.resolve(false);
   return saves.add(saveWithDialog);
 }
 
 /** The unsaved-changes question: Save, Don't save or Cancel. Cancel when the box cannot be shown. */
 async function askDiscard(projectName: string): Promise<DiscardChoice> {
-  const question = `Do you want to save the changes to "${projectName}"? Your changes will be lost if you don't save them.`;
+  const question = t("Do you want to save the changes to \"{projectName}\"? Your changes will be lost if you don't save them.", { projectName });
   // Plain browser (development): no native dialog.
-  if (!isTauri()) return window.confirm(`${question}\n\nOK discards them.`) ? "discard" : "cancel";
+  if (!isTauri()) return window.confirm(t("{question}\n\nOK discards them.", { question })) ? "discard" : "cancel";
   try {
     const result = await message(question, {
-      title: "Unsaved changes",
+      title: t("Unsaved changes"),
       kind: "warning",
-      buttons: { yes: SAVE_LABEL, no: DONT_SAVE_LABEL, cancel: "Cancel" },
+      buttons: { yes: t(SAVE_LABEL), no: t(DONT_SAVE_LABEL), cancel: t("Cancel") },
     });
     return discardChoice(result);
   } catch (err) {
-    toast(errorMessage(err, "Could not ask about unsaved changes"), "error");
+    toast(errorMessage(err, t("Could not ask about unsaved changes")), "error");
     return "cancel";
   }
 }
@@ -1171,7 +1170,7 @@ export async function confirmDiscard(): Promise<boolean> {
   for (;;) {
     // A save that is still writing may hold the changes, and quitting mid-write would leave a
     // broken file, so wait for it before asking. Say so, or a click on Close seems to do nothing.
-    if (saves.busy()) toast("Waiting for the save to finish…");
+    if (saves.busy()) toast(t("Waiting for the save to finish…"));
     await saves.idle();
     const s = useStore.getState();
     if (!isDirty(s)) return true;

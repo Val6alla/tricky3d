@@ -1,20 +1,21 @@
 import { useId, useState } from "react";
 import { useStore, type ObjectsChoice, type UnitChoice } from "../store";
 import { Dialog } from "./Dialog";
+import { msg, t } from "../texts";
 
 export const UNIT_OPTIONS: { value: UnitChoice; label: string }[] = [
-  { value: "detect", label: "Detect from file" },
-  { value: "mm", label: "Millimetres" },
-  { value: "cm", label: "Centimetres" },
-  { value: "m", label: "Metres" },
-  { value: "inch", label: "Inches" },
-  { value: "foot", label: "Feet" },
+  { value: "detect", label: msg("Detect from file") },
+  { value: "mm", label: msg("Millimetres") },
+  { value: "cm", label: msg("Centimetres") },
+  { value: "m", label: msg("Metres") },
+  { value: "inch", label: msg("Inches") },
+  { value: "foot", label: msg("Feet") },
 ];
 
 const OBJECT_OPTIONS: { value: ObjectsChoice; label: string; help: string }[] = [
-  { value: "ask", label: "Ask each time", help: "A question for each file with several objects." },
-  { value: "separate", label: "One part per object", help: "Each object becomes a part of its own." },
-  { value: "merge", label: "Merge into one part", help: "All of the file's objects become one part, each where it sits." },
+  { value: "ask", label: msg("Ask each time"), help: msg("A question for each file with several objects.") },
+  { value: "separate", label: msg("One part per object"), help: msg("Each object becomes a part of its own.") },
+  { value: "merge", label: msg("Merge into one part"), help: msg("All of the file's objects become one part, each where it sits.") },
 ];
 
 /**
@@ -32,7 +33,7 @@ export function ImportOptionsDialog({ onClose }: { onClose(): void }) {
 
   return (
     <Dialog
-      title="Import options"
+      title={t("Import options")}
       onClose={onClose}
       onOk={() => {
         useStore.getState().setImportOptions({ units, objects });
@@ -40,9 +41,9 @@ export function ImportOptionsDialog({ onClose }: { onClose(): void }) {
       }}
     >
       <section className="dlg-section">
-        <h3 className="dlg-section-title">Units</h3>
+        <h3 className="dlg-section-title">{t("Units")}</h3>
         <label className="dlg-field" htmlFor={unitId}>
-          <span className="dlg-label">Read the numbers in a file as</span>
+          <span className="dlg-label">{t("Read the numbers in a file as")}</span>
           <select
             id={unitId}
             className="dlg-input dlg-select"
@@ -52,28 +53,28 @@ export function ImportOptionsDialog({ onClose }: { onClose(): void }) {
           >
             {UNIT_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
-                {o.label}
+                {t(o.label)}
               </option>
             ))}
           </select>
           <span id={unitHelpId} className="dlg-help">
             {units === "detect"
-              ? "3MF, AMF and X3D files that name their unit are converted to millimetres. Other files are read as millimetres; a very small one asks whether it was made in metres."
-              : "Every file is read in this unit, whatever it says, and converted to millimetres."}
+              ? t("3MF, AMF and X3D files that name their unit are converted to millimetres. Other files are read as millimetres; a very small one asks whether it was made in metres.")
+              : t("Every file is read in this unit, whatever it says, and converted to millimetres.")}
           </span>
         </label>
       </section>
       <section className="dlg-section" aria-labelledby={objectsTitle}>
         <h3 id={objectsTitle} className="dlg-section-title">
-          Files with several objects
+          {t("Files with several objects")}
         </h3>
         <div className="dlg-choices" role="radiogroup" aria-labelledby={objectsTitle}>
           {OBJECT_OPTIONS.map((o) => (
             <label key={o.value} className="dlg-check">
               <input type="radio" name={objectsName} checked={objects === o.value} onChange={() => setObjects(o.value)} />
               <span>
-                <span className="dlg-check-label">{o.label}</span>
-                <span className="dlg-help">{o.help}</span>
+                <span className="dlg-check-label">{t(o.label)}</span>
+                <span className="dlg-help">{t(o.help)}</span>
               </span>
             </label>
           ))}

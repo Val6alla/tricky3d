@@ -18,6 +18,7 @@ import {
 import { pathStale, useCut, type InsertOrder } from "./store";
 import "../repair.css";
 import "./cut.css";
+import { msg, t } from "../../texts";
 
 /** A length as the fields show it: two decimals, "2.00". */
 export function formatLength(v: number): string {
@@ -26,14 +27,14 @@ export function formatLength(v: number): string {
 
 /** The line under the point buttons: how many points, and which is current. */
 export function pointsNote(count: number, current: number): string {
-  if (count === 0) return "No points yet. Click on the surface to add one.";
-  const which = current >= 0 ? `point ${current + 1} of ${count} is current` : `${count} points`;
-  return count === 1 ? `1 point (${which}). Click another to draw a line.` : `${count} points, ${which}.`;
+  if (count === 0) return t("No points yet. Click on the surface to add one.");
+  const which = current >= 0 ? t("point {current} of {count} is current", { current: current + 1, count }) : t("{n} points", { n: count });
+  return count === 1 ? t("1 point ({which}). Click another to draw a line.", { which }) : t("{n} points, {which}.", { n: count, which });
 }
 
 const ORDERS: { id: InsertOrder; label: string; hint: string }[] = [
-  { id: "nearest", label: "At nearest position", hint: "A new point goes into the line where it lengthens it least." },
-  { id: "last", label: "At last position", hint: "A new point goes right after the current point." },
+  { id: "nearest", label: msg("At nearest position"), hint: msg("A new point goes into the line where it lengthens it least.") },
+  { id: "last", label: msg("At last position"), hint: msg("A new point goes right after the current point.") },
 ];
 
 export function CutPanel() {
@@ -52,41 +53,41 @@ export function CutPanel() {
     <div className="rp cp">
       <div className="rp-panel rp-body">
         <div className="rp-group">
-          <h3 className="rp-title">Cut surfaces</h3>
-          <p className="rpanel-muted">Click points on the surface. The line between them follows the surface; Execute cut cuts it open along the line.</p>
+          <h3 className="rp-title">{t("Cut surfaces")}</h3>
+          <p className="rpanel-muted">{t("Click points on the surface. The line between them follows the surface; Execute cut cuts it open along the line.")}</p>
           <p className="cp-note" aria-live="polite">
             {pointsNote(count, current)}
           </p>
           <div className="cp-buttons">
-            <button type="button" className="clip-btn" disabled={count < 2} title="Make the point before the current one current" onClick={() => stepCurrentPoint(-1)}>
+            <button type="button" className="clip-btn" disabled={count < 2} title={t("Make the point before the current one current")} onClick={() => stepCurrentPoint(-1)}>
               <ChevronLeft size={14} aria-hidden="true" />
-              Previous point
+              {t("Previous point")}
             </button>
-            <button type="button" className="clip-btn" disabled={count < 2} title="Make the point after the current one current" onClick={() => stepCurrentPoint(1)}>
-              Next point
+            <button type="button" className="clip-btn" disabled={count < 2} title={t("Make the point after the current one current")} onClick={() => stepCurrentPoint(1)}>
+              {t("Next point")}
               <ChevronRight size={14} aria-hidden="true" />
             </button>
-            <button type="button" className="clip-btn" disabled={count === 0} title="Take out the point added last" onClick={undoLastPoint}>
+            <button type="button" className="clip-btn" disabled={count === 0} title={t("Take out the point added last")} onClick={undoLastPoint}>
               <Undo2 size={14} aria-hidden="true" />
-              Undo last point
+              {t("Undo last point")}
             </button>
-            <button type="button" className="clip-btn" disabled={count === 0} title="Start the line again" onClick={deleteAllPoints}>
+            <button type="button" className="clip-btn" disabled={count === 0} title={t("Start the line again")} onClick={deleteAllPoints}>
               <Trash size={14} aria-hidden="true" />
-              Delete all points
+              {t("Delete all points")}
             </button>
           </div>
         </div>
 
         <div className="rp-group">
-          <h3 className="rp-title">Line</h3>
+          <h3 className="rp-title">{t("Line")}</h3>
           <div className="rp-checks">
             <div className="cp-setting">
               <label className="clip-check">
                 <input type="checkbox" checked={settings.smooth} onChange={(e) => setCutSettings({ smooth: e.target.checked })} />
-                Smooth cut
+                {t("Smooth cut")}
               </label>
               <span className={`cp-field${settings.smooth ? "" : " is-off"}`}>
-                <label htmlFor={stepId}>Smooth step length</label>
+                <label htmlFor={stepId}>{t("Smooth step length")}</label>
                 <NumberField
                   id={stepId}
                   value={settings.step}
@@ -99,29 +100,29 @@ export function CutPanel() {
               </span>
             </div>
             <div className="cp-setting">
-              <label htmlFor={snapId}>Snap distance</label>
+              <label htmlFor={snapId}>{t("Snap distance")}</label>
               <span className="cp-field">
                 <NumberField id={snapId} value={settings.snap} format={formatLength} unit="mm" chars={6} onCommit={(v) => v >= 0 && setCutSettings({ snap: v })} />
               </span>
             </div>
-            <label className="clip-check" title="Join the last point back to the first (from three points on)">
+            <label className="clip-check" title={t("Join the last point back to the first (from three points on)")}>
               <input type="checkbox" checked={settings.closed} onChange={(e) => setCutSettings({ closed: e.target.checked })} />
-              Close line
+              {t("Close line")}
             </label>
             <div className="cp-setting">
-              <label className="clip-check" title="Draw the line again after every change">
+              <label className="clip-check" title={t("Draw the line again after every change")}>
                 <input type="checkbox" checked={settings.auto} onChange={(e) => setCutSettings({ auto: e.target.checked })} />
-                Automatic update
+                {t("Automatic update")}
               </label>
               <button
                 type="button"
                 className="clip-btn cp-update"
                 disabled={settings.auto || count < 2 || !stale}
-                title="Draw the line through the points as they are"
+                title={t("Draw the line through the points as they are")}
                 onClick={() => void routeCut()}
               >
                 <RefreshCw size={13} aria-hidden="true" />
-                Update
+                {t("Update")}
               </button>
             </div>
           </div>
@@ -129,13 +130,13 @@ export function CutPanel() {
 
         <div className="rp-group" role="radiogroup" aria-labelledby={`${orderName}-title`}>
           <h3 id={`${orderName}-title`} className="rp-title">
-            Order of new inserted point
+            {t("Order of new inserted point")}
           </h3>
           <div className="rp-checks">
             {ORDERS.map((o) => (
-              <label key={o.id} className="clip-check" title={o.hint}>
+              <label key={o.id} className="clip-check" title={t(o.hint)}>
                 <input type="radio" name={orderName} checked={settings.order === o.id} onChange={() => setCutSettings({ order: o.id })} />
-                {o.label}
+                {t(o.label)}
               </label>
             ))}
           </div>
@@ -143,13 +144,12 @@ export function CutPanel() {
 
         {(routing || stale) && count >= 2 && (
           <p className="rpanel-muted" aria-live="polite">
-            {routing ? "Drawing the line…" : "The line shown is out of date. Click Update."}
+            {routing ? t("Drawing the line…") : t("The line shown is out of date. Click Update.")}
           </p>
         )}
         {broken.length > 0 && (
           <p className="cp-problem" role="alert">
-            The line cannot follow the surface between {broken.join(", ")}: an open edge is in the way, or the points lie on
-            parts of the surface that do not meet. Move or delete one of them.
+            {t("The line cannot follow the surface between {points}: an open edge is in the way, or the points lie on parts of the surface that do not meet. Move or delete one of them.", { points: broken.join(", ") })}
           </p>
         )}
         {routeError && (
@@ -157,22 +157,22 @@ export function CutPanel() {
             {routeError}
           </p>
         )}
-        {closes && <p className="rpanel-muted">The line is closed: after the cut, what it encloses is a shell of its own (Select shell picks it).</p>}
+        {closes && <p className="rpanel-muted">{t("The line is closed: after the cut, what it encloses is a shell of its own (Select shell picks it).")}</p>}
       </div>
       <div className="rp-footer">
         <button
           type="button"
           className="clip-btn clip-btn-primary"
           disabled={busy || count < 2 || broken.length > 0}
-          title="Cut the surface open along the line"
+          title={t("Cut the surface open along the line")}
           onClick={() => void executeCut()}
         >
           <Scissors size={14} aria-hidden="true" />
-          Execute cut
+          {t("Execute cut")}
         </button>
-        <button type="button" className="clip-btn" disabled={busy} title="Leave Cut surfaces; the points go" onClick={closeCutMode}>
+        <button type="button" className="clip-btn" disabled={busy} title={t("Leave Cut surfaces; the points go")} onClick={closeCutMode}>
           <X size={14} aria-hidden="true" />
-          Close
+          {t("Close")}
         </button>
       </div>
     </div>

@@ -1,16 +1,17 @@
 import { useMemo, useState, type KeyboardEvent } from "react";
-import { activate, effectiveStatus, missingFor, shortcutOf, type Feature } from "../features";
-import { findCommands } from "../menus/places";
+import { activate, effectiveStatus, labelOf, missingFor, shortcutOf, type Feature } from "../features";
+import { findCommands, shownPath } from "../menus/places";
 import { useStore } from "../store";
 import { toast } from "../ui";
 import { Dialog } from "./Dialog";
 import "./findCommand.css";
+import { t } from "../texts";
 
 /** Closes the window and runs the command, or says what it still needs and leaves the window open. */
 export function runFound(f: Feature, onClose: () => void): void {
-  const missing = missingFor(f);
+  const missing = t(missingFor(f) ?? "");
   if (missing) {
-    toast(`${f.label}: ${missing.charAt(0).toLowerCase()}${missing.slice(1).replace(/\.$/, "")}.`);
+    toast(`${labelOf(f)}: ${missing.charAt(0).toLowerCase()}${missing.slice(1).replace(/\.$/, "")}.`);
     return;
   }
   // Closed first: the command may open a dialog of its own.
@@ -39,16 +40,16 @@ export function FindCommandDialog({ onClose, start = "" }: { onClose(): void; st
   }
 
   return (
-    <Dialog title="Find a command" onClose={onClose} onOk={() => found[at] && runFound(found[at].feature, onClose)} okLabel="Run" okDisabled={!found[at]} className="dlg-find">
+    <Dialog title={t("Find a command")} onClose={onClose} onOk={() => found[at] && runFound(found[at].feature, onClose)} okLabel={t("Run")} okDisabled={!found[at]} className="dlg-find">
       <input
         className="dlg-input"
         type="text"
         role="combobox"
-        aria-label="Command name"
+        aria-label={t("Command name")}
         aria-expanded={found.length > 0}
         aria-controls="find-command-list"
         aria-activedescendant={found[at] ? `find-command-${at}` : undefined}
-        placeholder="Type a few letters"
+        placeholder={t("Type a few letters")}
         autoComplete="off"
         spellCheck={false}
         value={query}
@@ -58,7 +59,7 @@ export function FindCommandDialog({ onClose, start = "" }: { onClose(): void; st
         }}
         onKeyDown={onKeyDown}
       />
-      <div id="find-command-list" className="find-list" role="listbox" aria-label="Commands">
+      <div id="find-command-list" className="find-list" role="listbox" aria-label={t("Commands")}>
         {found.map(({ feature: f, path }, i) => {
           const Icon = f.icon;
           const soon = effectiveStatus(f) === "soon";
@@ -76,16 +77,16 @@ export function FindCommandDialog({ onClose, start = "" }: { onClose(): void; st
             >
               <Icon size={16} aria-hidden />
               <span className="find-name">
-                {f.label}
-                {soon && <span className="soon-pill">Soon</span>}
-                <span className="find-path">{path.join(" › ")}</span>
+                {t(f.label)}
+                {soon && <span className="soon-pill">{t("Soon")}</span>}
+                <span className="find-path">{shownPath(path).join(" › ")}</span>
               </span>
-              {missing && <span className="find-missing">{missing.replace(/\.$/, "")}</span>}
+              {missing && <span className="find-missing">{t(missing).replace(/\.$/, "")}</span>}
               {shortcutOf(f) && <kbd className="find-key">{shortcutOf(f)}</kbd>}
             </div>
           );
         })}
-        {query.trim() !== "" && found.length === 0 && <p className="dlg-muted">No command has these letters in its name or place.</p>}
+        {query.trim() !== "" && found.length === 0 && <p className="dlg-muted">{t("No command has these letters in its name or place.")}</p>}
       </div>
     </Dialog>
   );

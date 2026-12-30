@@ -3,9 +3,10 @@ import { HelpButton } from "../help/HelpButton";
 import { dialogTopic } from "../help/topics";
 import { useUi } from "../ui";
 import "./dialogs.css";
+import { msg, t } from "../texts";
 
 const FOCUSABLE =
-  'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  msg("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex=\"-1\"])");
 
 interface DialogProps {
   title: string;
@@ -55,7 +56,7 @@ export function Dialog({
   okLabel = "OK",
   okDisabled = false,
   secondary,
-  closeLabel = "Close",
+  closeLabel = t("Close"),
   closeDisabled = false,
   className,
   help,
@@ -121,7 +122,7 @@ export function Dialog({
           {onOk ? (
             <>
               <button type="button" className="dlg-btn" onClick={secondary?.onClick ?? onClose}>
-                {secondary?.label ?? "Cancel"}
+                {secondary?.label ?? t("Cancel")}
               </button>
               <button type="button" className="dlg-btn dlg-btn-primary" disabled={okDisabled} onClick={onOk}>
                 {okLabel}

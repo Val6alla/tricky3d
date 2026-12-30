@@ -13,6 +13,7 @@ import { applyRepair, failedChecks, lastCheck, repairedPartName, workingCopyChan
 import { useRepair } from "../store";
 import type { ApplyMode, LoosePiece, RepairSession, RepairStatus } from "../types";
 import "./dialogs.css";
+import { t } from "../../texts";
 
 export interface ApplyChoice {
   mode: ApplyMode;
@@ -23,9 +24,9 @@ export interface ApplyChoice {
 /** The dialog's choices in order, worded for the part named `partName`. */
 export function applyChoices(partName: string): ApplyChoice[] {
   return [
-    { mode: "remove", label: "Remove old part", help: "The repaired part takes the old part's place, name and colour." },
-    { mode: "keep", label: "Keep old part", help: `The repaired part is added after it as “${partName} (repaired)”.` },
-    { mode: "compare", label: "Keep old part and compare", help: "Both parts stay, with the old one made transparent." },
+    { mode: "remove", label: t("Remove old part"), help: t("The repaired part takes the old part's place, name and colour.") },
+    { mode: "keep", label: t("Keep old part"), help: t("The repaired part is added after it as “{partName} (repaired)”.", { partName }) },
+    { mode: "compare", label: t("Keep old part and compare"), help: t("Both parts stay, with the old one made transparent.") },
   ];
 }
 
@@ -45,7 +46,7 @@ export function applySummary(current: Pick<RepairSession, "mesh" | "initialMesh"
   const changes = (lastCheck(current)?.summary ?? []).filter((line) => !warnings.includes(line)).slice(0, 2);
   if (changes.length === 0) {
     const [was, is] = [current.initialMesh, current.mesh].map((m) => m.indices.length / 3);
-    changes.push(was === is ? `The part still has ${formatCount(is)} triangles.` : `The part went from ${formatCount(was)} to ${formatCount(is)} triangles.`);
+    changes.push(was === is ? t("The part still has {n} triangles.", { n: formatCount(is) }) : t("The part went from {was} to {n} triangles.", { was: formatCount(was), n: formatCount(is) }));
   }
   return { changes, warnings };
 }
@@ -105,7 +106,7 @@ export function ApplyRepairForm({ partName, changed, changes, warnings, loose, p
   const group = useId();
 
   return (
-    <Dialog title="Apply repair" onClose={onClose} onOk={() => confirmApply(mode, onClose)} okLabel="Apply">
+    <Dialog title={t("Apply repair")} onClose={onClose} onOk={() => confirmApply(mode, onClose)} okLabel={t("Apply")}>
       {changed ? (
         <div className="rp-apply-changes">
           {changes.map((line) => (
@@ -121,31 +122,31 @@ export function ApplyRepairForm({ partName, changed, changes, warnings, loose, p
           ))}
         </div>
       ) : (
-        <p className="dlg-note">Nothing was changed, so the part stays as it was.</p>
+        <p className="dlg-note">{t("Nothing was changed, so the part stays as it was.")}</p>
       )}
-      {changed && pictures && <p className="dlg-note">The pictures of the part's file become one colour per triangle.</p>}
+      {changed && pictures && <p className="dlg-note">{t("The pictures of the part's file become one colour per triangle.")}</p>}
       {changed && loose.length > 0 && (
         <>
-          <ul className="rp-apply-pieces" aria-label="Loose pieces">
+          <ul className="rp-apply-pieces" aria-label={t("Loose pieces")}>
             {loose.map((piece, i) => (
               <li key={i}>
                 <span>{pieceText(piece)}</span>
-                <button type="button" className="clip-btn" title="Close this window and show the piece. The repair stays open." onClick={() => lookAtPiece(i, onClose)}>
-                  Show piece
+                <button type="button" className="clip-btn" title={t("Close this window and show the piece. The repair stays open.")} onClick={() => lookAtPiece(i, onClose)}>
+                  {t("Show piece")}
                 </button>
               </li>
             ))}
           </ul>
-          <p className="dlg-note">Loose pieces stay listed under the part in the parts tree.</p>
+          <p className="dlg-note">{t("Loose pieces stay listed under the part in the parts tree.")}</p>
         </>
       )}
-      <div className="dlg-choices" role="radiogroup" aria-label="Apply repair">
+      <div className="dlg-choices" role="radiogroup" aria-label={t("Apply repair")}>
         {applyChoices(partName).map((c) => (
           <label key={c.mode} className="dlg-check">
             <input type="radio" name={group} checked={mode === c.mode} onChange={() => setMode(c.mode)} />
             <span>
-              <span className="dlg-check-label">{c.label}</span>
-              <span className="dlg-help">{c.help}</span>
+              <span className="dlg-check-label">{t(c.label)}</span>
+              <span className="dlg-help">{t(c.help)}</span>
             </span>
           </label>
         ))}

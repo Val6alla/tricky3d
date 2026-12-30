@@ -6,6 +6,7 @@ import type { DuplicateMode } from "./arrange/types";
 import type { FaceMatch } from "./arrange/fit";
 import type { NamePattern } from "./order/names";
 import type { ExportOptions, Part, TransformMode, Vec3 } from "./store";
+import { t } from "./texts";
 
 export type ToastKind = "info" | "warn" | "error";
 
@@ -253,7 +254,7 @@ const MAX_TOASTS = 4;
 /** Shows a short message at the bottom of the window. Errors stay up longer so they can be read. */
 export function toast(message: string, kind: ToastKind = "info", action?: ToastAction) {
   const id = ++toastSeq;
-  useUi.setState((s) => ({ toasts: [...s.toasts, { id, message, kind, action }].slice(-MAX_TOASTS) }));
+  useUi.setState((s) => ({ toasts: [...s.toasts, { id, message: t(message), kind, action }].slice(-MAX_TOASTS) }));
   window.setTimeout(() => useUi.getState().dismissToast(id), action ? TOAST_MS * 4 : kind === "error" ? TOAST_MS * 2 : TOAST_MS);
 }
 

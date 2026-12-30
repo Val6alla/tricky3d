@@ -4,14 +4,15 @@ import { PlateBar } from "../plates/PlateDialogs";
 import { PartsTree } from "./PartsTree";
 import { Splitter, usePanelWidth, type PanelSize } from "./Splitter";
 import "./layout.css";
+import { msg, t } from "../texts";
 
 export const SIDEBAR_SIZE: PanelSize = { storageKey: "tricky3d.sidebarWidth", min: 180, max: 480, initial: 260 };
 
 type DockTab = "machines" | "jobs";
 
 const DOCK_TABS: { id: DockTab; label: string; message: string }[] = [
-  { id: "machines", label: "My Machines", message: "Machine setups are coming in a future version." },
-  { id: "jobs", label: "Joblist", message: "Build jobs are coming in a future version." },
+  { id: "machines", label: msg("My Machines"), message: msg("Machine setups are coming in a future version.") },
+  { id: "jobs", label: msg("Joblist"), message: msg("Build jobs are coming in a future version.") },
 ];
 
 export function Sidebar() {
@@ -19,13 +20,13 @@ export function Sidebar() {
   const hideSoon = useStore((s) => s.hideSoon);
 
   return (
-    <aside className="side-panel sidebar" style={{ width, minWidth: SIDEBAR_SIZE.min }} aria-label="Parts">
+    <aside className="side-panel sidebar" style={{ width, minWidth: SIDEBAR_SIZE.min }} aria-label={t("Parts")}>
       <div className="side-panel-content">
         <PlateBar />
         <PartsTree />
         {!hideSoon && <Dock />}
       </div>
-      <Splitter edge="right" size={SIDEBAR_SIZE} width={width} onResize={setWidth} label="Resize parts sidebar" />
+      <Splitter edge="right" size={SIDEBAR_SIZE} width={width} onResize={setWidth} label={t("Resize parts sidebar")} />
     </aside>
   );
 }
@@ -47,26 +48,26 @@ function Dock() {
 
   return (
     <div className="sidebar-dock">
-      <div className="sidebar-tabs" role="tablist" aria-label="Machines and jobs" onKeyDown={onKeyDown}>
-        {DOCK_TABS.map((t) => (
+      <div className="sidebar-tabs" role="tablist" aria-label={t("Machines and jobs")} onKeyDown={onKeyDown}>
+        {DOCK_TABS.map((entry) => (
           <button
-            key={t.id}
-            id={`${baseId}-tab-${t.id}`}
+            key={entry.id}
+            id={`${baseId}-tab-${entry.id}`}
             type="button"
             className="sidebar-tab"
             role="tab"
-            aria-selected={t.id === tab}
+            aria-selected={entry.id === tab}
             aria-controls={`${baseId}-panel`}
-            tabIndex={t.id === tab ? 0 : -1}
-            onClick={() => setTab(t.id)}
+            tabIndex={entry.id === tab ? 0 : -1}
+            onClick={() => setTab(entry.id)}
           >
-            {t.label}
-            <span className="soon-pill">Soon</span>
+            {t(entry.label)}
+            <span className="soon-pill">{t("Soon")}</span>
           </button>
         ))}
       </div>
       <div id={`${baseId}-panel`} className="sidebar-dock-body" role="tabpanel" aria-labelledby={`${baseId}-tab-${tab}`}>
-        {current.message}
+        {t(current.message)}
       </div>
     </div>
   );

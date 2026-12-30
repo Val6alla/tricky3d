@@ -3,6 +3,7 @@ import { useStore } from "../../store";
 import { coloursOf, NO_REPAIR_COLOURS } from "../colours";
 import { useRepair } from "../store";
 import { SliderField } from "./controls";
+import { t } from "../../texts";
 
 /** Slim faces: the smallest angle of a triangle is at most 60° (equilateral), so the slider ends there. */
 export const SLIM_ANGLE_MAX = 60;
@@ -18,42 +19,42 @@ export function ViewTab() {
 
   return (
     <div className="rp-body">
-      <section className="rp-group" aria-label="Part">
-        <h3 className="rp-title">Part</h3>
+      <section className="rp-group" aria-label={t("Part")}>
+        <h3 className="rp-title">{t("Part")}</h3>
         <div className="rp-checks">
           <label
             className="clip-check rp-check"
-            title={coloured ? "Draw the part in the colours of its file, one colour per triangle. Highlights stay on top." : `${NO_REPAIR_COLOURS}.`}
+            title={coloured ? t("Draw the part in the colours of its file, one colour per triangle. Highlights stay on top.") : `${NO_REPAIR_COLOURS}.`}
           >
             <input type="checkbox" disabled={!coloured} checked={coloured && view.textures} onChange={(e) => setView({ textures: e.target.checked })} />
-            Show textures
+            {t("Show textures")}
           </label>
           {!hideSoon && (
-            <label className="clip-check rp-check is-soon" title="Show transparent part is coming in a future version.">
+            <label className="clip-check rp-check is-soon" title={t("Show transparent part is coming in a future version.")}>
               <input type="checkbox" disabled checked={false} readOnly />
-              Show transparent part
-              <span className="soon-pill">Soon</span>
+              {t("Show transparent part")}
+              <span className="soon-pill">{t("Soon")}</span>
             </label>
           )}
         </div>
         {!coloured && <p className="rpanel-muted">{NO_REPAIR_COLOURS}.</p>}
       </section>
-      <section className="rp-group" aria-label="Show slim faces">
-        <h3 className="rp-title">Show slim faces</h3>
+      <section className="rp-group" aria-label={t("Show slim faces")}>
+        <h3 className="rp-title">{t("Show slim faces")}</h3>
         <div className="rp-checks">
-          <label className="clip-check rp-check" title="Draw triangles with a smallest angle below the limit in blue">
+          <label className="clip-check rp-check" title={t("Draw triangles with a smallest angle below the limit in blue")}>
             <input type="checkbox" checked={view.slimColored} onChange={(e) => setView({ slimColored: e.target.checked })} />
             <span className="rp-swatch rp-swatch-slim" aria-hidden="true" />
-            Colored
+            {t("Colored")}
           </label>
-          <label className="clip-check rp-check" title="Draw the edges of slim triangles">
+          <label className="clip-check rp-check" title={t("Draw the edges of slim triangles")}>
             <input type="checkbox" checked={view.slimEdges} onChange={(e) => setView({ slimEdges: e.target.checked })} />
             <span className="rp-swatch rp-swatch-slim is-line" aria-hidden="true" />
-            Highlight edges
+            {t("Highlight edges")}
           </label>
         </div>
         <SliderField
-          label="Smallest angle"
+          label={t("Smallest angle")}
           value={view.slimAngle}
           min={0}
           max={SLIM_ANGLE_MAX}
@@ -62,12 +63,12 @@ export function ViewTab() {
           disabled={!slim}
           onChange={(slimAngle) => setView({ slimAngle })}
         />
-        <p className="rpanel-muted">Slim faces are triangles whose smallest angle is below this.</p>
+        <p className="rpanel-muted">{t("Slim faces are triangles whose smallest angle is below this.")}</p>
       </section>
-      <section className="rp-group" aria-label="Surface selection">
-        <h3 className="rp-title">Surface selection</h3>
+      <section className="rp-group" aria-label={t("Surface selection")}>
+        <h3 className="rp-title">{t("Surface selection")}</h3>
         <SliderField
-          label="Tolerance"
+          label={t("Tolerance")}
           value={view.surfaceTolerance}
           min={0}
           max={SURFACE_TOLERANCE_MAX}
@@ -75,7 +76,7 @@ export function ViewTab() {
           unit="°"
           onChange={(surfaceTolerance) => setView({ surfaceTolerance })}
         />
-        <p className="rpanel-muted">The Surface tool grows across edges that bend by at most this angle; 180° takes the whole connected surface.</p>
+        <p className="rpanel-muted">{t("The Surface tool grows across edges that bend by at most this angle; 180° takes the whole connected surface.")}</p>
       </section>
     </div>
   );

@@ -7,6 +7,7 @@ import { formatCount } from "../info";
 import { useStore, type MeshData } from "../store";
 import { checkMeshes } from "./ipc";
 import type { RepairCheck, RepairStatus } from "./types";
+import { listOf, t, tn } from "../texts";
 
 const checks = new WeakMap<MeshData, RepairCheck>();
 /** Meshes whose check failed: not tried again, so a mesh Rust rejects cannot keep the loop busy. */
@@ -71,25 +72,28 @@ export function checkFromStatus(status: RepairStatus): RepairCheck {
   return { closed, oriented, holes, borderEdges, nonManifoldEdges, invertedTriangles };
 }
 
-const plural = (n: number, one: string, many: string) => `${formatCount(n)} ${n === 1 ? one : many}`;
-
 /**
  * The badge tooltip, "Needs repair: 4 holes, 80,437 inverted triangles", or null when the mesh is closed and
  * oriented (no badge). Open edges are named only when there are border edges but no hole loop was counted.
  */
 export function badgeText(check: RepairCheck): string | null {
   if (check.closed && check.oriented) return null;
-  const parts: string[] = [];
-  if (check.holes > 0) parts.push(plural(check.holes, "hole", "holes"));
-  else if (check.borderEdges > 0) parts.push(plural(check.borderEdges, "open edge", "open edges"));
-  if (check.nonManifoldEdges > 0) parts.push(plural(check.nonManifoldEdges, "non-manifold edge", "non-manifold edges"));
-  if (check.invertedTriangles > 0) parts.push(plural(check.invertedTriangles, "inverted triangle", "inverted triangles"));
-  if (parts.length === 0) {
-    const what = [!check.closed && "not closed", !check.oriented && "not oriented"].filter(Boolean).join(" and ");
-    return `Needs repair: the mesh is ${what}`;
-  }
-  return `Needs repair: ${parts.join(", ")}`;
+  const counts = damageCounts(check);
+  return counts ? t("Needs repair: {problems}", { problems: counts }) : t("Needs repair: the mesh is {what}", { what: damageText(check) });
 }
+
+/** "4 holes, 80,437 inverted triangles", or "" when nothing was counted. */
+export function damageCounts({ holes, borderEdges, nonManifoldEdges, invertedTriangles }: RepairCheck): string {
+  const parts: string[] = [];
+  if (holes > 0) parts.push(tn("{n} hole", "{n} holes", holes, { n: formatCount(holes) }));
+  else if (borderEdges > 0) parts.push(tn("{n} open edge", "{n} open edges", borderEdges, { n: formatCount(borderEdges) }));
+  if (nonManifoldEdges > 0) parts.push(tn("{n} non-manifold edge", "{n} non-manifold edges", nonManifoldEdges, { n: formatCount(nonManifoldEdges) }));
+  if (invertedTriangles > 0) parts.push(tn("{n} inverted triangle", "{n} inverted triangles", invertedTriangles, { n: formatCount(invertedTriangles) }));
+  return parts.join(", ");
+}
+
+/** "not closed and not oriented". */
+export const damageText = (check: RepairCheck): string => listOf([...(check.closed ? [] : [t("not closed")]), ...(check.oriented ? [] : [t("not oriented")])]);
 
 /** The first part mesh, in tree order, that has neither a check nor a failed one. */
 function nextUnchecked(): MeshData | null {

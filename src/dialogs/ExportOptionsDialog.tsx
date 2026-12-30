@@ -4,6 +4,7 @@ import type { ExportType } from "../io/ipc";
 import type { ExportOptions } from "../store";
 import { Dialog } from "./Dialog";
 import { answerPrompt } from "./PlacePromptDialog";
+import { t } from "../texts";
 
 export interface ExportOptionsDialogProps {
   /** How many parts are being exported; "Several parts" only shows for more than one, or for loose pieces. */
@@ -47,14 +48,14 @@ export function ExportOptionsDialog({ count, shells = count, options, resolve, o
 
   return (
     <Dialog
-      title={count === 1 ? "Export 1 part" : `Export ${count} parts`}
+      title={count === 1 ? t("Export 1 part") : t("Export {n} parts", { n: count })}
       onClose={() => answerPrompt(resolve, onClose, null)}
       onOk={() => answerPrompt(resolve, onClose, { type, stl, parts })}
-      okLabel="Continue"
+      okLabel={t("Continue")}
     >
       <div className="dlg-type">
         <label className="dlg-label" htmlFor={typeId}>
-          File type
+          {t("File type")}
         </label>
         <select id={typeId} className="dlg-input dlg-select" value={type} onChange={(e) => setType(EXPORT_TYPES.find((t) => t === e.target.value) ?? "stl")}>
           {EXPORT_TYPES.map((t) => (
@@ -67,47 +68,47 @@ export function ExportOptionsDialog({ count, shells = count, options, resolve, o
       {type === "stl" && (
         <section className="dlg-section" aria-labelledby={stlTitle}>
           <h3 id={stlTitle} className="dlg-section-title">
-            STL type
+            {t("STL type")}
           </h3>
           <div className="dlg-choices" role="radiogroup" aria-labelledby={stlTitle}>
-            <Choice name={stlName} checked={stl === "binary"} label="Binary" help="Small and quick to read. Most programs expect this." onPick={() => setStl("binary")} />
-            <Choice name={stlName} checked={stl === "ascii"} label="ASCII" help="Plain text you can read, several times larger." onPick={() => setStl("ascii")} />
+            <Choice name={stlName} checked={stl === "binary"} label={t("Binary")} help={t("Small and quick to read. Most programs expect this.")} onPick={() => setStl("binary")} />
+            <Choice name={stlName} checked={stl === "ascii"} label="ASCII" help={t("Plain text you can read, several times larger.")} onPick={() => setStl("ascii")} />
           </div>
         </section>
       )}
       {(count > 1 || shells > count) && (
         <section className="dlg-section" aria-labelledby={partsTitle}>
           <h3 id={partsTitle} className="dlg-section-title">
-            Several parts
+            {t("Several parts")}
           </h3>
           <div className="dlg-choices" role="radiogroup" aria-labelledby={partsTitle}>
             <Choice
               name={partsName}
               checked={parts === "one-file"}
-              label="One file with all parts"
-              help="You name the file in the next dialog."
+              label={t("One file with all parts")}
+              help={t("You name the file in the next dialog.")}
               onPick={() => setParts("one-file")}
             />
             {count > 1 && (
               <Choice
                 name={partsName}
                 checked={parts === "per-part"}
-                label="One file per part"
-                help="Each file is named after its part. In the next dialog, pick the folder."
+                label={t("One file per part")}
+                help={t("Each file is named after its part. In the next dialog, pick the folder.")}
                 onPick={() => setParts("per-part")}
               />
             )}
             <Choice
               name={partsName}
               checked={parts === "per-shell"}
-              label="One file per shell"
-              help="Each loose piece of a part gets a file of its own, named after the part with its number."
+              label={t("One file per shell")}
+              help={t("Each loose piece of a part gets a file of its own, named after the part with its number.")}
               onPick={() => setParts("per-shell")}
             />
           </div>
         </section>
       )}
-      <p className="dlg-note">Parts are written exactly where they sit on the platform, so they keep their places relative to each other.</p>
+      <p className="dlg-note">{t("Parts are written exactly where they sit on the platform, so they keep their places relative to each other.")}</p>
     </Dialog>
   );
 }

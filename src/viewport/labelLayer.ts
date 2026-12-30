@@ -24,6 +24,7 @@ import type { ViewCamera } from "./cameras";
 import type { VpTheme } from "./theme";
 import type { SceneLayer } from "./util";
 import "../label/label.css";
+import { t } from "../texts";
 
 /** Over the parts, like the measurements. */
 const ORDER = 21;
@@ -114,7 +115,7 @@ export function createLabelLayer(theme: VpTheme, host: HTMLElement): LabelLayer 
     }
     const el = document.createElement("div");
     el.className = className;
-    el.title = kind === "centre" ? "Drag to move the label" : kind === "corner" ? "Drag to size and turn the label (Ctrl turns only, Shift sizes only)" : "Drag to point the tag";
+    el.title = kind === "centre" ? t("Drag to move the label") : kind === "corner" ? t("Drag to size and turn the label (Ctrl turns only, Shift sizes only)") : t("Drag to point the tag");
     el.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
       e.preventDefault();

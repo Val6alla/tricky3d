@@ -20,6 +20,7 @@ import { leftOutParts, transformTargets, type Targets } from "../transformTools"
 import { prompt, startTask, toast, useUi, type SplitAnswer, type TaskHandle, type ToastKind } from "../ui";
 import { manifoldSplit } from "./manifoldClient";
 import type { CutOptions, CutPlane } from "./types";
+import { msg, t, tn } from "../texts";
 
 // ---------------------------------------------------------------------------------------------
 // Targets and messages (pure)
@@ -30,9 +31,9 @@ export interface OpWords {
   past: string;
 }
 
-export const SPLIT_WORDS: OpWords = { verb: "split", past: "split" };
-export const MERGE_WORDS: OpWords = { verb: "merge", past: "merged" };
-export const CUT_WORDS: OpWords = { verb: "cut", past: "cut" };
+export const SPLIT_WORDS: OpWords = { verb: msg("split", "to do"), past: msg("split", "done") };
+export const MERGE_WORDS: OpWords = { verb: msg("merge", "to do"), past: msg("merged", "done") };
+export const CUT_WORDS: OpWords = { verb: msg("cut", "to do"), past: msg("cut", "done") };
 
 /**
  * The parts an operation acts on, with the ones left out counted: the selected parts that are shown and unlocked
@@ -46,47 +47,48 @@ export function scopeTargets(s: Pick<AppState, "parts" | "selection">, scope: Cu
  * Why the targets are not enough to run on (at least `min` parts), in the words of the transform commands; null
  * when they are. When parts were left out, that is the reason given, since selecting more would not help.
  */
-export function targetProblem(t: Targets, words: OpWords, scope: CutScope, min = 1): { message: string; kind: ToastKind } | null {
-  if (t.parts.length >= min) return null;
-  const { verb, past } = words;
+export function targetProblem(item: Targets, words: OpWords, scope: CutScope, min = 1): { message: string; kind: ToastKind } | null {
+  if (item.parts.length >= min) return null;
+  const verb = t(words.verb, {}, "to do");
+  const past = t(words.past, {}, "done");
   let reason = "";
-  if (t.locked && t.hidden) reason = `Hidden or locked parts cannot be ${past}.`;
-  else if (t.locked) reason = `Locked parts cannot be ${past}. Unlock them first.`;
-  else if (t.hidden) reason = `Hidden parts cannot be ${past}. Show them first.`;
+  if (item.locked && item.hidden) reason = t("Hidden or locked parts cannot be {past}.", { past });
+  else if (item.locked) reason = t("Locked parts cannot be {past}. Unlock them first.", { past });
+  else if (item.hidden) reason = t("Hidden parts cannot be {past}. Show them first.", { past });
   const ask =
-    min > 1 ? `Select at least ${min} parts to ${verb}.` : scope === "all" ? `There are no parts to ${verb}.` : `Select the parts to ${verb} first.`;
+    min > 1 ? t("Select at least {min} parts to {verb}.", { min, verb }) : scope === "all" ? t("There are no parts to {verb}.", { verb }) : t("Select the parts to {verb} first.", { verb });
   if (!reason) return { message: ask, kind: "info" };
   // One usable part of the two Merge needs: both halves of the story matter.
-  return { message: min > 1 && t.parts.length > 0 ? `${ask} ${reason}` : reason, kind: "warn" };
+  return { message: min > 1 && item.parts.length > 0 ? `${ask} ${reason}` : reason, kind: "warn" };
 }
 
 /** "1 hidden part and 2 locked parts were not cut."; null when nothing was left out. */
-export function leftOutMessage(t: Pick<Targets, "hidden" | "locked">, past: string): string | null {
-  const n = t.hidden + t.locked;
-  return n ? `${leftOutParts(t)} ${n === 1 ? "was" : "were"} not ${past}.` : null;
+export function leftOutMessage(left: Pick<Targets, "hidden" | "locked">, past: string): string | null {
+  const n = left.hidden + left.locked;
+  return n ? tn("{parts} was not {past}.", "{parts} were not {past}.", n, { parts: leftOutParts(left), past: t(past, {}, "done") }) : null;
 }
 
-export const WAIT_MESSAGE = "Wait for the current operation to finish.";
+export const WAIT_MESSAGE = msg("Wait for the current operation to finish.");
 
 /** The cut warning, shown once per cut. Repair after the cut may close a damaged hollow part's pieces as solid ones. */
 export const OPEN_CUT_WARNING =
-  "Part was not closed. Some cut surfaces could not be filled. It is better to undo, run Extended repair, and then cut.";
+  msg("Part was not closed. Some cut surfaces could not be filled. It is better to undo, run Extended repair, and then cut.");
 
 export function staleMessage(op: string): string {
-  return `${op} was stopped because the parts changed while it ran.`;
+  return t("{op} was stopped because the parts changed while it ran.", { op: t(op) });
 }
 
 export function singleShellMessage(targets: number): string {
-  return targets === 1 ? "Part has only one shell." : "Each selected part has only one shell.";
+  return targets === 1 ? t("Part has only one shell.") : t("Each selected part has only one shell.");
 }
 
 /** Info after a split where some of the parts had a single shell and stayed. */
 export function keptSingleMessage(n: number): string {
-  return n === 1 ? "1 part has only one shell and was left as it is." : `${n} parts have only one shell and were left as they are.`;
+  return n === 1 ? t("1 part has only one shell and was left as it is.") : t("{n} parts have only one shell and were left as they are.", { n });
 }
 
 export function noCutMessage(scope: CutScope): string {
-  return `The plane does not cut any of the ${scope === "all" ? "parts" : "selected parts"}.`;
+  return scope === "all" ? t("The plane does not cut any of the parts.") : t("The plane does not cut any of the selected parts.");
 }
 
 /**
@@ -99,9 +101,9 @@ export function noCutMessage(scope: CutScope): string {
 export function unionShellMessage(resultShells: number, bodies: readonly number[]): string | null {
   if (resultShells <= 1) return null;
   const total = bodies.reduce((n, k) => n + k, 0);
-  const count = `The result has ${resultShells} separate shells.`;
-  if (resultShells === total) return `Parts don't touch. ${count}`;
-  return bodies.every((k) => k === 1) ? `Some parts don't touch. ${count}` : count;
+  const count = t("The result has {n} separate shells.", { n: resultShells });
+  if (resultShells === total) return t("Parts don't touch. {count}", { count });
+  return bodies.every((k) => k === 1) ? t("Some parts don't touch. {count}", { count }) : count;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -343,7 +345,7 @@ export function commit(plan: Plan, inputs: readonly Part[], label: string): void
 }
 
 /** What a cut says when it is done: with both pieces in place the picture hardly changes. */
-export const cutDoneMessage = (plan: Plan): string => `Cut into ${madeOf(plan).length} parts`;
+export const cutDoneMessage = (plan: Plan): string => t("Cut into {n} parts", { n: madeOf(plan).length });
 
 const partMesh = (p: Part): PartMesh => ({ name: p.name, mesh: p.mesh, matrix: p.matrix });
 
@@ -361,7 +363,7 @@ export function fromWorker<T>(request: Promise<T>): Promise<T> {
  */
 export async function measure(meshes: MeshData[]): Promise<AnalyzedMesh[]> {
   const measured = await analyzeMeshes(meshes);
-  if (measured.length !== meshes.length) throw new Error("Some results came back without their measurements.");
+  if (measured.length !== meshes.length) throw new Error(t("Some results came back without their measurements."));
   return meshes.map((mesh, i) => ({ mesh, ...measured[i] }));
 }
 
@@ -370,17 +372,17 @@ export async function measure(meshes: MeshData[]): Promise<AnalyzedMesh[]> {
 
 /** Edit shells › Split shells into parts: each shell of each selected part becomes its own part. */
 export async function splitShellsCommand(): Promise<void> {
-  if (browserOnly("Splitting shells") || refuseWhileRepairing() || refuseWhileBusy()) return;
+  if (browserOnly(t("Splitting shells")) || refuseWhileRepairing() || refuseWhileBusy()) return;
   const s = useStore.getState();
-  const t = targetsOrExplain(scopeTargets(s, "selected"), SPLIT_WORDS, "selected");
-  if (!t) return;
-  reportLeftOut(t, SPLIT_WORDS.past);
-  const inputs = t.parts;
+  const item = targetsOrExplain(scopeTargets(s, "selected"), SPLIT_WORDS, "selected");
+  if (!item) return;
+  reportLeftOut(item, SPLIT_WORDS.past);
+  const inputs = item.parts;
   const generation = s.generation;
   const held: { plan: SplitPlan | null } = { plan: null };
-  await exclusive({ task: `Splitting ${countParts(inputs.length)}`, failure: "Could not split the parts" }, async () => {
+  await exclusive({ task: t("Splitting {parts}", { parts: countParts(inputs.length) }), failure: t("Could not split the parts") }, async () => {
     const results = await splitShells(inputs.map(partMesh));
-    if (!stillCurrent("Split shells", inputs, generation)) return;
+    if (!stillCurrent(t("Split shells"), inputs, generation)) return;
     const plan = planSplit(inputs, results);
     if (plan.groups.length === 0) {
       toast(singleShellMessage(inputs.length));
@@ -396,7 +398,7 @@ export async function splitShellsCommand(): Promise<void> {
   const partName = splitting.length === 1 ? (inputs.find((p) => p.id === splitting[0])?.name ?? null) : null;
   const answer = await prompt<SplitAnswer>((resolve) => ({ kind: "split-many", count: madeOf(plan).length, partName, resolve }));
   if (answer === "repair") repairFirst(splitting);
-  else if (answer === "split" && !refuseWhileRepairing() && !refuseWhileBusy() && stillCurrent("Split shells", inputs, generation)) {
+  else if (answer === "split" && !refuseWhileRepairing() && !refuseWhileBusy() && stillCurrent(t("Split shells"), inputs, generation)) {
     commitSplit(plan, inputs);
   }
 }
@@ -404,7 +406,7 @@ export async function splitShellsCommand(): Promise<void> {
 type SplitPlan = ReturnType<typeof planSplit>;
 
 function commitSplit(plan: SplitPlan, inputs: readonly Part[]): void {
-  commit(plan, inputs, "Split shells");
+  commit(plan, inputs, msg("Split shells"));
   if (plan.single) toast(keptSingleMessage(plan.single));
 }
 
@@ -419,17 +421,17 @@ function repairFirst(ids: string[]): void {
  * fusing), concatenated in tree order.
  */
 export async function mergePartsCommand(): Promise<void> {
-  if (browserOnly("Merging parts") || refuseWhileRepairing() || refuseWhileBusy()) return;
+  if (browserOnly(t("Merging parts")) || refuseWhileRepairing() || refuseWhileBusy()) return;
   const s = useStore.getState();
-  const t = targetsOrExplain(scopeTargets(s, "selected"), MERGE_WORDS, "selected", 2);
-  if (!t) return;
-  reportLeftOut(t, MERGE_WORDS.past);
-  const inputs = t.parts;
+  const item = targetsOrExplain(scopeTargets(s, "selected"), MERGE_WORDS, "selected", 2);
+  if (!item) return;
+  reportLeftOut(item, MERGE_WORDS.past);
+  const inputs = item.parts;
   const generation = s.generation;
-  await exclusive({ task: `Merging ${countParts(inputs.length)}`, failure: "Could not merge the parts" }, async () => {
+  await exclusive({ task: t("Merging {parts}", { parts: countParts(inputs.length) }), failure: t("Could not merge the parts") }, async () => {
     const result = await mergeMeshes(inputs.map(partMesh));
-    if (!stillCurrent("Merge parts", inputs, generation)) return;
-    commit({ groups: [{ removeIds: inputs.map((p) => p.id), made: [{ name: mergeName(inputs.length), result }] }] }, inputs, "Merge parts");
+    if (!stillCurrent(t("Merge parts"), inputs, generation)) return;
+    commit({ groups: [{ removeIds: inputs.map((p) => p.id), made: [{ name: mergeName(inputs.length), result }] }] }, inputs, msg("Merge parts"));
   });
 }
 
@@ -502,27 +504,27 @@ async function cutSides(
  * nothing was cut, for the panel to keep, or null.
  */
 export async function runCut(options: CutOptions): Promise<string | null> {
-  if (browserOnly("Cutting") || refuseWhileRepairing() || refuseWhileBusy()) return null;
+  if (browserOnly(t("Cutting")) || refuseWhileRepairing() || refuseWhileBusy()) return null;
   const { scope, cap } = options;
   const plane = unitCutPlane(options.plane);
   if (!plane) {
-    toast("The cut plane is not valid. Pick a clip plane or enter a position.", "error");
+    toast(t("The cut plane is not valid. Pick a clip plane or enter a position."), "error");
     return null;
   }
   const gap = Number.isFinite(options.gap) && options.gap > 0 ? options.gap : 0;
   const s = useStore.getState();
-  const t = targetsOrExplain(scopeTargets(s, scope), CUT_WORDS, scope);
-  if (!t) return null;
-  reportLeftOut(t, CUT_WORDS.past);
-  const inputs = t.parts;
-  const made = await busyJob("Cut", inputs, (job, onProgress) => cutSides(inputs, plane, cap, gap, { job, onProgress }));
+  const item = targetsOrExplain(scopeTargets(s, scope), CUT_WORDS, scope);
+  if (!item) return null;
+  reportLeftOut(item, CUT_WORDS.past);
+  const inputs = item.parts;
+  const made = await busyJob(t("Cut"), inputs, (job, onProgress) => cutSides(inputs, plane, cap, gap, { job, onProgress }));
   if (!made) return null;
   const plan = planCut(inputs, made.sides);
   if (plan.groups.length === 0) {
     toast(noCutMessage(scope));
     return noCutMessage(scope);
   }
-  commit(plan, inputs, "Cut");
+  commit(plan, inputs, msg("Cut"));
   toast(cutDoneMessage(plan));
   if (cutNeedsWarning(cap, made.fellBack, made.sides)) toast(OPEN_CUT_WARNING, "warn");
   return null;

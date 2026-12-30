@@ -2,6 +2,7 @@
 // triangles (Part.paint). View › Show texture and colour turns both on and off per part (Part.showColours). Pictures
 // stay the bytes of their file; decodePictures() makes them drawable, once, before their parts are added.
 import type { Part } from "../store";
+import { msg, tn } from "../texts";
 
 /** A picture as its file has it. Parts from one file share the object, and a project saves it once. */
 export interface PictureFile {
@@ -29,7 +30,7 @@ export const hasColours = (p: Pick<Part, "colors" | "paint">): boolean => !!p.co
 /** Whether the part is drawn with the colours of its file now. */
 export const showsColours = (p: Pick<Part, "colors" | "paint" | "showColours">): boolean => hasColours(p) && p.showColours !== false;
 
-export const NO_COLOURS = "The selected parts have no colours or pictures from a file";
+export const NO_COLOURS = msg("The selected parts have no colours or pictures from a file");
 
 /** View › Show texture and colour: on for the selected parts that have any, or off when it is on for all of them. */
 export function nextShown(parts: readonly Part[], selection: readonly string[]): { ids: string[]; show: boolean } {
@@ -102,7 +103,7 @@ export function withoutPictures(paint: Paint | undefined, bad: ReadonlySet<Pictu
 }
 
 export const badPicturesText = (bad: ReadonlySet<PictureFile>): string =>
-  `${[...bad].map((p) => `"${p.name}"`).join(", ")} ${bad.size === 1 ? "is damaged and is" : "are damaged and are"} not shown.`;
+  tn("{names} is damaged and is not shown.", "{names} are damaged and are not shown.", bad.size, { names: [...bad].map((p) => `"${p.name}"`).join(", ") });
 
 // ---------------------------------------------------------------------------------------------
 // Colours

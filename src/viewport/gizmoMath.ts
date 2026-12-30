@@ -3,9 +3,10 @@ import { rotationAbout, translationMatrix, type Axis } from "../matrix";
 import { centreOf, partBounds, unionBounds } from "../mesh";
 import type { AppState, Part, TransformMode, Vec3 } from "../store";
 import { formatValue } from "./rulerScale";
+import { msg } from "../texts";
 
 /** Undo-step names for a gizmo drag in each mode. */
-export const DRAG_LABELS: Record<TransformMode, string> = { translate: "Move", rotate: "Rotate", scale: "Scale" };
+export const DRAG_LABELS: Record<TransformMode, string> = { translate: msg("Move"), rotate: msg("Rotate"), scale: msg("Scale") };
 
 /** Shift snapping: moves to 1 mm, rotations to 15°, scale factors to 5%. */
 export const SNAP = { translate: 1, rotate: Math.PI / 12, scale: 0.05 } as const;

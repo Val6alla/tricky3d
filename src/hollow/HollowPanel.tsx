@@ -29,6 +29,7 @@ import {
   cm3,
 } from "./session";
 import "./hollow.css";
+import { mid, msg, t } from "../texts";
 
 function Box({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -51,7 +52,7 @@ function Check({ label, help, checked, onChange }: { label: string; help?: strin
   );
 }
 
-const SMOOTHNESS = ["Off", "Low", "Medium", "High"];
+const SMOOTHNESS = [msg("Off"), msg("Low"), msg("Medium"), msg("High")];
 
 function Progress({ fraction, stage, what }: { fraction: number; stage: string | null; what: string }) {
   const percent = Math.round(Math.min(1, Math.max(0, fraction)) * 100);
@@ -98,18 +99,18 @@ export function HollowPanel() {
   const ready = preview !== null && preview.cavity !== null && !computing && !applying;
 
   return (
-    <section className="an-panel md-panel hw-panel" aria-label="Hollow">
+    <section className="an-panel md-panel hw-panel" aria-label={t("Hollow")}>
       <div className="an-body">
         <h2 className="an-title">
-          Hollow
+          {t("Hollow")}
           <span className="an-part" title={part.name}>
             {part.name}
           </span>
         </h2>
-        <Box title="Wall">
-          <SliderNumber label="Wall thickness" value={thickness} min={0.2} max={50} sliderMax={6} step={0.1} unit="mm" onChange={(v) => editSettings({ thickness: v })} />
+        <Box title={t("Wall")}>
+          <SliderNumber label={t("Wall thickness")} value={thickness} min={0.2} max={50} sliderMax={6} step={0.1} unit="mm" onChange={(v) => editSettings({ thickness: v })} />
           <SliderNumber
-            label="Accuracy"
+            label={t("Accuracy")}
             value={accuracy}
             min={0.02}
             max={Math.max(0.02, thickness / 2)}
@@ -119,7 +120,7 @@ export function HollowPanel() {
             onChange={(v) => editSettings({ accuracy: v })}
           />
           <p className="dlg-note">
-            Smaller is finer and slower. {estimate && !estimate.refused ? estimateText(estimate) : (estimate?.refused ?? "")}
+            {t("Smaller is finer and slower.")} {estimate && !estimate.refused ? estimateText(estimate) : (estimate?.refused ?? "")}
           </p>
           {warning && (
             <p className="shell-heavy" role="alert">
@@ -128,19 +129,19 @@ export function HollowPanel() {
           )}
           <div className="an-slider-row md-field">
             <label className="dlg-label" htmlFor={smoothId}>
-              Inner surface
+              {t("Inner surface")}
             </label>
             <select id={smoothId} className="dlg-input dlg-select" value={smoothness} onChange={(e) => editSettings({ smoothness: Number(e.target.value) })}>
               {SMOOTHNESS.map((label, i) => (
                 <option key={label} value={i}>
-                  {i === 0 ? "As built" : `Smoothed: ${label.toLowerCase()}`}
+                  {i === 0 ? t("As built") : t("Smoothed: {label}", { label: mid(t(label)) })}
                 </option>
               ))}
             </select>
           </div>
         </Box>
-        <Box title="Cavity">
-          {computing && <Progress fraction={computing.fraction} stage={computing.stage} what="Working out the cavity" />}
+        <Box title={t("Cavity")}>
+          {computing && <Progress fraction={computing.fraction} stage={computing.stage} what={t("Working out the cavity")} />}
           {!computing && failed && (
             <p className="dlg-error" role="alert">
               {failed}
@@ -148,20 +149,20 @@ export function HollowPanel() {
           )}
           {!computing && preview && preview.cavity && (
             <dl className="hw-volumes">
-              <dt>Cavity</dt>
+              <dt>{t("Cavity")}</dt>
               <dd>{cm3(preview.cavityVolume)}</dd>
-              <dt>Part</dt>
+              <dt>{t("Part")}</dt>
               <dd>{volumesText(preview)}</dd>
             </dl>
           )}
           {!computing && preview && !preview.cavity && (
             <p className="an-stale" role="note">
-              No cavity fits: every wall of the part is thinner than {2 * thickness} mm, twice the wall thickness.
+              {t("No cavity fits: every wall of the part is thinner than {size} mm, twice the wall thickness.", { size: 2 * thickness })}
             </p>
           )}
           {!computing && preview?.thin && (
-            <p className="an-stale hw-thin" role="note" title="Marked in the view with a box">
-              {preview.thin.message} It is marked in the view.
+            <p className="an-stale hw-thin" role="note" title={t("Marked in the view with a box")}>
+              {preview.thin.message} {t("It is marked in the view.")}
             </p>
           )}
           {!computing && preview?.warnings.map((w) => (
@@ -169,32 +170,34 @@ export function HollowPanel() {
               {w}
             </p>
           ))}
-          <Check label="Section view" checked={options.section} onChange={(section) => editOptions({ section })} help="Cut the view through the part's middle, so the cavity shows. Move the cut with the Y plane in Clip planes." />
+          <Check label={t("Section view")} checked={options.section} onChange={(section) => editOptions({ section })} help={t("Cut the view through the part's middle, so the cavity shows. Move the cut with the Y plane in Clip planes.")} />
         </Box>
-        <Box title="Drain holes">
-          <p className="dlg-note">Click the part's outside to add a hole there. Drag a hole's handle to move it{removeKey ? `; ${removeKey} removes the selected hole` : ""}.</p>
-          <h4 className="hw-subtitle">{chosen ? `Hole ${holes.indexOf(chosen) + 1}` : "New holes"}</h4>
-          <SliderNumber label="Diameter" value={shape.diameter} min={0.3} max={50} sliderMax={8} step={0.1} unit="mm" onChange={(diameter) => editShape({ diameter })} />
-          <SliderNumber label="Taper" value={shape.taper} min={0} max={45} sliderMax={30} step={1} unit="°" onChange={(taper) => editShape({ taper })} />
-          <SliderNumber label="Flare" value={shape.flare} min={0} max={10} sliderMax={2} step={0.05} unit="mm" onChange={(flare) => editShape({ flare })} />
-          <p className="dlg-help">Taper widens the hole towards the outside; Flare rounds its rim on the outside.</p>
+        <Box title={t("Drain holes")}>
+          <p className="dlg-note">{removeKey
+              ? t("Click the part's outside to add a hole there. Drag a hole's handle to move it; {key} removes the selected hole.", { key: removeKey })
+              : t("Click the part's outside to add a hole there. Drag a hole's handle to move it.")}</p>
+          <h4 className="hw-subtitle">{chosen ? t("Hole {number}", { number: holes.indexOf(chosen) + 1 }) : t("New holes")}</h4>
+          <SliderNumber label={t("Diameter")} value={shape.diameter} min={0.3} max={50} sliderMax={8} step={0.1} unit="mm" onChange={(diameter) => editShape({ diameter })} />
+          <SliderNumber label={t("Taper")} value={shape.taper} min={0} max={45} sliderMax={30} step={1} unit="°" onChange={(taper) => editShape({ taper })} />
+          <SliderNumber label={t("Flare")} value={shape.flare} min={0} max={10} sliderMax={2} step={0.05} unit="mm" onChange={(flare) => editShape({ flare })} />
+          <p className="dlg-help">{t("Taper widens the hole towards the outside; Flare rounds its rim on the outside.")}</p>
           {holes.length > 0 && (
-            <ul className="hw-holes" aria-label="Holes">
+            <ul className="hw-holes" aria-label={t("Holes")}>
               {holes.map((p, i) => {
                 const bad = p.check && !p.check.ok;
                 return (
                   <li key={p.id} className={`hw-hole${p.id === selected ? " is-selected" : ""}${bad ? " is-bad" : ""}`}>
-                    <button type="button" className="hw-hole-pick" onClick={() => selectHole(p.id === selected ? null : p.id)} title={bad ? (p.check?.reason ?? "") : "Select to change its size"}>
+                    <button type="button" className="hw-hole-pick" onClick={() => selectHole(p.id === selected ? null : p.id)} title={bad ? (p.check?.reason ?? "") : t("Select to change its size")}>
                       <span className="hw-hole-n">{i + 1}</span>
                       <span className="hw-hole-text">
                         {p.check === null
-                          ? `${p.hole.diameter} mm, checking…`
+                          ? t("{diameter} mm, checking…", { diameter: p.hole.diameter })
                           : p.check.ok
-                            ? `${p.hole.diameter} mm through ${(p.check.depth ?? 0).toFixed(1)} mm of wall`
+                            ? t("{diameter} mm through {depth} mm of wall", { diameter: p.hole.diameter, depth: (p.check.depth ?? 0).toFixed(1) })
                             : p.check.reason}
                       </span>
                     </button>
-                    <button type="button" className="hw-hole-delete" aria-label={`Remove hole ${i + 1}`} title="Remove" onClick={() => deleteHole(p.id)}>
+                    <button type="button" className="hw-hole-delete" aria-label={t("Remove hole {number}", { number: i + 1 })} title={t("Remove")} onClick={() => deleteHole(p.id)}>
                       <X size={14} aria-hidden />
                     </button>
                   </li>
@@ -203,11 +206,11 @@ export function HollowPanel() {
             </ul>
           )}
           <div className="an-row hw-auto">
-            <button type="button" className="dlg-btn" disabled={!ready} onClick={autoHoles} title="Place holes at the lowest points of the cavity, as the part stands, spread apart.">
-              Auto holes
+            <button type="button" className="dlg-btn" disabled={!ready} onClick={autoHoles} title={t("Place holes at the lowest points of the cavity, as the part stands, spread apart.")}>
+              {t("Auto holes")}
             </button>
             <label className="dlg-label" htmlFor={countId}>
-              How many
+              {t("How many")}
             </label>
             <input
               id={countId}
@@ -219,31 +222,31 @@ export function HollowPanel() {
               onChange={(e) => editOptions({ autoCount: Math.min(12, Math.max(1, Math.round(Number(e.target.value) || 1))) })}
             />
             <button type="button" className="dlg-btn" disabled={holes.length === 0} onClick={removeAllHoles}>
-              Remove all
+              {t("Remove all")}
             </button>
           </div>
-          <Check label="Make plugs" checked={options.plugs} onChange={(plugs) => editOptions({ plugs })} help="A plug for each hole as a part of its own, smaller by the clearance, to close it after printing." />
+          <Check label={t("Make plugs")} checked={options.plugs} onChange={(plugs) => editOptions({ plugs })} help={t("A plug for each hole as a part of its own, smaller by the clearance, to close it after printing.")} />
           {options.plugs && (
-            <SliderNumber label="Clearance" value={options.clearance} min={0} max={2} sliderMax={0.5} step={0.01} unit="mm" onChange={(clearance) => editOptions({ clearance })} />
+            <SliderNumber label={t("Clearance")} value={options.clearance} min={0} max={2} sliderMax={0.5} step={0.01} unit="mm" onChange={(clearance) => editOptions({ clearance })} />
           )}
         </Box>
-        <Box title="Result">
-          <Check label="Remove original part" checked={options.removeOriginal} onChange={(removeOriginal) => editOptions({ removeOriginal })} help={`The hollow part takes the original's place; else "${part.name} (hollow)" goes after it.`} />
+        <Box title={t("Result")}>
+          <Check label={t("Remove original part")} checked={options.removeOriginal} onChange={(removeOriginal) => editOptions({ removeOriginal })} help={t("The hollow part takes the original's place; else \"{part} (hollow)\" goes after it.", { part: part.name })} />
         </Box>
-        {applying && <Progress fraction={applying.fraction} stage={applying.stage} what="Hollowing the part" />}
+        {applying && <Progress fraction={applying.fraction} stage={applying.stage} what={t("Hollowing the part")} />}
       </div>
       <div className="an-actions">
         {applying ? (
           <button type="button" className="dlg-btn" disabled={applying.cancelling} onClick={cancelApply}>
-            {applying.cancelling ? "Cancelling…" : "Cancel"}
+            {applying.cancelling ? t("Cancelling…") : t("Cancel")}
           </button>
         ) : (
           <>
-            <button type="button" className="dlg-btn dlg-btn-primary" disabled={!ready} onClick={() => void applyHollowNow()} title="Make the hollow part with its holes, as one undo step.">
-              Apply
+            <button type="button" className="dlg-btn dlg-btn-primary" disabled={!ready} onClick={() => void applyHollowNow()} title={t("Make the hollow part with its holes, as one undo step.")}>
+              {t("Apply")}
             </button>
             <button type="button" className="dlg-btn" onClick={closeHollow}>
-              Close
+              {t("Close")}
             </button>
           </>
         )}

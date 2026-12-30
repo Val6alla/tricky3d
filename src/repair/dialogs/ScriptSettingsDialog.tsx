@@ -7,12 +7,13 @@ import { createOwnScript, NEW_SCRIPT_NAME, renameOwnScript, uniqueName } from ".
 import type { RepairScript } from "../types";
 import { useScriptList } from "./ScriptPickerDialog";
 import "./dialogs.css";
+import { t } from "../../texts";
 
 /** Why `name` cannot be used for the script `selfId` (null for a new one): it is blank, or another script has it. */
 export function nameProblem(name: string, scripts: readonly RepairScript[], selfId: string | null): string | null {
   const trimmed = name.trim();
-  if (!trimmed) return "Enter a name.";
-  return scripts.some((s) => s.id !== selfId && s.name.trim() === trimmed) ? `Another script is already called “${trimmed}”.` : null;
+  if (!trimmed) return t("Enter a name.");
+  return scripts.some((s) => s.id !== selfId && s.name.trim() === trimmed) ? t("Another script is already called “{name}”.", { name: trimmed }) : null;
 }
 
 /** The name field's first value: the script's name, or for a new script "New script" made unique. */
@@ -27,7 +28,7 @@ export function submitName(script: RepairScript | null, name: string, onClose: (
   else void createOwnScript(name);
 }
 
-const dialogTitle = (scriptId: string | null) => (scriptId === null ? "New repair script" : "Script settings");
+const dialogTitle = (scriptId: string | null) => (scriptId === null ? t("New repair script") : t("Script settings"));
 
 export function ScriptSettingsDialog({ scriptId, onClose }: { scriptId: string | null; onClose(): void }) {
   const { scripts, state } = useScriptList();
@@ -45,11 +46,11 @@ export function ScriptSettingsDialog({ scriptId, onClose }: { scriptId: string |
       <Dialog title={dialogTitle(scriptId)} onClose={onClose} className="dlg-rp-settings">
         {state === "loading" ? (
           <p className="dlg-note" role="status">
-            Loading the repair scripts…
+            {t("Loading the repair scripts…")}
           </p>
         ) : (
           <p className="dlg-error" role="alert">
-            The repair scripts could not be loaded.
+            {t("The repair scripts could not be loaded.")}
           </p>
         )}
       </Dialog>
@@ -76,10 +77,10 @@ export function ScriptSettingsForm({ script, scripts, onClose }: ScriptSettingsF
     return (
       <Dialog title={title} onClose={onClose} className="dlg-rp-settings">
         <label className="dlg-field">
-          <span className="dlg-label">Name</span>
+          <span className="dlg-label">{t("Name")}</span>
           <input className="dlg-input" type="text" value={script.name} readOnly />
         </label>
-        <p className="dlg-note">Built-in scripts keep their names. Use Save as copy to make a version of your own.</p>
+        <p className="dlg-note">{t("Built-in scripts keep their names. Use Save as copy to make a version of your own.")}</p>
       </Dialog>
     );
   }
@@ -91,12 +92,12 @@ export function ScriptSettingsForm({ script, scripts, onClose }: ScriptSettingsF
       onOk={() => {
         if (problem === null) submitName(script, name, onClose);
       }}
-      okLabel={script ? "Rename" : "Create"}
+      okLabel={script ? t("Rename") : t("Create")}
       okDisabled={problem !== null}
       className="dlg-rp-settings"
     >
       <label className="dlg-field">
-        <span className="dlg-label">Name</span>
+        <span className="dlg-label">{t("Name")}</span>
         <input
           className="dlg-input"
           type="text"

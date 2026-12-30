@@ -3,6 +3,7 @@
 import { loadSetting, saveSetting } from "../store";
 import { parseField } from "../transformTools";
 import type { DuplicateHow, GridAxis } from "./types";
+import { t } from "../texts";
 
 /** The most copies one Duplicate makes (MAX_COPIES in src-tauri/src/arrange/duplicate.rs). */
 export const MAX_COPIES = 10000;
@@ -92,7 +93,7 @@ export function checkDuplicate(mode: DuplicateHow["mode"], f: DuplicateFields): 
   switch (mode) {
     case "in-place": {
       const copies = wholeNumber(f.copies, 1, MAX_COPIES);
-      return copies === null ? fail(`Enter 1 to ${MAX_COPIES} copies.`) : { how: { mode, copies }, problem: null };
+      return copies === null ? fail(t("Enter 1 to {max} copies.", { max: MAX_COPIES })) : { how: { mode, copies }, problem: null };
     }
     case "grid": {
       const axes: GridAxis[] = [];
@@ -103,23 +104,23 @@ export function checkDuplicate(mode: DuplicateHow["mode"], f: DuplicateFields): 
           continue;
         }
         const count = wholeNumber(a.count, 1, MAX_COPIES + 1);
-        if (count === null) return fail(`Enter a whole number of at least 1 for the ${name} count.`);
+        if (count === null) return fail(t("Enter a whole number of at least 1 for the {name} count.", { name }));
         const gap = length(a.gap);
-        if (gap === null) return fail(`Enter a ${name} gap of 0 mm or more.`);
+        if (gap === null) return fail(t("Enter a {name} gap of 0 mm or more.", { name }));
         axes.push({ count, gap, negative: a.negative });
       }
       const total = axes.reduce((n, a) => n * a.count, 1);
-      if (total < 2) return fail("Enter a count above 1 for at least one axis.");
-      if (total - 1 > MAX_COPIES) return fail(`That makes ${total - 1} copies; at most ${MAX_COPIES} are possible.`);
+      if (total < 2) return fail(t("Enter a count above 1 for at least one axis."));
+      if (total - 1 > MAX_COPIES) return fail(t("That makes {n} copies; at most {max} are possible.", { n: total - 1, max: MAX_COPIES }));
       return { how: { mode, axes: axes as [GridAxis, GridAxis, GridAxis], spacing: f.spacing }, problem: null };
     }
     case "fill": {
       const spacing = length(f.distance);
-      if (spacing === null) return fail("Enter a minimum part distance of 0 mm or more.");
+      if (spacing === null) return fail(t("Enter a minimum part distance of 0 mm or more."));
       const wall = length(f.wall);
-      if (wall === null) return fail("Enter a distance to the side walls of 0 mm or more.");
+      if (wall === null) return fail(t("Enter a distance to the side walls of 0 mm or more."));
       const limit = wholeNumber(f.limit, 1, MAX_COPIES);
-      if (limit === null) return fail(`Enter a limit of 1 to ${MAX_COPIES} copies.`);
+      if (limit === null) return fail(t("Enter a limit of 1 to {max} copies.", { max: MAX_COPIES }));
       return { how: { mode, spacing, wall, limit, stack: f.stack }, problem: null };
     }
   }

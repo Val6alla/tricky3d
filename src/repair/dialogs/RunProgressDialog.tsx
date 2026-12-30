@@ -11,6 +11,7 @@ import { useRepair } from "../store";
 import type { RepairBusy } from "../types";
 import "../../dialogs/dialogs.css";
 import "./dialogs.css";
+import { t } from "../../texts";
 
 /** The bar's whole percentage (0 to 100), or null while the run has not reported any progress. */
 export function progressPercent(progress: number | null): number | null {
@@ -20,8 +21,8 @@ export function progressPercent(progress: number | null): number | null {
 
 /** The line under the title: the action running ("Wrap part surface (9 of 11)"), or what the run is doing. */
 export function progressStep(busy: RepairBusy): string {
-  if (busy.cancelling) return "Cancelling…";
-  return busy.step ?? "Working…";
+  if (busy.cancelling) return t("Cancelling…");
+  return busy.step ?? t("Working…");
 }
 
 /**
@@ -92,7 +93,7 @@ export function RunProgressView({ busy, onCancel }: RunProgressViewProps) {
         tabIndex={-1}
       >
         <h2 id={titleId} className="dlg-title">
-          {busy.label}
+          {t(busy.label)}
         </h2>
         <div className="dlg-body">
           <div className="rp-run-line">
@@ -115,7 +116,7 @@ export function RunProgressView({ busy, onCancel }: RunProgressViewProps) {
         </div>
         <div className="dlg-footer">
           <button ref={cancelRef} type="button" className="dlg-btn" disabled={busy.cancelling} onClick={onCancel}>
-            Cancel
+            {t("Cancel")}
           </button>
         </div>
       </div>

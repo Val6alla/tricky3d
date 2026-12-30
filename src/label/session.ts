@@ -25,9 +25,10 @@ import { applyLabels, fetchFonts, fitLabel, labelShape, pickCsv, type ShapeReque
 import { useLabel, type LabelSession, type LabelStep, type LabelTool, type ShapeEntry } from "./store";
 import { BUNDLED_FONT, KIND_LABELS, listEntries, newLabel, shapeText, startDepth, type FontInfo, type LabelKind, type PlacedLabel } from "./types";
 import { nextJob } from "../jobs";
+import { mid, msg, t } from "../texts";
 
 /** Main-document commands that would change the parts refuse with this while the mode is open. */
-export const CLOSE_LABEL_FIRST = "Close label generation first.";
+export const CLOSE_LABEL_FIRST = msg("Close label generation first.");
 
 const state = () => useLabel.getState();
 const session = () => useLabel.getState().session;
@@ -90,12 +91,12 @@ export function openLabelMode(kind: LabelKind): void {
   if (isLibraryOpen()) return toast(CLOSE_LIBRARY_FIRST);
   if (isMeasureOpen()) return toast(CLOSE_MEASURE_FIRST);
   if (meshOperationRunning()) return toast(WAIT_MESSAGE);
-  if (browserOnly("Generating labels")) return;
+  if (browserOnly(t("Generating labels"))) return;
   const s = store();
   const part = s.parts.find((p) => p.id === s.selection[0]);
-  if (!part) return toast("Select the part to label first: click it in the parts list or the view.", "warn");
-  if (part.locked) return toast(`${part.name} is locked. Unlock it to label it.`, "warn");
-  if (s.selection.length > 1) toast(`Labels go on ${part.name}, the first part selected.`);
+  if (!part) return toast(t("Select the part to label first: click it in the parts list or the view."), "warn");
+  if (part.locked) return toast(t("{part} is locked. Unlock it to label it.", { part: part.name }), "warn");
+  if (s.selection.length > 1) toast(t("Labels go on {part}, the first part selected.", { part: part.name }));
   useLabel.setState({
     session: { partId: part.id, labels: [], selected: null, tool: "place", kind, past: [], future: [] },
     busy: null,
@@ -122,8 +123,8 @@ export async function closeLabelMode(): Promise<void> {
   const current = session();
   if (!current) return;
   if (current.labels.length > 0 && !state().busy) {
-    const question = current.labels.length === 1 ? "Leave without applying the label?" : `Leave without applying the ${current.labels.length} labels?`;
-    if (!(await yesNo(question, "Close label generation"))) return;
+    const question = current.labels.length === 1 ? t("Leave without applying the label?") : t("Leave without applying the {n} labels?", { n: current.labels.length });
+    if (!(await yesNo(question, t("Close label generation")))) return;
   }
   leave();
 }
@@ -160,7 +161,7 @@ export async function loadFonts(): Promise<FontInfo[]> {
     useLabel.setState({ fonts });
     return fonts;
   } catch (err) {
-    toast(errorMessage(err, "Could not list the fonts"), "error");
+    toast(errorMessage(err, t("Could not list the fonts")), "error");
     useLabel.setState({ fonts: [BUNDLED_FONT] });
     return [BUNDLED_FONT];
   }
@@ -201,7 +202,7 @@ export function ensureShape(label: PlacedLabel): Promise<void> {
   setEntry({ status: "loading" });
   return labelShape(shapeRequest(label), label.kind === "image" ? label.picture : null).then(
     (reply) => setEntry({ status: "ready", reply }),
-    (err) => setEntry({ status: "error", message: errorMessage(err, "Could not draw the label") }),
+    (err) => setEntry({ status: "error", message: errorMessage(err, t("Could not draw the label")) }),
   );
 }
 
@@ -244,12 +245,12 @@ export async function fitNewLabel(id: string): Promise<void> {
     if (!fit.fits) toast(OVER_EDGE, "warn");
   } catch (err) {
     finish({});
-    toast(errorMessage(err, "Could not size the label"), "error");
+    toast(errorMessage(err, t("Could not size the label")), "error");
   }
 }
 
 /** Rust's sentence for a label that runs over an edge (src-tauri/src/label/emboss.rs OVER_EDGE). */
-export const OVER_EDGE = "The label runs over an edge or a steep slope of the part. Make it smaller or move it onto a flatter spot.";
+export const OVER_EDGE = msg("The label runs over an edge or a steep slope of the part. Make it smaller or move it onto a flatter spot.");
 
 /** The label's width in mm: its height × its shape's aspect while Keep aspect ratio is on, else as typed. */
 export function labelWidth(label: PlacedLabel): number | null {
@@ -275,11 +276,11 @@ export function labelStatus(): { name: string; hint: string } | null {
   const current = session();
   if (!current) return null;
   if (current.tool === "place") {
-    return { name: `Place label: ${KIND_LABELS[current.kind]}`, hint: "Click on the part where the label goes. Right-drag orbits, middle-drag pans, scroll zooms." };
+    return { name: t("Place label: {label}", { label: t(KIND_LABELS[current.kind]) }), hint: t("Click on the part where the label goes. Right-drag orbits, middle-drag pans, scroll zooms.") };
   }
   return {
-    name: "Select",
-    hint: "Click a label to select it. Drag its centre to move it, its corner to size and turn it (Ctrl turns only, Shift sizes only).",
+    name: t("Select"),
+    hint: t("Click a label to select it. Drag its centre to move it, its corner to size and turn it (Ctrl turns only, Shift sizes only)."),
   };
 }
 
@@ -298,11 +299,11 @@ export function labelClick(hit: SurfaceHit | null): void {
     if (!hit) return;
     const part = labelPart();
     if (hit.partId !== current.partId) {
-      toast(`These labels go on ${part?.name ?? "the part"}. To label another part, apply or close label generation first.`);
+      toast(t("These labels go on {part}. To label another part, apply or close label generation first.", { part: part?.name ?? t("the part") }));
       return;
     }
     const label = newLabel(`label-${++labelSeq}`, current.kind, part?.name ?? "", hit.point, hit.normal, lastFont ?? BUNDLED_FONT);
-    record(`Place ${KIND_LABELS[current.kind].toLowerCase()}`);
+    record(t("Place {label}", { label: mid(t(KIND_LABELS[current.kind])) }));
     setSession({ labels: [...current.labels, label], selected: label.id, tool: "select" });
     void ensureShape(label);
     void fitNewLabel(label.id);
@@ -353,7 +354,7 @@ function record(label: string, key: string | null = null) {
 }
 
 /** Changes a label; with `step` this is an undo step of that name, without it a live change a drag records itself. */
-export function updateLabel(id: string, patch: Partial<PlacedLabel>, step: string | null = "Change label"): void {
+export function updateLabel(id: string, patch: Partial<PlacedLabel>, step: string | null = msg("Change label")): void {
   const current = session();
   if (!current || state().busy) return;
   const label = current.labels.find((l) => l.id === id);
@@ -374,7 +375,7 @@ export function updateLabel(id: string, patch: Partial<PlacedLabel>, step: strin
 export function removeLabel(id: string): void {
   const current = session();
   if (!current || state().busy || !current.labels.some((l) => l.id === id)) return;
-  record("Delete label");
+  record(msg("Delete label"));
   setSession({ labels: current.labels.filter((l) => l.id !== id), selected: current.selected === id ? null : current.selected });
 }
 
@@ -397,7 +398,7 @@ export function labelUndo(): void {
   const current = session();
   if (!current || state().busy) return;
   const step = current.past[current.past.length - 1];
-  if (!step) return toast("Nothing to undo.");
+  if (!step) return toast(t("Nothing to undo."));
   setSession({
     labels: step.labels,
     selected: step.selected,
@@ -410,7 +411,7 @@ export function labelRedo(): void {
   const current = session();
   if (!current || state().busy) return;
   const [step, ...rest] = current.future;
-  if (!step) return toast("Nothing to redo.");
+  if (!step) return toast(t("Nothing to redo."));
   setSession({
     labels: step.labels,
     selected: step.selected,
@@ -457,7 +458,7 @@ export function startHandleDrag(id: string, kind: HandleKind): void {
   drag = {
     id,
     kind,
-    before: { labels: current.labels, selected: current.selected, label: kind === "centre" ? "Move label" : kind === "corner" ? "Size and turn label" : "Point tag" },
+    before: { labels: current.labels, selected: current.selected, label: kind === "centre" ? t("Move label") : kind === "corner" ? t("Size and turn label") : t("Point tag") },
     start: { size: Math.hypot(cx, cy), angle: label.angle, height: label.height, width: labelWidth(label) ?? label.height },
   };
   selectLabel(id);
@@ -529,11 +530,11 @@ export async function pickLabelPicture(id: string): Promise<void> {
   try {
     const picture = await pickPicture();
     if (!picture || !isLabelOpen()) return;
-    updateLabel(id, { picture }, "Pick picture");
+    updateLabel(id, { picture }, msg("Pick picture"));
     // Placed as a square; with its picture, a label nobody has sized yet is fitted again.
     if (session()?.labels.find((l) => l.id === id)?.sizeAuto) await fitNewLabel(id);
   } catch (err) {
-    toast(errorMessage(err, "Could not read the picture"), "error");
+    toast(errorMessage(err, t("Could not read the picture")), "error");
   }
 }
 
@@ -542,12 +543,12 @@ export async function pickLabelCsv(id: string): Promise<void> {
   try {
     const file = await pickCsv();
     if (!file || !isLabelOpen()) return;
-    if (file.rows.length === 0) return toast(`${file.name} has no rows.`, "warn");
+    if (file.rows.length === 0) return toast(t("{file} has no rows.", { file: file.name }), "warn");
     const width = Math.max(...file.rows.map((r) => r.length));
     const column = Math.max(0, [...Array(width).keys()].find((c) => file.rows.some((r) => (r[c] ?? "").trim() !== "")) ?? 0);
-    updateLabel(id, { list: { kind: "csv", file: file.name, rows: file.rows, column, header: false } }, "Load CSV file");
+    updateLabel(id, { list: { kind: "csv", file: file.name, rows: file.rows, column, header: false } }, msg("Load CSV file"));
   } catch (err) {
-    toast(errorMessage(err, "Could not read the list"), "error");
+    toast(errorMessage(err, t("Could not read the list")), "error");
   }
 }
 
@@ -578,7 +579,7 @@ export function zoomToLabel(): void {
   if (!current) return;
   const labels = current.selected ? current.labels.filter((l) => l.id === current.selected) : current.labels;
   const boxes = labels.map(labelBounds).filter((b): b is Bounds => b !== null);
-  if (boxes.length === 0) return toast("Place a label first: click on the part.");
+  if (boxes.length === 0) return toast(t("Place a label first: click on the part."));
   const min = [0, 1, 2].map((k) => Math.min(...boxes.map((b) => b.min[k]))) as Vec3;
   const max = [0, 1, 2].map((k) => Math.max(...boxes.map((b) => b.max[k]))) as Vec3;
   viewport.zoomToBounds({ min, max });
@@ -600,8 +601,8 @@ export async function applyLabelMode(): Promise<void> {
   if (!current || state().busy) return;
   const part = labelPart();
   if (!part) return leave();
-  if (current.labels.length === 0) return toast("Place a label first: click on the part.", "warn");
-  if (current.labels.some((l) => l.fitting)) return toast("A label is still being sized. Try again in a moment.");
+  if (current.labels.length === 0) return toast(t("Place a label first: click on the part."), "warn");
+  if (current.labels.some((l) => l.fitting)) return toast(t("A label is still being sized. Try again in a moment."));
   await Promise.all(current.labels.map(ensureShape));
   const labels = session()?.labels ?? [];
   for (const label of labels) {
@@ -614,7 +615,7 @@ export async function applyLabelMode(): Promise<void> {
   const widths = labels.map((l) => labelWidth(l) ?? l.height);
   const job = nextJob();
   useLabel.setState({ busy: { job, cancelling: false, fraction: 0 } });
-  const task = startTask(`Adding labels to ${part.name}`);
+  const task = startTask(t("Adding labels to {part}", { part: part.name }));
   try {
     const result = await applyLabels({ name: part.name, mesh: part.mesh, matrix: part.matrix }, labels, widths, job, (fraction) => {
       const busy = state().busy;
@@ -622,7 +623,7 @@ export async function applyLabelMode(): Promise<void> {
       task.progress(fraction);
     });
     if (state().busy?.job !== job || state().busy?.cancelling || !isLabelOpen()) return;
-    const remove = await yesNo(`Remove the original part "${part.name}"? Yes keeps only the labelled part, No keeps both.`, "Generate label");
+    const remove = await yesNo(t("Remove the original part \"{part}\"? Yes keeps only the labelled part, No keeps both.", { part: part.name }), t("Generate label"));
     if (state().busy?.job !== job || !isLabelOpen() || !store().parts.some((p) => p.id === part.id)) return;
     const added: NewPart[] = [];
     const listed = labels.some((l) => l.kind === "list");
@@ -633,15 +634,15 @@ export async function applyLabelMode(): Promise<void> {
       if (i === 0 && box) step = box.max[0] - box.min[0] + COPY_GAP;
       // A list's copies stand side by side; a kept original keeps its place, so the copies start one step on.
       const slot = listed ? i + (remove ? 0 : 1) : 0;
-      const name = listed ? `${part.name} ${copy.name}`.trim() : `${part.name} labelled`;
+      const name = listed ? `${part.name} ${copy.name}`.trim() : t("{part} labelled", { part: part.name });
       added.push({ name, mesh: copy.mesh, matrix: slot ? translation(slot * step, 0, 0) : [...IDENTITY], source: part.source, color: part.color });
     });
-    store().replaceParts([{ remove: remove ? [part.id] : [], add: added, after: part.id }], labels.length === 1 ? "Generate label" : "Generate labels");
+    store().replaceParts([{ remove: remove ? [part.id] : [], add: added, after: part.id }], labels.length === 1 ? msg("Generate label") : msg("Generate labels"));
     if (result.note) toast(result.note);
     useLabel.setState({ busy: null });
     leave();
   } catch (err) {
-    if (err !== CANCELLED && isLabelOpen()) toast(errorMessage(err, "Could not add the labels"), "error");
+    if (err !== CANCELLED && isLabelOpen()) toast(errorMessage(err, t("Could not add the labels")), "error");
   } finally {
     task.end();
     if (state().busy?.job === job) useLabel.setState({ busy: null });

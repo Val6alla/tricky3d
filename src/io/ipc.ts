@@ -6,6 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { CutPlane } from "../ops/types";
 import type { MeshData, PartRotation, Vec3 } from "../store";
 import { decodeBundle, encodeBundle, type InMesh, type OutMesh } from "./bundle";
+import { t } from "../texts";
 
 /** A format tricky3D reads, by its main extension ("wrl" is VRML, also X3D's classic text). */
 export type ImportFormat = "stl" | "obj" | "ply" | "3mf" | "amf" | "off" | "wrl" | "x3d" | "3ds" | "gts";
@@ -374,7 +375,7 @@ export function opResult(buffer: ArrayBuffer) {
 }
 
 export function analyzed(m: InMesh<OpInfo>): AnalyzedMesh {
-  if (!m.info.stats || !m.edges) throw new Error("The measurements of a result mesh are missing");
+  if (!m.info.stats || !m.edges) throw new Error(t("The measurements of a result mesh are missing"));
   return { mesh: { positions: m.positions, indices: m.indices }, stats: m.info.stats, edges: m.edges };
 }
 

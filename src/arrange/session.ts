@@ -14,6 +14,7 @@ import { transformTargets } from "../transformTools";
 import { toast, useUi } from "../ui";
 import { finishArrange, runArrange, type ArrangePart } from "./ipc";
 import type { AlignHow, BestSoFar, BoxAxes, DuplicateHow, DuplicateMode, OrientCandidate, OrientGoal, OrientScores } from "./types";
+import { msg, t } from "../texts";
 
 /** A run in progress: what the busy box shows, and what Cancel stops. */
 export interface ArrangeBusy {
@@ -98,7 +99,7 @@ export async function busyJob<T>(label: string, inputs: readonly Part[], work: (
   let cancelled = false;
   useArrange.setState({ busy: { job, label, fraction: 0, cancelling: false } });
   try {
-    await runMeshOperation(label, `Could not finish ${label}`, async () => {
+    await runMeshOperation(label, t("Could not finish {label}", { label: t(label) }), async () => {
       try {
         const reply = await work(job, (fraction, best) => {
           const busy = useArrange.getState().busy;
@@ -121,18 +122,18 @@ export async function busyJob<T>(label: string, inputs: readonly Part[], work: (
   } finally {
     if (useArrange.getState().busy?.job === job) useArrange.setState({ busy: null });
   }
-  if (cancelled) toast(`${label} was cancelled. Nothing changed.`);
+  if (cancelled) toast(t("{label} was cancelled. Nothing changed.", { label: t(label) }));
   return answer;
 }
 
 /** The parts a command acts on (selected, shown, unlocked), or null after saying why there are not enough. */
 export function targetsOr(verb: string, past: string, min = 1): Part[] | null {
-  const t = transformTargets(s());
-  if (t.parts.length >= min) return t.parts;
-  if (t.locked + t.hidden > 0 && t.parts.length === 0) {
-    toast(t.hidden === 0 ? `Locked parts cannot be ${past}. Unlock them first.` : t.locked === 0 ? `Hidden parts cannot be ${past}. Show them first.` : `Hidden or locked parts cannot be ${past}.`, "warn");
+  const item = transformTargets(s());
+  if (item.parts.length >= min) return item.parts;
+  if (item.locked + item.hidden > 0 && item.parts.length === 0) {
+    toast(item.hidden === 0 ? t("Locked parts cannot be {past}. Unlock them first.", { past: t(past, {}, "done") }) : item.locked === 0 ? t("Hidden parts cannot be {past}. Show them first.", { past: t(past, {}, "done") }) : t("Hidden or locked parts cannot be {past}.", { past: t(past, {}, "done") }), "warn");
   } else {
-    toast(min > 1 ? `Select at least ${min} parts to ${verb}.` : `Select the parts to ${verb} first.`);
+    toast(min > 1 ? t("Select at least {min} parts to {verb}.", { min, verb: t(verb, {}, "to do") }) : t("Select the parts to {verb} first.", { verb: t(verb, {}, "to do") }));
   }
   return null;
 }
@@ -159,18 +160,18 @@ function applyMatrices(matrices: Map<string, number[]>, label: string, unchanged
 // Align
 
 const ALIGN_LABELS: Record<AlignHow, string> = {
-  left: "Align left",
-  right: "Align right",
-  front: "Align front",
-  back: "Align back",
-  bottom: "Align bottom",
-  top: "Align top",
-  "centre-x": "Centre in X",
-  "centre-y": "Centre in Y",
-  "centre-z": "Centre in Z",
-  "platform-centre": "Centre on platform",
-  origin: "Move to origin",
-  drop: "Drop onto platform",
+  left: msg("Align left"),
+  right: msg("Align right"),
+  front: msg("Align front"),
+  back: msg("Align back"),
+  bottom: msg("Align bottom"),
+  top: msg("Align top"),
+  "centre-x": msg("Centre in X"),
+  "centre-y": msg("Centre in Y"),
+  "centre-z": msg("Centre in Z"),
+  "platform-centre": msg("Centre on platform"),
+  origin: msg("Move to origin"),
+  drop: msg("Drop onto platform"),
 };
 
 const RELATIVE: readonly AlignHow[] = ["left", "right", "front", "back", "bottom", "top", "centre-x", "centre-y", "centre-z"];
@@ -179,10 +180,10 @@ const RELATIVE: readonly AlignHow[] = ["left", "right", "front", "back", "bottom
 export async function alignParts(how: AlignHow): Promise<void> {
   const label = ALIGN_LABELS[how];
   if (refusedNow(label)) return;
-  const targets = RELATIVE.includes(how) ? targetsOr("align", "aligned", 2) : targetsOr("move", "moved");
+  const targets = RELATIVE.includes(how) ? targetsOr(msg("align", "to do"), msg("aligned", "done"), 2) : targetsOr(msg("move", "to do"), msg("moved", "done"));
   if (!targets) return;
   const answer = await arrangeJob(label, "align", { align: how }, targets);
-  if (answer) applyMatrices(matricesOf(targets, answer), label, "The parts are already in place.");
+  if (answer) applyMatrices(matricesOf(targets, answer), label, msg("The parts are already in place."));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -190,16 +191,16 @@ export async function alignParts(how: AlignHow): Promise<void> {
 
 /** Arrange › Lay flat automatically: each selected part on its largest flat face. One undo step. */
 export async function layFlatAuto(): Promise<void> {
-  if (refusedNow("Lay flat")) return;
-  const targets = targetsOr("lay flat", "turned");
+  if (refusedNow(t("Lay flat"))) return;
+  const targets = targetsOr(msg("lay flat", "to do"), msg("turned", "done"));
   if (!targets) return;
-  const answer = await arrangeJob("Lay flat", "lay-flat-auto", {}, targets);
-  if (answer) applyMatrices(matricesOf(targets, answer), "Lay flat", "The parts already lie flat.");
+  const answer = await arrangeJob(t("Lay flat"), "lay-flat-auto", {}, targets);
+  if (answer) applyMatrices(matricesOf(targets, answer), msg("Lay flat"), msg("The parts already lie flat."));
 }
 
 /** Arrange › Lay a face on the platform: the next click on a part's face lays it flat (src/viewport/picking.ts). */
 export function startLayFlat(): void {
-  if (refusedNow("Lay flat")) return;
+  if (refusedNow(t("Lay flat"))) return;
   const ui = useUi.getState();
   ui.setViewTool(ui.viewTool === "lay-flat" ? null : "lay-flat");
 }
@@ -209,27 +210,27 @@ export async function layFlatAt(hit: { partId: string; point: Vec3; normal: Vec3
   const part = s().parts.find((p) => p.id === hit.partId);
   if (!part) return;
   if (part.locked) {
-    toast("Locked parts cannot be turned. Unlock it first.", "warn");
+    toast(t("Locked parts cannot be turned. Unlock it first."), "warn");
     return;
   }
-  if (refusedNow("Lay flat")) return;
-  const answer = await arrangeJob("Lay flat", "lay-flat", { point: hit.point, normal: hit.normal }, [part]);
-  if (answer) applyMatrices(matricesOf([part], answer), "Lay flat", "That face already lies on the platform.");
+  if (refusedNow(t("Lay flat"))) return;
+  const answer = await arrangeJob(t("Lay flat"), "lay-flat", { point: hit.point, normal: hit.normal }, [part]);
+  if (answer) applyMatrices(matricesOf([part], answer), msg("Lay flat"), msg("That face already lies on the platform."));
 }
 
 /** Arrange › Rotate to smallest box: opens its dialog for the selection, or says why not. */
 export function openMinBox(): void {
-  if (refusedNow("Rotate to smallest box")) return;
-  if (targetsOr("rotate", "rotated")) useUi.getState().openDialog({ kind: "min-box" });
+  if (refusedNow(t("Rotate to smallest box"))) return;
+  if (targetsOr(msg("rotate", "to do"), msg("rotated", "done"))) useUi.getState().openDialog({ kind: "min-box" });
 }
 
 /** The dialog's OK: turns each selected part to its smallest box, about Z only or all axes. One undo step. */
 export async function minBox(axes: BoxAxes): Promise<void> {
-  if (refusedNow("Rotate to smallest box")) return;
-  const targets = targetsOr("rotate", "rotated");
+  if (refusedNow(t("Rotate to smallest box"))) return;
+  const targets = targetsOr(msg("rotate", "to do"), msg("rotated", "done"));
   if (!targets) return;
-  const answer = await arrangeJob("Rotate to smallest box", "min-box", { axes }, targets);
-  if (answer) applyMatrices(matricesOf(targets, answer), "Rotate to smallest box", "The parts already have their smallest box.");
+  const answer = await arrangeJob(t("Rotate to smallest box"), "min-box", { axes }, targets);
+  if (answer) applyMatrices(matricesOf(targets, answer), msg("Rotate to smallest box"), msg("The parts already have their smallest box."));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -237,11 +238,11 @@ export async function minBox(axes: BoxAxes): Promise<void> {
 
 /** Home › Orient: opens its dialog for one selected part, or says why not. */
 export function openOrient(): void {
-  if (refusedNow("Orient")) return;
-  const targets = targetsOr("orient", "turned");
+  if (refusedNow(t("Orient"))) return;
+  const targets = targetsOr(msg("orient", "to do"), msg("turned", "done"));
   if (!targets) return;
   if (targets.length > 1) {
-    toast("Select one part to orient.");
+    toast(t("Select one part to orient."));
     return;
   }
   useUi.getState().openDialog({ kind: "orient", partId: targets[0].id });
@@ -249,8 +250,8 @@ export function openOrient(): void {
 
 /** How the part does now, and the best ways for it to stand by `goal`; null when cancelled or failed. */
 export async function searchOrientations(part: Part, goal: OrientGoal): Promise<{ now: OrientScores; candidates: OrientCandidate[] } | null> {
-  if (refusedNow("Orient")) return null;
-  const answer = await arrangeJob("Orient", "orient", { goal }, [part]);
+  if (refusedNow(t("Orient"))) return null;
+  const answer = await arrangeJob(t("Orient"), "orient", { goal }, [part]);
   if (!answer) return null;
   return { now: answer.now as OrientScores, candidates: (answer.candidates ?? []) as OrientCandidate[] };
 }
@@ -281,15 +282,15 @@ export function copyNames(existing: readonly string[], sources: readonly string[
 }
 
 export const DUPLICATE_LABELS: Record<DuplicateMode, string> = {
-  "in-place": "Duplicate in place",
-  fill: "Fill the platform",
-  grid: "Duplicate in a grid",
+  "in-place": msg("Duplicate in place"),
+  fill: msg("Fill the platform"),
+  grid: msg("Duplicate in a grid"),
 };
 
 /** Home › Duplicate and Arrange › Copies: opens the dialog for `mode`, or says why not. */
 export function openDuplicate(mode: DuplicateMode): void {
   if (refusedNow(DUPLICATE_LABELS[mode])) return;
-  if (targetsOr("duplicate", "duplicated")) useUi.getState().openDialog({ kind: "duplicate", mode });
+  if (targetsOr(msg("duplicate", "to do"), msg("duplicated", "done"))) useUi.getState().openDialog({ kind: "duplicate", mode });
 }
 
 /**
@@ -300,7 +301,7 @@ export function openDuplicate(mode: DuplicateMode): void {
 export async function duplicateParts(how: DuplicateHow): Promise<number> {
   const label = DUPLICATE_LABELS[how.mode];
   if (refusedNow(label)) return 0;
-  const targets = targetsOr("duplicate", "duplicated");
+  const targets = targetsOr(msg("duplicate", "to do"), msg("duplicated", "done"));
   if (!targets) return 0;
   const ids = new Set(targets.map((p) => p.id));
   const others = how.mode === "fill" ? inTheWay(s()).filter((p) => !ids.has(p.id)) : [];
@@ -316,6 +317,6 @@ export async function duplicateParts(how: DuplicateHow): Promise<number> {
     return { name: names[i], mesh: p.mesh, matrix: c.matrix, color: p.color, packing: p.packing, lod: p.lod, colors: p.colors, paint: p.paint, showColours: p.showColours, group: p.group, loose: p.loose, zone: p.zone, source: p.source };
   });
   const made = s().arrangeParts(matricesOf(targets, answer), add, label).length;
-  toast(made === 1 ? "Made 1 copy." : `Made ${made} copies.`);
+  toast(made === 1 ? t("Made 1 copy.") : t("Made {n} copies.", { n: made }));
   return made;
 }

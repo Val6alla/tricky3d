@@ -6,6 +6,7 @@ import "../dialogs/transform.css";
 import { loadSetting, saveSetting, useStore } from "../store";
 import { runBasePlate, runPerforation } from "./session";
 import type { BasePlateSettings, PerforationSettings, Side } from "./types";
+import { msg, t } from "../texts";
 
 type Fields<T> = { [K in keyof T]: T[K] extends number ? string : T[K] };
 
@@ -28,12 +29,12 @@ function remembered<T extends object>(key: string, first: T): T {
 }
 
 const SIDES: readonly (readonly [string, Side])[] = [
-  ["Top", [2, 1]],
-  ["Bottom", [2, -1]],
-  ["Front", [1, -1]],
-  ["Back", [1, 1]],
-  ["Left", [0, -1]],
-  ["Right", [0, 1]],
+  [msg("Top"), [2, 1]],
+  [msg("Bottom"), [2, -1]],
+  [msg("Front"), [1, -1]],
+  [msg("Back"), [1, 1]],
+  [msg("Left"), [0, -1]],
+  [msg("Right"), [0, 1]],
 ];
 
 /** The least spacing that keeps holes of `size` apart, as Rust checks it. */
@@ -54,19 +55,19 @@ export function PerforationDialog({ onClose }: { onClose(): void }) {
     void runPerforation({ ...f, size, spacing, wall });
   }
   return (
-    <Dialog title="Add perforation" onClose={onClose} onOk={ok} okDisabled={!ready} className="dlg-arrange">
-      <SelectRow label="Hole" value={f.shape} options={[["round", "Round"], ["hexagon", "Hexagon"], ["square", "Square"]]} onChange={(shape) => set({ shape })} />
-      <NumberRow label="Size across" value={f.size} bad={size === null} onChange={(v) => set({ size: v })} />
-      <NumberRow label="Hole to hole" value={f.spacing} bad={spacing === null} title="From the middle of one hole to the middle of the next" onChange={(v) => set({ spacing: v })} />
-      <NumberRow label="Least wall" value={f.wall} bad={wall === null} title="Material left between a hole and the edges of the wall" onChange={(v) => set({ wall: v })} />
-      <CheckRow label="Shift every other row" checked={f.staggered} onChange={(staggered) => set({ staggered })} />
-      <div className="tf-row" role="group" aria-label="Sides">
+    <Dialog title={t("Add perforation")} onClose={onClose} onOk={ok} okDisabled={!ready} className="dlg-arrange">
+      <SelectRow label={t("Hole")} value={f.shape} options={[["round", t("Round")], ["hexagon", t("Hexagon")], ["square", t("Square")]]} onChange={(shape) => set({ shape })} />
+      <NumberRow label={t("Size across")} value={f.size} bad={size === null} onChange={(v) => set({ size: v })} />
+      <NumberRow label={t("Hole to hole")} value={f.spacing} bad={spacing === null} title={t("From the middle of one hole to the middle of the next")} onChange={(v) => set({ spacing: v })} />
+      <NumberRow label={t("Least wall")} value={f.wall} bad={wall === null} title={t("Material left between a hole and the edges of the wall")} onChange={(v) => set({ wall: v })} />
+      <CheckRow label={t("Shift every other row")} checked={f.staggered} onChange={(staggered) => set({ staggered })} />
+      <div className="tf-row" role="group" aria-label={t("Sides")}>
         {SIDES.map(([label, side]) => (
-          <CheckRow key={label} label={label} checked={has(side)} onChange={(on) => set({ sides: on ? [...f.sides, side] : f.sides.filter((s) => s[0] !== side[0] || s[1] !== side[1]) })} />
+          <CheckRow key={label} label={t(label)} checked={has(side)} onChange={(on) => set({ sides: on ? [...f.sides, side] : f.sides.filter((s) => s[0] !== side[0] || s[1] !== side[1]) })} />
         ))}
       </div>
-      <CheckRow label="Through the whole part" help="Off: only through the first wall, into the cavity of a hollow part." checked={f.through} onChange={(through) => set({ through })} />
-      <p className="dlg-note">Holes that would reach the edge of a wall are left out. A solid part gets them right through.</p>
+      <CheckRow label={t("Through the whole part")} help={t("Off: only through the first wall, into the cavity of a hollow part.")} checked={f.through} onChange={(through) => set({ through })} />
+      <p className="dlg-note">{t("Holes that would reach the edge of a wall are left out. A solid part gets them right through.")}</p>
     </Dialog>
   );
 }
@@ -85,13 +86,13 @@ export function BasePlateDialog({ onClose }: { onClose(): void }) {
     void runBasePlate({ ...f, thickness, margin });
   }
   return (
-    <Dialog title="Generate base plate" onClose={onClose} onOk={ok} okDisabled={!ready} className="dlg-arrange">
-      <SelectRow label="Shape" value={f.shape} options={[["rectangle", "Rectangle"], ["round", "Round"], ["outline", "Following the parts"]]} onChange={(shape) => set({ shape })} />
-      <NumberRow label="Thickness" value={f.thickness} bad={thickness === null} onChange={(v) => set({ thickness: v })} />
-      <NumberRow label="Past the parts" value={f.margin} bad={margin === null} title="How far the plate reaches past the parts on every side" onChange={(v) => set({ margin: v })} />
-      {several && <CheckRow label="One plate under all of them" checked={f.common} onChange={(common) => set({ common })} />}
-      <CheckRow label="Join it with the parts" help="Off: the plate is a part of its own." checked={f.join} onChange={(join) => set({ join })} />
-      <CheckRow label="Raise the parts onto the plate" help="Off: the parts stay where they are and the plate lies below them." checked={f.raise} onChange={(raise) => set({ raise })} />
+    <Dialog title={t("Generate base plate")} onClose={onClose} onOk={ok} okDisabled={!ready} className="dlg-arrange">
+      <SelectRow label={t("Shape")} value={f.shape} options={[["rectangle", t("Rectangle")], ["round", t("Round")], ["outline", t("Following the parts")]]} onChange={(shape) => set({ shape })} />
+      <NumberRow label={t("Thickness")} value={f.thickness} bad={thickness === null} onChange={(v) => set({ thickness: v })} />
+      <NumberRow label={t("Past the parts")} value={f.margin} bad={margin === null} title={t("How far the plate reaches past the parts on every side")} onChange={(v) => set({ margin: v })} />
+      {several && <CheckRow label={t("One plate under all of them")} checked={f.common} onChange={(common) => set({ common })} />}
+      <CheckRow label={t("Join it with the parts")} help={t("Off: the plate is a part of its own.")} checked={f.join} onChange={(join) => set({ join })} />
+      <CheckRow label={t("Raise the parts onto the plate")} help={t("Off: the parts stay where they are and the plate lies below them.")} checked={f.raise} onChange={(raise) => set({ raise })} />
     </Dialog>
   );
 }

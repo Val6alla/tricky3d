@@ -6,6 +6,7 @@ import { decodeBundle, encodeBundle } from "../io/bundle";
 import { analyzed, opResult, type AnalyzedMesh } from "../io/ipc";
 import type { MeshData } from "../store";
 import type { Hole, HoleCheck, HoleShape, HollowProgress, HollowRefusal, HollowSettings, ThinWalls } from "./types";
+import { t } from "../texts";
 
 export const HOLLOW_PROGRESS = "hollow-progress";
 
@@ -87,7 +88,7 @@ export function applyHollow(
   return withProgress(job, onProgress, async () => {
     const { meta, meshes } = opResult(await invoke<ArrayBuffer>("hollow_apply", encodeBundle({ job, key, holes, plugs }, [])));
     const [first, ...rest] = meshes;
-    if (!first) throw new Error("Hollow's result is missing its mesh.");
+    if (!first) throw new Error(t("Hollow's result is missing its mesh."));
     return {
       mesh: analyzed(first),
       plugs: rest.map(analyzed),

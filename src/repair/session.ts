@@ -25,7 +25,7 @@ import { clearTriangleBvh } from "../viewport/triPick";
 import { showsColours } from "../texture/paint";
 import { checkFromStatus, primeCheck } from "./badges";
 import { carryColours, coloursOf, lookOf, startColours } from "./colours";
-import { runSummary, runWarnings, selectionInfoText } from "./format";
+import { runSummary, runWarnings, selectionInfoText, scriptName } from "./format";
 import { redoStep, pushStep, undoStep, type HistoryMove } from "./history";
 import { CANCELLED, cancelRepair, findPieces, runRepair } from "./ipc";
 import { actionSpec, enabledSteps, loadScripts, scriptProblems } from "./scripts";
@@ -66,16 +66,17 @@ import type {
 } from "./types";
 import { CLOSE_LABEL_FIRST, isLabelOpen } from "../label/session";
 import { nextJob } from "../jobs";
+import { msg, t, tn } from "../texts";
 
 export type { SelectMode } from "./selection";
 
 /** Main-document commands that would change the part being repaired refuse with this. */
-export const CLOSE_REPAIR_FIRST = "Close repair mode first.";
-export const SELECT_PART_FIRST = "Select a part to repair.";
-export const SELECT_TRIANGLES_FIRST = "Select triangles first.";
+export const CLOSE_REPAIR_FIRST = msg("Close repair mode first.");
+export const SELECT_PART_FIRST = msg("Select a part to repair.");
+export const SELECT_TRIANGLES_FIRST = msg("Select triangles first.");
 /** The question closeRepair asks when the working copy changed, and its buttons. */
-export const DISCARD_QUESTION = "Discard repair changes?";
-export const DISCARD_LABEL = "Discard";
+export const DISCARD_QUESTION = msg("Discard repair changes?");
+export const DISCARD_LABEL = msg("Discard");
 
 const repair = () => useRepair.getState();
 const session = () => useRepair.getState().session;
@@ -104,7 +105,7 @@ function placedShape(shape: ShapeCheck, matrix: readonly number[]): ShapeCheck {
 
 /** A shape check that only lists pieces from earlier repairs. */
 function onlyLoose(mesh: MeshData, loose: readonly LoosePiece[]): ShapeCheck {
-  const what = loose.length === 1 ? "A piece that came loose is still in the part." : `${loose.length} pieces that came loose are still in the part.`;
+  const what = loose.length === 1 ? t("A piece that came loose is still in the part.") : t("{n} pieces that came loose are still in the part.", { n: loose.length });
   return { alarming: true, summary: [what], places: [], placeCount: 0, loose: [...loose], codes: new Uint32Array(triangleCount(mesh)) };
 }
 
@@ -179,11 +180,11 @@ export function enterRepair(partId: string): void {
   const store = useStore.getState();
   const part = store.parts.find((p) => p.id === partId);
   if (!part) {
-    toast("That part no longer exists.");
+    toast(t("That part no longer exists."));
     return;
   }
   if (triangleCount(part.mesh) === 0) {
-    toast(`"${part.name}" has no triangles to repair.`);
+    toast(t("\"{part}\" has no triangles to repair.", { part: part.name }));
     return;
   }
   // The actions take two vertices at one position for an open seam; import never leaves any, but a bake can.
@@ -313,12 +314,12 @@ export function applyRepair(mode: ApplyMode): void {
   if (!current || repair().busy) return;
   if (!workingCopyChanged(current)) {
     leave();
-    toast("Nothing was changed, so the part stays as it was.");
+    toast(t("Nothing was changed, so the part stays as it was."));
     return;
   }
   const mesh = current.mesh;
   if (triangleCount(mesh) === 0) {
-    toast("The repaired part has no triangles left. Undo the last step, or close repair mode.", "warn");
+    toast(t("The repaired part has no triangles left. Undo the last step, or close repair mode."), "warn");
     return;
   }
   // The badge needs no check of its own when the status of this exact mesh is known.
@@ -330,15 +331,15 @@ export function applyRepair(mode: ApplyMode): void {
   // The colours went along with the triangles, one per triangle; pictures became colours when repair mode opened.
   const look = lookOf(mesh, part);
   if (!part) {
-    store.addParts([{ name: current.partName, mesh, loose, ...look }], "Repair");
-    toast(`The original part was removed meanwhile, so "${current.partName}" was added as a new part.`, "warn");
+    store.addParts([{ name: current.partName, mesh, loose, ...look }], msg("Repair"));
+    toast(t("The original part was removed meanwhile, so \"{partName}\" was added as a new part.", { partName: current.partName }), "warn");
   } else if (mode === "remove") {
     const { name, color, visible, transparent, locked, packing } = part;
-    store.replaceParts([{ remove: [part.id], add: [{ name, mesh, color, visible, transparent, locked, packing, loose, source: part.source, ...look }] }], "Repair");
+    store.replaceParts([{ remove: [part.id], add: [{ name, mesh, color, visible, transparent, locked, packing, loose, source: part.source, ...look }] }], msg("Repair"));
   } else {
     const repaired = { name: `${part.name} (repaired)`, mesh, color: freshColors([part.color], 1)[0], loose, source: part.source, ...look };
     const patch = mode === "compare" ? { ids: [part.id], patch: { transparent: true, visible: true } } : undefined;
-    store.replaceParts([{ remove: [], add: [repaired], after: part.id }], "Repair", patch);
+    store.replaceParts([{ remove: [], add: [repaired], after: part.id }], msg("Repair"), patch);
   }
   leave();
 }
@@ -353,15 +354,15 @@ async function ask(question: string, title: string, yes: string): Promise<boolea
   // Plain browser (development): no native dialog.
   if (!isTauri()) return window.confirm(question);
   try {
-    const answer = await message(question, { title, kind: "warning", buttons: { ok: yes, cancel: "Cancel" } });
+    const answer = await message(question, { title, kind: "warning", buttons: { ok: yes, cancel: t("Cancel") } });
     return isDiscard(answer, yes);
   } catch (err) {
-    toast(errorMessage(err, "Could not ask about the repair changes"), "error");
+    toast(errorMessage(err, t("Could not ask about the repair changes")), "error");
     return false;
   }
 }
 
-const askDiscard = () => ask(DISCARD_QUESTION, "Close repair", DISCARD_LABEL);
+const askDiscard = () => ask(DISCARD_QUESTION, t("Close repair"), DISCARD_LABEL);
 
 /**
  * Close repair: leaves repair mode without applying. Asks "Discard repair changes?" first when the working copy
@@ -372,7 +373,7 @@ export async function closeRepair(): Promise<boolean> {
   const current = session();
   if (!current) return true;
   if (repair().busy) {
-    toast("Wait for the repair to finish, or cancel it.");
+    toast(t("Wait for the repair to finish, or cancel it."));
     return false;
   }
   if (workingCopyChanged(current) && !(await askDiscard())) return false;
@@ -404,7 +405,7 @@ function onProgress(job: number, p: RepairProgress) {
           busy: {
             ...s.busy,
             progress: p.fraction,
-            step: p.steps > 1 ? `${p.label} (${p.step + 1} of ${p.steps})` : p.label,
+            step: p.steps > 1 ? t("{label} ({step} of {steps})", { label: t(p.label), step: p.step + 1, steps: p.steps }) : t(p.label),
             detail: p.detail ?? null,
             local: p.local ?? null,
           },
@@ -511,7 +512,7 @@ async function run(request: RunRequest): Promise<RunResult | null> {
     toast(WAIT_MESSAGE);
     return null;
   }
-  if (browserOnly("Repair")) return null;
+  if (browserOnly(t("Repair"))) return null;
   const job = nextJob();
   useRepair.setState({ busy: { job, label: request.label, progress: null, step: null, detail: null, local: null, cancelling: false } });
   const timer = setTimeout(() => void showProgress(job), BUSY_DELAY_MS);
@@ -534,12 +535,12 @@ async function run(request: RunRequest): Promise<RunResult | null> {
     for (const w of runWarnings(result.reports, result.warnings)) toast(w, "warn");
     const shape = result.shape;
     if (shape?.alarming) {
-      const show = () => (session()?.shape === shape ? togglePiece(0) : toast("That repair is no longer open."));
-      toast(shape.summary[0], "warn", shape.loose.length > 0 ? { label: "Show piece", run: show } : undefined);
+      const show = () => (session()?.shape === shape ? togglePiece(0) : toast(t("That repair is no longer open.")));
+      toast(shape.summary[0], "warn", shape.loose.length > 0 ? { label: t("Show piece"), run: show } : undefined);
     }
     return result;
   } catch (err) {
-    if (err !== CANCELLED && repair().busy?.job === job) toast(errorMessage(err, `Could not run ${request.label}`), "error");
+    if (err !== CANCELLED && repair().busy?.job === job) toast(errorMessage(err, t("Could not run {label}", { label: t(request.label) })), "error");
     return null;
   } finally {
     clearTimeout(timer);
@@ -562,7 +563,7 @@ export async function runAction(id: ActionId, params?: Record<string, ParamValue
   }
   const spec = catalog ? actionSpec(catalog, id) : undefined;
   if (spec && !spec.implemented) {
-    toast(`${spec.label} is coming in a future version.`);
+    toast(t("{label} is coming in a future version.", { label: t(spec.label) }));
     return;
   }
   if (spec?.needsSelection && current.selectedCount === 0) {
@@ -593,15 +594,15 @@ export async function runScript(script: RepairScript): Promise<void> {
   }
   const problems = catalog ? scriptProblems(script, catalog) : [];
   if (problems.length) {
-    toast(`"${script.name}" cannot run. ${problems[0]}`, "error");
+    toast(t("\"{script}\" cannot run. {problem}", { script: scriptName(script), problem: problems[0] }), "error");
     return;
   }
   if (enabledSteps(script).length === 0) {
-    toast(`"${script.name}" has no enabled actions to run.`);
+    toast(t("\"{script}\" has no enabled actions to run.", { script: scriptName(script) }));
     return;
   }
   await run({
-    label: script.name,
+    label: scriptName(script),
     steps: script.actions,
     selection: new Uint32Array(0),
     withStatus: true,
@@ -653,7 +654,7 @@ export async function runActions(label: string, ids: ActionId[]): Promise<void> 
   for (const id of ids) {
     const spec = catalog ? actionSpec(catalog, id) : undefined;
     if (spec && !spec.implemented) {
-      toast(`${spec.label} is coming in a future version.`);
+      toast(t("{label} is coming in a future version.", { label: t(spec.label) }));
       return;
     }
   }
@@ -680,7 +681,7 @@ export function cancelRun(): void {
 export async function refreshStatus(): Promise<void> {
   if (!isRepairing()) return;
   await run({
-    label: "Update status",
+    label: t("Update status"),
     steps: [],
     selection: new Uint32Array(0),
     withStatus: true,
@@ -864,7 +865,7 @@ export async function extractSelection(separate: boolean): Promise<void> {
   carryColours(current.mesh, piece, maskToIds(current.selection), "#000000");
   if (separate) {
     const result = await run({
-      label: "Separate selection as part",
+      label: t("Separate selection as part"),
       steps: [{ type: "remove_selected_triangles", enabled: true, params: {} }],
       selection: maskToIds(current.selection),
       withStatus: autoUpdate,
@@ -877,10 +878,10 @@ export async function extractSelection(separate: boolean): Promise<void> {
   const store = useStore.getState();
   const part = store.parts.find((p) => p.id === current.partId);
   const name = `${repairedPartName(current, store.parts)} (extracted)`;
-  store.addParts([{ name, mesh: piece, color: freshColors(part ? [part.color] : [], 1)[0], source: part?.source, ...lookOf(piece, part) }], "Extract part");
+  store.addParts([{ name, mesh: piece, color: freshColors(part ? [part.color] : [], 1)[0], source: part?.source, ...lookOf(piece, part) }], msg("Extract part"));
   // The tree keeps pointing at the part being repaired.
   if (part) store.select([part.id]);
-  toast(`Added "${name}" with ${formatCount(triangleCount(piece))} ${triangleCount(piece) === 1 ? "triangle" : "triangles"}.`);
+  toast(tn("Added \"{name}\" with {n} triangle.", "Added \"{name}\" with {n} triangles.", triangleCount(piece), { name, n: formatCount(triangleCount(piece)) }));
 }
 
 export async function withRepairSession(fn: () => void | Promise<void>): Promise<void> {

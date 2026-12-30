@@ -17,15 +17,16 @@ import { ShellsTab } from "./ShellsTab";
 import { StatusTab } from "./StatusTab";
 import { ViewTab } from "./ViewTab";
 import "../repair.css";
+import { msg, t } from "../../texts";
 
 export type { RepairTab };
 
 export const REPAIR_TABS: { id: RepairTab; label: string }[] = [
-  { id: "status", label: "Status" },
-  { id: "actions", label: "Actions" },
-  { id: "scripts", label: "Repair scripts" },
-  { id: "shells", label: "Shells" },
-  { id: "view", label: "View" },
+  { id: "status", label: msg("Status") },
+  { id: "actions", label: msg("Actions") },
+  { id: "scripts", label: msg("Repair scripts") },
+  { id: "shells", label: msg("Shells") },
+  { id: "view", label: msg("View") },
 ];
 
 /**
@@ -34,8 +35,8 @@ export const REPAIR_TABS: { id: RepairTab; label: string }[] = [
  */
 export function catalogNote(loaded: boolean, desktop: boolean, failed: boolean): string | null {
   if (loaded) return null;
-  if (!desktop) return "Repair needs the tricky3D desktop app.";
-  return failed ? "The repair actions could not be loaded. Close repair mode and open it again to retry." : "Loading the repair actions…";
+  if (!desktop) return t("Repair needs the tricky3D desktop app.");
+  return failed ? t("The repair actions could not be loaded. Close repair mode and open it again to retry.") : t("Loading the repair actions…");
 }
 
 export function RepairPanel() {
@@ -106,20 +107,20 @@ export function RepairPanel() {
     <>
       {cutting && <CutPanel />}
       <div className="rp" hidden={cutting}>
-        <div className="rp-tabs" role="tablist" aria-label="Repair" onKeyDown={onTabKey}>
-          {REPAIR_TABS.map((t) => (
+        <div className="rp-tabs" role="tablist" aria-label={t("Repair")} onKeyDown={onTabKey}>
+          {REPAIR_TABS.map((entry) => (
             <button
-              key={t.id}
-              id={`${baseId}-tab-${t.id}`}
+              key={entry.id}
+              id={`${baseId}-tab-${entry.id}`}
               type="button"
               role="tab"
               className="rp-tab"
-              aria-selected={t.id === tab}
-              aria-controls={`${baseId}-panel-${t.id}`}
-              tabIndex={t.id === tab ? 0 : -1}
-              onClick={() => select(t.id)}
+              aria-selected={entry.id === tab}
+              aria-controls={`${baseId}-panel-${entry.id}`}
+              tabIndex={entry.id === tab ? 0 : -1}
+              onClick={() => select(entry.id)}
             >
-              {t.label}
+              {t(entry.label)}
             </button>
           ))}
         </div>
@@ -150,22 +151,22 @@ function RepairFooter() {
       <button
         type="button"
         className="clip-btn clip-btn-primary"
-        title="Keep the repaired part: replace the original, or add it beside the original"
+        title={t("Keep the repaired part: replace the original, or add it beside the original")}
         disabled={busy}
         onClick={requestApply}
       >
         <CheckCheck size={14} aria-hidden="true" />
-        Apply repair
+        {t("Apply repair")}
       </button>
       <button
         type="button"
         className="clip-btn"
-        title="Pick a repair script and run it on the working copy"
+        title={t("Pick a repair script and run it on the working copy")}
         disabled={busy}
         onClick={() => useUi.getState().openDialog({ kind: "repair-script-picker" })}
       >
         <ScrollText size={14} aria-hidden="true" />
-        Run repair script
+        {t("Run repair script")}
       </button>
     </div>
   );

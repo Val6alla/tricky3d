@@ -7,6 +7,7 @@ import { File, FileBox } from "lucide-react";
 import type { Feature } from "../features";
 import { fileName, folderOf, openRecentFile } from "./files";
 import { grantRecent, recentFiles, type RecentFile } from "./ipc";
+import { t } from "../texts";
 
 export const useRecent = create<{ files: RecentFile[] }>(() => ({ files: [] }));
 
@@ -36,11 +37,11 @@ export function recentRows(files: readonly RecentFile[], open: (path: string) =>
       {
         id: "file.recent.none",
         tab: "file",
-        group: "Recent files",
-        label: "No recent files",
+        group: t("Recent files"),
+        label: t("No recent files"),
         icon: File,
         status: "ready",
-        hint: "Files you open, import or save show here.",
+        hint: t("Files you open, import or save show here."),
       },
     ];
   }
@@ -51,7 +52,7 @@ export function recentRows(files: readonly RecentFile[], open: (path: string) =>
     return {
       id: `file.recent.${i}`,
       tab: "file",
-      group: "Recent files",
+      group: t("Recent files"),
       label: twice ? `${names[i]} (${fileName(folder) || folder})` : names[i],
       icon: f.kind === "project" ? FileBox : File,
       status: "ready",

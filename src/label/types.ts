@@ -1,6 +1,7 @@
 // What a placed label is, as label mode keeps it and as Rust receives it (src-tauri/src/label/mod.rs Spec).
 import type { Picture } from "../library/ipc";
 import type { Vec3 } from "../store";
+import { msg } from "../texts";
 
 /** Text, a picture, text from a list (one copy per entry), or text on a breakaway tag. */
 export type LabelKind = "text" | "image" | "list" | "tag";
@@ -9,10 +10,10 @@ export type LabelKind = "text" | "image" | "list" | "tag";
 export type BuildType = "add" | "add-mirrored" | "subtract" | "subtract-mirrored";
 
 export const BUILD_TYPES: { value: BuildType; label: string }[] = [
-  { value: "add", label: "Add to part" },
-  { value: "add-mirrored", label: "Add to part (inverted)" },
-  { value: "subtract", label: "Subtract from part" },
-  { value: "subtract-mirrored", label: "Subtract from part (inverted)" },
+  { value: "add", label: msg("Add to part") },
+  { value: "add-mirrored", label: msg("Add to part (inverted)") },
+  { value: "subtract", label: msg("Subtract from part") },
+  { value: "subtract-mirrored", label: msg("Subtract from part (inverted)") },
 ];
 
 export function isMirrored(build: BuildType): boolean {
@@ -34,7 +35,7 @@ export interface FontInfo {
   bundled: boolean;
 }
 
-export const BUNDLED_FONT: FontInfo = { id: "bundled", family: "Noto Sans (built in)", style: "Regular", bundled: true };
+export const BUNDLED_FONT: FontInfo = { id: "bundled", family: msg("Noto Sans (built in)"), style: msg("Regular"), bundled: true };
 
 export interface PlacedLabel {
   id: string;
@@ -76,10 +77,10 @@ export interface PlacedLabel {
 }
 
 export const KIND_LABELS: Record<LabelKind, string> = {
-  text: "Text label",
-  image: "Image label",
-  list: "Text from list",
-  tag: "Tag",
+  text: msg("Text label"),
+  image: msg("Image label"),
+  list: msg("Text from list"),
+  tag: msg("Tag"),
 };
 
 /** Tallest a label starts, mm (src-tauri/src/label/fit.rs MAX_HEIGHT). */

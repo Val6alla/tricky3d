@@ -11,6 +11,7 @@ import type { ViewCamera } from "./cameras";
 import type { VpTheme } from "./theme";
 import type { SceneLayer } from "./util";
 import "../hollow/hollow.css";
+import { t } from "../texts";
 
 const ORDER = 22;
 
@@ -65,7 +66,7 @@ export function createHollowLayer(theme: VpTheme, host: HTMLElement): HollowLaye
     }
     const el = document.createElement("div");
     el.className = className;
-    el.title = "Drag to move the hole; click to select it";
+    el.title = t("Drag to move the hole; click to select it");
     let moved = false;
     el.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;

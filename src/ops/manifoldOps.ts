@@ -10,6 +10,7 @@
 import type { Manifold, ManifoldToplevel } from "manifold-3d";
 import type { MeshData } from "../store";
 import type { CutPlane } from "./types";
+import { msg, t } from "../texts";
 
 /** What Boolean operations computes: everything fused, the main parts minus the others, or what they share. */
 export type BooleanOp = "union" | "difference" | "intersection";
@@ -31,7 +32,7 @@ export type BooleanProgress = (fraction: number, label: string) => void;
  */
 export type SplitOutcome = { kind: "ok"; below: MeshData | null; above: MeshData | null } | { kind: "invalid" };
 
-const OP_LABEL: Record<BooleanOp, string> = { union: "Uniting", difference: "Subtracting", intersection: "Intersecting" };
+const OP_LABEL: Record<BooleanOp, string> = { union: msg("Uniting"), difference: msg("Subtracting"), intersection: msg("Intersecting") };
 
 /**
  * A Boolean of world-space meshes. Union fuses `main` and `tool` together (batch union, faster than pairwise);
@@ -65,14 +66,14 @@ export function booleanMeshes(
     const invalid: number[] = [];
     const solids: Manifold[] = [];
     meshes.forEach((mesh, i) => {
-      progress((0.45 * read) / total, `Reading part ${i + 1} of ${meshes.length}`);
+      progress((0.45 * read) / total, t("Reading part {i} of {all}", { i: i + 1, all: meshes.length }));
       read += mesh.indices.length;
       const solid = outwardSolid(wasm, mesh);
       if (solid) solids.push(own(solid));
       else invalid.push(i);
     });
     if (invalid.length > 0) return { kind: "invalid", indices: invalid };
-    progress(0.45, "Fusing overlapping shells");
+    progress(0.45, t("Fusing overlapping shells"));
     const fused = solids.map((solid) => fusedBody(wasm, solid, own));
     const bodies = fused.map((f) => f.body);
     const all = (list: Manifold[]) => (list.length === 1 ? list[0] : own(wasm.Manifold.union(list)));
@@ -86,7 +87,7 @@ export function booleanMeshes(
     }
     // status() runs the deferred operation, so the progress below comes after it.
     result.status();
-    progress(0.9, "Reading the result");
+    progress(0.9, t("Reading the result"));
     const { mesh, noise } = withoutNoise(result, noiseVolume, own);
     return { kind: "ok", mesh, bodies: fused.map((f) => f.count), noise };
   } finally {
@@ -209,14 +210,14 @@ export function splitMesh(wasm: ManifoldToplevel, mesh: MeshData, plane: CutPlan
   // Not crossed: the whole part is on one side and stays as it is, whether or not it is a solid.
   const sides = planeSides(mesh, plane);
   if (!sides.above || !sides.below) return { kind: "ok", below: null, above: null };
-  progress(0.1, "Reading the part");
+  progress(0.1, t("Reading the part"));
   const solid = toManifold(wasm, mesh);
   if (!solid) return { kind: "invalid" };
   let pieces: Manifold[] = [];
   try {
-    progress(0.4, "Cutting the part");
+    progress(0.4, t("Cutting the part"));
     pieces = solid.splitByPlane(plane.normal, plane.offset);
-    progress(0.8, "Closing the pieces");
+    progress(0.8, t("Closing the pieces"));
     const [above, below] = pieces;
     const moved = above.isEmpty() ? null : checkedMesh(above);
     if (moved && gap > 0) translate(moved.positions, plane.normal.map((n) => n * gap));
@@ -259,10 +260,10 @@ function toManifold(wasm: ManifoldToplevel, data: MeshData): Manifold | null {
  */
 function checkedMesh(result: Manifold): MeshData {
   const status = result.status();
-  if (status !== "NoError") throw new Error(`manifold-3d reported ${status}`);
+  if (status !== "NoError") throw new Error(t("manifold-3d reported {status}", { status }));
   const mesh = result.getMesh();
   if (mesh.numProp !== 3 || (mesh.mergeFromVert?.length ?? 0) > 0) {
-    throw new Error("manifold-3d returned a mesh with vertex properties or merge vectors");
+    throw new Error(t("manifold-3d returned a mesh with vertex properties or merge vectors"));
   }
   return { positions: ownCopy(mesh.vertProperties), indices: ownCopy(mesh.triVerts) };
 }

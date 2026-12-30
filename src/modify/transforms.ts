@@ -6,6 +6,7 @@ import { multiply, scaleAbout, shearAbout, type Axis } from "../matrix";
 import { useStore, type Part, type Vec3 } from "../store";
 import { transformTargets } from "../transformTools";
 import { toast, useUi } from "../ui";
+import { msg, t } from "../texts";
 
 /** About which point a part is mirrored or sheared: its own box centre, or the platform's origin. */
 export type Pivot = "centre" | "origin";
@@ -49,37 +50,37 @@ const AXES = ["X", "Y", "Z"];
 
 /** The selection's shown, unlocked parts, or null after saying why there are none. */
 function targets(verb: string): Part[] | null {
-  const t = transformTargets(useStore.getState());
-  if (t.parts.length) return t.parts;
-  toast(t.locked || t.hidden ? `Hidden or locked parts cannot be ${verb}.` : `Select the parts to ${verb === "mirrored" ? "mirror" : "shear"} first.`);
+  const item = transformTargets(useStore.getState());
+  if (item.parts.length) return item.parts;
+  toast(item.locked || item.hidden ? t("Hidden or locked parts cannot be {past}.", { past: t(verb, {}, "done") }) : t("Select the parts to {verb} first.", { verb: verb === "mirrored" ? t("mirror", {}, "to do") : t("shear", {}, "to do") }));
   return null;
 }
 
 export function openMirror(): void {
-  if (targets("mirrored")) useUi.getState().openDialog({ kind: "mirror" });
+  if (targets(msg("mirrored", "done"))) useUi.getState().openDialog({ kind: "mirror" });
 }
 
 export function openShear(): void {
-  if (targets("sheared")) useUi.getState().openDialog({ kind: "shear" });
+  if (targets(msg("sheared", "done"))) useUi.getState().openDialog({ kind: "shear" });
 }
 
 /** Mirrors the selected parts as one undo step. Returns how many changed. */
 export function mirrorParts(settings: MirrorSettings): number {
-  const parts = targets("mirrored");
+  const parts = targets(msg("mirrored", "done"));
   if (!parts) return 0;
-  useStore.getState().setPartMatrices(mirrorMatrices(parts, settings), `Mirror in ${AXES[settings.axis]}`);
+  useStore.getState().setPartMatrices(mirrorMatrices(parts, settings), t("Mirror in {axis}", { axis: AXES[settings.axis] }));
   return parts.length;
 }
 
 /** Shears the selected parts as one undo step. Returns how many changed. */
 export function shearParts(settings: ShearSettings): number {
-  const parts = targets("sheared");
+  const parts = targets(msg("sheared", "done"));
   if (!parts) return 0;
   if (settings.along === settings.by) {
-    toast("Pick two different axes.");
+    toast(t("Pick two different axes."));
     return 0;
   }
   if (settings.angle === 0) return 0;
-  useStore.getState().setPartMatrices(shearMatrices(parts, settings), "Shear");
+  useStore.getState().setPartMatrices(shearMatrices(parts, settings), msg("Shear"));
   return parts.length;
 }

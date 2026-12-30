@@ -6,6 +6,7 @@ import type { MeshData } from "../store";
 import { bakeMesh } from "./bake";
 import { booleanMeshes, splitMesh, type BooleanOp, type BooleanOutcome, type SplitOutcome } from "./manifoldOps";
 import type { CutPlane } from "./types";
+import { t } from "../texts";
 
 /** A part as the main thread sends it: its own copy of the mesh (part-local) and the part's matrix. */
 export interface WorkerPart {
@@ -78,10 +79,10 @@ function buffersOf(outcome: BooleanOutcome | SplitOutcome): ArrayBuffer[] {
  * - A C++ exception arrives as a bare number (a pointer into wasm memory), which says nothing.
  */
 function detailOf(err: unknown): string {
-  if (typeof err === "number") return "manifold-3d stopped with an internal error";
+  if (typeof err === "number") return t("manifold-3d stopped with an internal error");
   const message = err instanceof Error ? err.message : String(err);
   if (err instanceof WebAssembly.RuntimeError && message === "memory access out of bounds") {
-    return "it most likely ran out of memory (memory access out of bounds)";
+    return t("it most likely ran out of memory (memory access out of bounds)");
   }
   return message.replace(/\.?\s*Build with -sASSERTIONS for more info\.?$/, "").replace(/^Aborted\(([\s\S]*)\)$/, "$1");
 }

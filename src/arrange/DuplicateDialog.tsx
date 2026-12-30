@@ -10,6 +10,7 @@ import "./arrange.css";
 import { DUPLICATE_LABELS, duplicateParts } from "./session";
 import { checkDuplicate, gridCounts, gridExtent, loadDuplicate, saveDuplicate, type DuplicateFields, type GridAxisFields } from "./settings";
 import type { DuplicateMode } from "./types";
+import { t } from "../texts";
 
 const AXES = ["X", "Y", "Z"] as const;
 
@@ -25,7 +26,7 @@ export function DuplicateDialog({ mode, onClose }: { mode: DuplicateMode; onClos
   }
 
   return (
-    <Dialog title={DUPLICATE_LABELS[mode]} onClose={onClose} onOk={run} okDisabled={!check.how} className={mode === "grid" ? "dlg-arrange dlg-arrange-wide" : "dlg-arrange"}>
+    <Dialog title={t(DUPLICATE_LABELS[mode])} onClose={onClose} onOk={run} okDisabled={!check.how} className={mode === "grid" ? "dlg-arrange dlg-arrange-wide" : "dlg-arrange"}>
       <DuplicateForm mode={mode} fields={fields} setFields={setFields} />
       {check.problem && (
         <p className="dlg-error" role="alert">
@@ -48,10 +49,10 @@ export function DuplicateForm({ mode, fields, setFields }: DuplicateFormProps) {
   switch (mode) {
     case "in-place":
       return (
-        <section className="dlg-section" aria-label="Duplicate parts">
-          <h3 className="dlg-section-title">Duplicate parts</h3>
-          <Field label="Copies" value={fields.copies} onChange={(copies) => edit({ copies })} />
-          <p className="dlg-note">The copies go right on top of the selected parts.</p>
+        <section className="dlg-section" aria-label={t("Duplicate parts")}>
+          <h3 className="dlg-section-title">{t("Duplicate parts")}</h3>
+          <Field label={t("Copies")} value={fields.copies} onChange={(copies) => edit({ copies })} />
+          <p className="dlg-note">{t("The copies go right on top of the selected parts.")}</p>
         </section>
       );
     case "fill":
@@ -85,23 +86,23 @@ function Field({ label, unit, value, onChange }: { label: string; unit?: string;
 function FillForm({ fields, edit }: { fields: DuplicateFields; edit(patch: Partial<DuplicateFields>): void }) {
   const name = useId();
   return (
-    <section className="dlg-section" aria-label="Settings">
-      <h3 className="dlg-section-title">Settings</h3>
-      <Field label="Minimum part distance" unit="mm" value={fields.distance} onChange={(distance) => edit({ distance })} />
-      <Field label="Distance to side walls (XY)" unit="mm" value={fields.wall} onChange={(wall) => edit({ wall })} />
-      <Field label="Limit copies" value={fields.limit} onChange={(limit) => edit({ limit })} />
-      <div className="arr-radios" role="radiogroup" aria-label="Fill">
+    <section className="dlg-section" aria-label={t("Settings")}>
+      <h3 className="dlg-section-title">{t("Settings")}</h3>
+      <Field label={t("Minimum part distance")} unit="mm" value={fields.distance} onChange={(distance) => edit({ distance })} />
+      <Field label={t("Distance to side walls (XY)")} unit="mm" value={fields.wall} onChange={(wall) => edit({ wall })} />
+      <Field label={t("Limit copies")} value={fields.limit} onChange={(limit) => edit({ limit })} />
+      <div className="arr-radios" role="radiogroup" aria-label={t("Fill")}>
         <label className="dlg-check">
           <input type="radio" name={name} checked={fields.stack} onChange={() => edit({ stack: true })} />
-          <span className="dlg-check-label">Fill the build room in 3D</span>
+          <span className="dlg-check-label">{t("Fill the build room in 3D")}</span>
         </label>
         <label className="dlg-check">
           <input type="radio" name={name} checked={!fields.stack} onChange={() => edit({ stack: false })} />
-          <span className="dlg-check-label">Only on the platform (2D)</span>
+          <span className="dlg-check-label">{t("Only on the platform (2D)")}</span>
         </label>
       </div>
       <p className="dlg-note">
-        The selection moves to the platform's front-left corner and the copies fill a grid from there by their boxes, keeping clear of the other parts.
+        {t("The selection moves to the platform's front-left corner and the copies fill a grid from there by their boxes, keeping clear of the other parts.")}
       </p>
     </section>
   );
@@ -122,30 +123,30 @@ function GridForm({ fields, setFields }: { fields: DuplicateFields; setFields(up
   const extent = gridExtent(fields, size);
   return (
     <>
-      <section className="dlg-section" aria-label="Distance type">
-        <h3 className="dlg-section-title">Distance type</h3>
+      <section className="dlg-section" aria-label={t("Distance type")}>
+        <h3 className="dlg-section-title">{t("Distance type")}</h3>
         <select
           id={typeId}
-          aria-label="Distance type"
+          aria-label={t("Distance type")}
           className="dlg-input dlg-select"
           value={fields.spacing}
           onChange={(e) => setFields((f) => ({ ...f, spacing: e.target.value === "origins" ? "origins" : "boxes" }))}
         >
-          <option value="boxes">Gap between bounding boxes</option>
-          <option value="origins">Distance between part origins</option>
+          <option value="boxes">{t("Gap between bounding boxes")}</option>
+          <option value="origins">{t("Distance between part origins")}</option>
           <option value="surfaces" disabled>
-            Gap between part surfaces (Soon)
+            {t("Gap between part surfaces (Soon)")}
           </option>
         </select>
       </section>
-      <section className="dlg-section" aria-label="Placement">
-        <h3 className="dlg-section-title">Placement</h3>
-        <div className="arr-grid" role="table" aria-label="Placement">
+      <section className="dlg-section" aria-label={t("Placement")}>
+        <h3 className="dlg-section-title">{t("Placement")}</h3>
+        <div className="arr-grid" role="table" aria-label={t("Placement")}>
           <div className="arr-grid-row arr-grid-head" role="row">
             <span role="columnheader" />
             <span role="columnheader" />
-            <span role="columnheader">Count</span>
-            <span role="columnheader">Gap (mm)</span>
+            <span role="columnheader">{t("Count")}</span>
+            <span role="columnheader">{t("Gap (mm)")}</span>
           </div>
           {fields.axes.map((a, i) => (
             <div key={i} className="arr-grid-row" role="row">
@@ -155,18 +156,18 @@ function GridForm({ fields, setFields }: { fields: DuplicateFields; setFields(up
               </label>
               <select
                 role="cell"
-                aria-label={`${AXES[i]} direction`}
+                aria-label={t("{axis} direction", { axis: AXES[i] })}
                 className="dlg-input dlg-select"
                 disabled={!a.on}
                 value={a.negative ? "negative" : "positive"}
                 onChange={(e) => editAxis(i, { negative: e.target.value === "negative" })}
               >
-                <option value="positive">{AXES[i]} axis positive</option>
-                <option value="negative">{AXES[i]} axis negative</option>
+                <option value="positive">{t("{axis} axis positive", { axis: AXES[i] })}</option>
+                <option value="negative">{t("{axis} axis negative", { axis: AXES[i] })}</option>
               </select>
               <input
                 role="cell"
-                aria-label={`${AXES[i]} count`}
+                aria-label={t("{axis} count", { axis: AXES[i] })}
                 className="dlg-input tf-num"
                 type="text"
                 inputMode="numeric"
@@ -176,7 +177,7 @@ function GridForm({ fields, setFields }: { fields: DuplicateFields; setFields(up
               />
               <input
                 role="cell"
-                aria-label={`${AXES[i]} gap`}
+                aria-label={t("{axis} gap", { axis: AXES[i] })}
                 className="dlg-input tf-num"
                 type="text"
                 inputMode="decimal"
@@ -188,17 +189,17 @@ function GridForm({ fields, setFields }: { fields: DuplicateFields; setFields(up
           ))}
         </div>
       </section>
-      <section className="dlg-section" aria-label="Total expected size">
-        <h3 className="dlg-section-title">Total expected size</h3>
+      <section className="dlg-section" aria-label={t("Total expected size")}>
+        <h3 className="dlg-section-title">{t("Total expected size")}</h3>
         <div className="tf-row">
-          <span className="dlg-label">Quantity</span>
+          <span className="dlg-label">{t("Quantity")}</span>
           <output className="dlg-input tf-num arr-readout">{quantity}</output>
         </div>
-        <div className="arr-size" role="table" aria-label="Size and platform">
+        <div className="arr-size" role="table" aria-label={t("Size and platform")}>
           <div className="arr-size-row arr-grid-head" role="row">
             <span role="columnheader" />
-            <span role="columnheader">Size (mm)</span>
-            <span role="columnheader">Platform (mm)</span>
+            <span role="columnheader">{t("Size (mm)")}</span>
+            <span role="columnheader">{t("Platform (mm)")}</span>
           </div>
           {AXES.map((axis, i) => (
             <div key={axis} className="arr-size-row" role="row">

@@ -17,12 +17,13 @@ import { useStore, type Vec3 } from "../store";
 import { toast } from "../ui";
 import { viewport } from "../viewport/api";
 import "./clip.css";
+import { msg, t } from "../texts";
 
 const ROWS: { axis: ClipAxis; label: string }[] = [
   { axis: "x", label: "X" },
   { axis: "y", label: "Y" },
   { axis: "z", label: "Z" },
-  { axis: "custom", label: "Custom" },
+  { axis: "custom", label: msg("Custom") },
 ];
 
 const AXIS_NAMES = ["X", "Y", "Z"] as const;
@@ -45,11 +46,11 @@ export function ClipPanel() {
       <div className="clip-footer">
         <label className="clip-check">
           <input type="checkbox" checked={clip.transparentCuts} onChange={(e) => clip.setTransparentCuts(e.target.checked)} />
-          Transparent cuts
+          {t("Transparent cuts")}
         </label>
-        <button type="button" className="clip-btn" title="Turn all planes off and move them back to the middle" onClick={clip.reset}>
+        <button type="button" className="clip-btn" title={t("Turn all planes off and move them back to the middle")} onClick={clip.reset}>
           <RotateCcw size={13} aria-hidden="true" />
-          Reset
+          {t("Reset")}
         </button>
       </div>
     </div>
@@ -74,7 +75,7 @@ function PlaneRow({ axis, label, range, bounds, fieldChars }: PlaneRowProps) {
   const sliderMin = roundStep(Math.floor(range[0] / step) * step);
   const sliderMax = roundStep(Math.ceil(range[1] / step) * step);
   const off = !row.enabled;
-  const name = axis === "custom" ? "Custom plane" : `${label} plane`;
+  const name = axis === "custom" ? t("Custom plane") : t("{label} plane", { label });
 
   return (
     <div className={`clip-row${off ? " is-off" : ""}`} role="group" aria-label={name}>
@@ -86,14 +87,14 @@ function PlaneRow({ axis, label, range, bounds, fieldChars }: PlaneRowProps) {
             checked={row.enabled}
             onChange={(e) => setEnabled(axis, e.target.checked, range)}
           />
-          <span className={`clip-axis clip-axis-${axis}`}>{label}</span>
+          <span className={`clip-axis clip-axis-${axis}`}>{axis === "custom" ? t(label) : label}</span>
         </label>
         <button
           type="button"
           className="clip-icon-btn"
-          aria-label={`Flip ${name} side`}
+          aria-label={t("Flip {name} side", { name })}
           aria-pressed={row.flipped}
-          title={row.flipped ? "Flip side: keeping the other half. Click to flip back." : "Flip side: keep the other half"}
+          title={row.flipped ? t("Flip side: keeping the other half. Click to flip back.") : t("Flip side: keep the other half")}
           disabled={off}
           onClick={() => setFlipped(axis, !row.flipped)}
         >
@@ -104,7 +105,7 @@ function PlaneRow({ axis, label, range, bounds, fieldChars }: PlaneRowProps) {
         <input
           type="range"
           className="clip-slider"
-          aria-label={`${name} position`}
+          aria-label={t("{name} position", { name })}
           aria-valuetext={`${formatMm(offset)} mm`}
           min={sliderMin}
           max={sliderMax}
@@ -115,7 +116,7 @@ function PlaneRow({ axis, label, range, bounds, fieldChars }: PlaneRowProps) {
         />
         <NumberField
           className="clip-mm"
-          label={`${name} position in mm`}
+          label={t("{name} position in mm", { name })}
           value={offset}
           format={formatMm}
           chars={fieldChars}
@@ -137,7 +138,7 @@ function NormalEditor({ bounds }: { bounds: Bounds }) {
   const shown = draft ?? normal.map(formatComponent);
 
   function apply(v: Vec3) {
-    if (!setCustomNormal(v, bounds)) toast("The direction cannot be zero on all three axes.", "warn");
+    if (!setCustomNormal(v, bounds)) toast(t("The direction cannot be zero on all three axes."), "warn");
   }
 
   // The three fields form one vector, so typing goes on until Enter or focus leaves the group.
@@ -146,7 +147,7 @@ function NormalEditor({ bounds }: { bounds: Bounds }) {
     setDraft(null);
     const v = draft.map(parseNumber);
     if (v.every((x): x is number => x !== null)) apply(v as Vec3);
-    else toast("Enter a number in each direction field.", "warn");
+    else toast(t("Enter a number in each direction field."), "warn");
   }
 
   function onBlur(e: FocusEvent<HTMLDivElement>) {
@@ -174,20 +175,20 @@ function NormalEditor({ bounds }: { bounds: Bounds }) {
   return (
     <div className="clip-normal">
       <div className="clip-normal-head">
-        <span className="clip-normal-label">Direction</span>
-        <div className="clip-quick" role="group" aria-label="Quick directions">
+        <span className="clip-normal-label">{t("Direction")}</span>
+        <div className="clip-quick" role="group" aria-label={t("Quick directions")}>
           {AXIS_NAMES.map((a, i) => (
             <button
               key={a}
               type="button"
               className="clip-quick-btn"
-              title={`Point along +${a}`}
+              title={t("Point along +{a}", { a })}
               onClick={() => apply([i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1 : 0])}
             >
               +{a}
             </button>
           ))}
-          <button type="button" className="clip-quick-btn" aria-label="Use view direction" title="Use view direction" onClick={applyViewDirection}>
+          <button type="button" className="clip-quick-btn" aria-label={t("Use view direction")} title={t("Use view direction")} onClick={applyViewDirection}>
             <Camera size={13} aria-hidden="true" />
           </button>
         </div>
@@ -204,7 +205,7 @@ function NormalEditor({ bounds }: { bounds: Bounds }) {
               inputMode="decimal"
               spellCheck={false}
               autoComplete="off"
-              aria-label={`Direction ${a}`}
+              aria-label={t("Direction {a}", { a })}
               value={shown[i]}
               onFocus={(e) => e.currentTarget.select()}
               onChange={(e) => {
