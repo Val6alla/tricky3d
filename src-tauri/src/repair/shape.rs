@@ -18,6 +18,8 @@
 //! Zero-thickness plates, filled cavities and filled air pockets all count as lost surface: air
 //! touched them.
 
+use crate::texts::{self, Text};
+use crate::{msg, text};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::Ordering;
 
@@ -116,7 +118,7 @@ pub struct Shape {
     /// More changed than the damage explains, or a piece came loose.
     pub alarming: bool,
     /// One or two sentences for the repair panel.
-    pub summary: Vec<String>,
+    pub summary: Vec<Text>,
     /// Per triangle of the result: 0 as it was, 1 new, 2 over a hole, 3 beside lost surface.
     #[serde(skip)]
     pub codes: Vec<u32>,
@@ -269,7 +271,7 @@ fn sheet_volume(mesh: &Mesh, sheets: &HashSet<Corners>) -> f64 {
 struct Hollow {
     /// The part's volume as it came, mm³.
     before: f64,
-    note: String,
+    note: Text,
 }
 
 /// Most triangles of a cavity that are looked at.
@@ -317,7 +319,10 @@ fn filled_hollow(
         }
     }
     if enough(filled, before) {
-        let note = format!("A hollow of {filled:.2} mm³ inside the part was filled.");
+        let note = text!(
+            "A hollow of {volume} mm³ inside the part was filled.",
+            volume = format!("{filled:.2}")
+        );
         return Ok(Some(Hollow { before, note }));
     }
     // Every edge runs as often one way as the other: no holes, and the volume is a true one. Shells
@@ -330,96 +335,124 @@ fn filled_hollow(
     });
     let grown = after - (before + 2.0 * turned);
     if whole && grown > MOST_PLACE && enough(grown, before) && grown > MOST_SHARE * before.abs() {
-        let note = format!(
-            "The part has {grown:.2} mm³ more material than before, though it had no holes: a hollow \
-             may have been filled."
+        let note = text!(
+            "The part has {volume} mm³ more material than before, though it had no holes: a hollow may have been filled.",
+            volume = format!("{grown:.2}")
         );
         return Ok(Some(Hollow { before, note }));
     }
     Ok(None)
 }
 
-fn summary(s: &Shape, much: bool, hollow: Option<&Hollow>) -> Vec<String> {
-    let part = |x: f64, whole: f64, what: &str| {
+fn summary(s: &Shape, much: bool, hollow: Option<&Hollow>) -> Vec<Text> {
+    let part = |x: f64, whole: f64, what: &'static str| {
         let share = 100.0 * x / whole.max(f64::MIN_POSITIVE);
-        (x >= 0.005).then(|| format!("{x:.2} mm² {what} ({share:.2}%)"))
+        (x >= 0.005).then(|| {
+            text!(
+                "{x} mm² {what} ({share}%)",
+                x = format!("{x:.2}"),
+                what = Text::from(what),
+                share = format!("{share:.2}")
+            )
+        })
     };
-    let parts: Vec<String> = [
-        part(s.lost, s.area[0], "of the outer surface lost"),
-        part(s.new, s.area[1], "of surface added"),
-        part(s.filled, s.area[1], "added over holes"),
-        part(s.torn, s.area[0], "of loose ends gone round holes"),
+    let parts: Vec<Text> = [
+        part(s.lost, s.area[0], msg!("of the outer surface lost")),
+        part(s.new, s.area[1], msg!("of surface added")),
+        part(s.filled, s.area[1], msg!("added over holes")),
+        part(s.torn, s.area[0], msg!("of loose ends gone round holes")),
     ]
     .into_iter()
     .flatten()
     .collect();
     let first = match (hollow, much) {
         (_, true) => {
-            let note = hollow.map_or(String::new(), |h| format!(" {}", h.note));
-            let changes = parts.join(", ");
-            format!("More changed than the damage explains: {changes}.{note}")
+            let changes = texts::join(parts, texts::comma);
+            let more = text!(
+                "More changed than the damage explains: {changes}.",
+                changes = changes
+            );
+            match hollow {
+                Some(h) => texts::then(more, h.note.clone()),
+                None => more,
+            }
         }
         (Some(h), false) => h.note.clone(),
         (None, false) if parts.is_empty() => {
-            format!("The shape was kept: nothing moved more than {TOLERANCE} mm.")
+            text!(
+                "The shape was kept: nothing moved more than {tolerance} mm.",
+                tolerance = TOLERANCE
+            )
         }
-        (None, false) => format!("The shape was kept, apart from {}.", parts.join(", ")),
-    };
-    let counted = if s.shells[0] > 1 {
-        " counting each piece"
-    } else {
-        ""
+        (None, false) => text!(
+            "The shape was kept, apart from {changes}.",
+            changes = texts::join(parts, texts::comma)
+        ),
     };
     // The panel shows the first line as the warning.
     let loose = loose_note(&s.loose);
     let mut out = match (loose, much || hollow.is_some()) {
-        (Some(note), true) => vec![format!("{note} {first}")],
+        (Some(note), true) => vec![texts::then(note, first)],
         (Some(note), false) => vec![note, first],
         (None, _) => vec![first],
     };
-    out.push(format!(
-        "Volume {:.2} mm³ (before{counted}: {:.2}), area {:.2} mm² (before: {:.2}), shells {} \
-             (before: {}).",
-        s.volume[1],
-        s.volume[0],
-        s.area[1],
-        s.area[0],
-        fmt_count(s.shells[1]),
-        fmt_count(s.shells[0]),
-    ));
+    let two = |x: f64| format!("{x:.2}");
+    let [volume, volume_before] = [two(s.volume[1]), two(s.volume[0])];
+    let [area, area_before] = [two(s.area[1]), two(s.area[0])];
+    let [shells, shells_before] = [fmt_count(s.shells[1]), fmt_count(s.shells[0])];
+    out.push(if s.shells[0] > 1 {
+        text!("Volume {volume} mm³ (before counting each piece: {volume_before}), area {area} mm² (before: {area_before}), shells {shells} (before: {shells_before}).", volume = volume, volume_before = volume_before, area = area, area_before = area_before, shells = shells, shells_before = shells_before)
+    } else {
+        text!("Volume {volume} mm³ (before: {volume_before}), area {area} mm² (before: {area_before}), shells {shells} (before: {shells_before}).", volume = volume, volume_before = volume_before, area = area, area_before = area_before, shells = shells, shells_before = shells_before)
+    });
     out
 }
 
 /// The warning about pieces that came loose, with the size and the middle of the largest three.
-fn loose_note(loose: &[Loose]) -> Option<String> {
+fn loose_note(loose: &[Loose]) -> Option<Text> {
     let one = |l: &Loose| {
         let [lo, hi] = l.bounds;
         let size = [0, 1, 2]
             .map(|k| format!("{:.2}", hi[k] - lo[k]))
             .join(" × ");
         let mid = [0, 1, 2].map(|k| format!("{:.2}", (lo[k] + hi[k]) / 2.0));
-        format!("{size} mm at ({})", mid.join(", "))
+        text!(
+            "{size} mm at ({place})",
+            size = size,
+            place = mid.join(", ")
+        )
     };
-    let listed: Vec<String> = loose.iter().take(3).map(one).collect();
+    let listed: Vec<Text> = loose.iter().take(3).map(one).collect();
     let more = match loose.len() - listed.len() {
-        0 => String::new(),
-        n => format!(" and {} more", fmt_count(n as u64)),
+        0 => Text::default(),
+        n => text!(" and {n} more", n = fmt_count(n as u64)),
     };
     let (what, why) = match loose.len() {
         0 => return None,
         1 => (
-            "A piece that was joined to the part came loose".into(),
-            "Its joint in the original was too thin to keep: thicken its feet in the model.",
+            text!("A piece that was joined to the part came loose"),
+            msg!("Its joint in the original was too thin to keep: thicken its feet in the model."),
         ),
         n => (
-            format!(
-                "{} pieces that were joined to the part came loose",
-                fmt_count(n as u64)
+            text!(
+                "{n} pieces that were joined to the part came loose",
+                n = fmt_count(n as u64)
             ),
-            "Their joints in the original were too thin to keep: thicken their feet in the model.",
+            msg!(
+                "Their joints in the original were too thin to keep: thicken their feet in the model."
+            ),
         ),
     };
-    Some(format!("{what}: {}{more}. {why}", listed.join("; ")))
+    let places = texts::join(listed, |list, last| {
+        text!("{list}; {last}", list = list, last = last)
+    });
+    Some(text!(
+        "{what}: {places}{more}. {why}",
+        what = what,
+        places = places,
+        more = more,
+        why = Text::from(why)
+    ))
 }
 
 /// Faces looked at to tell which shells a shell lies on, half of them its largest, and the least

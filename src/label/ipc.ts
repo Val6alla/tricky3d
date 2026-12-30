@@ -1,6 +1,6 @@
 // Typed wrappers for label mode's Rust commands (src-tauri/src/commands.rs label_*). Rust reads the fonts, turns text
 // and pictures into shapes and puts the labels into the part; the window places them and draws what Rust sends back.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../rust";
 import { listen } from "@tauri-apps/api/event";
 import { decodeBundle, encodeBundle, type OutMesh } from "../io/bundle";
 import { partMeshes, type AnalyzedMesh, type MeshStats, type PartMesh } from "../io/ipc";

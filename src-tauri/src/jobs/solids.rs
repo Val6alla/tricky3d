@@ -2,6 +2,8 @@
 //! them, off the UI thread, with progress and Cancel. Each part is worked on alone: one that cannot be done is left as
 //! it is, and its note says why.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::cell::RefCell;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
@@ -70,11 +72,11 @@ fn plane_of(normal: &[f64; 3], offset: f64) -> Option<Plane> {
 #[derive(Default)]
 struct Made {
     pieces: Vec<(&'static str, Mesh)>,
-    notes: Vec<String>,
+    notes: Vec<Text>,
 }
 
 impl Tool {
-    fn problem(&self) -> Option<String> {
+    fn problem(&self) -> Option<Text> {
         match self {
             Tool::Pins {
                 normal,
@@ -88,7 +90,7 @@ impl Tool {
                 gap,
                 ..
             } if plane_of(normal, *offset).is_none() || !gap.is_finite() || *gap < 0.0 => {
-                Some("The cut plane is not valid.".into())
+                Some(text!("The cut plane is not valid."))
             }
             Tool::Pins { pins, .. } => pins.problem(),
             Tool::Groove { groove, .. } => groove.problem(),
@@ -114,18 +116,13 @@ impl Tool {
                     return Ok(out);
                 };
                 if made.pins == 0 {
-                    out.notes.push(
+                    out.notes.push(text!(
                         "Cut without pins: the wall is too thin or too short for them everywhere. \
                          Try thinner or shorter pins, or a smaller least wall."
-                            .into(),
-                    );
+                    ));
                 } else if made.left_out > 0 {
                     let (n, all) = (made.left_out, made.left_out + made.pins);
-                    out.notes.push(format!(
-                        "{n} of {all} pins {} left out, since there the wall is too thin or too short for {}.",
-                        if n == 1 { "was" } else { "were" },
-                        if n == 1 { "it" } else { "them" },
-                    ));
+                    out.notes.push(text!("{n} of {all} pins was left out, since there the wall is too thin or too short for it." | "{n} of {all} pins were left out, since there the wall is too thin or too short for them.", n = n, all = all));
                 }
                 translate(&mut made.above, plane.normal.map(|x| x * gap));
                 out.pieces = vec![("below", made.below), ("above", made.above)];
@@ -144,9 +141,8 @@ impl Tool {
                 };
                 if made.pins == 0 {
                     out.notes.push(
-                        "Cut without a groove: no straight wall is thick and long enough for a ridge \
-                         three times as long as wide. Try a narrower or lower one, or a smaller least wall."
-                            .into(),
+                        text!("Cut without a groove: no straight wall is thick and long enough for a ridge \
+                         three times as long as wide. Try a narrower or lower one, or a smaller least wall."),
                     );
                 }
                 translate(&mut made.above, plane.normal.map(|x| x * gap));
@@ -159,9 +155,9 @@ impl Tool {
             }
             Tool::Perforation(settings) => match perforation::perforate(part, settings, control)? {
                 Some(made) => out.pieces = vec![("whole", made.mesh)],
-                None => out.notes.push(
-                    "No hole fits. Try smaller holes, a smaller least wall or other sides.".into(),
-                ),
+                None => out.notes.push(text!(
+                    "No hole fits. Try smaller holes, a smaller least wall or other sides."
+                )),
             },
             Tool::BasePlate(settings) => {
                 out.pieces = vec![("whole", base_plate::plate(part, settings, control)?)];
@@ -193,9 +189,11 @@ pub(super) fn reporter<'a>(
 fn not_solid(part: &Mesh, control: &mut Control) -> RepairResult<Option<&'static str>> {
     let found = status::analyze(part, control)?.status;
     Ok(if !found.closed {
-        Some("It is not closed. Run Extended repair on it first.")
+        Some(msg!("It is not closed. Run Extended repair on it first."))
     } else if !found.oriented || signed_volume(part) <= 0.0 {
-        Some("Some of its triangles face the wrong way. Run Extended repair on it first.")
+        Some(msg!(
+            "Some of its triangles face the wrong way. Run Extended repair on it first."
+        ))
     } else {
         None
     })
@@ -208,8 +206,8 @@ pub fn shape_run(
     bundle: Bundle,
     jobs: &RepairJobs,
     emit: &mut dyn FnMut(&ShapeProgress),
-) -> Result<Vec<u8>, String> {
-    let damaged = || "Could not run the tool: the request from the window is damaged.".to_string();
+) -> Result<Vec<u8>, Text> {
+    let damaged = || text!("Could not run the tool: the request from the window is damaged.");
     let job = bundle
         .meta
         .get("job")
@@ -222,7 +220,11 @@ pub fn shape_run(
     let running = jobs.start(job);
     let full_speed = crate::power::FullSpeed::start();
     let cancel = running.cancel_flag();
-    let mut parts = world_meshes_with(bundle, "Could not run the tool", crate::mesh::join_moved)?;
+    let mut parts = world_meshes_with(
+        bundle,
+        msg!("Could not run the tool"),
+        crate::mesh::join_moved,
+    )?;
     if matches!(&tool, Tool::BasePlate(s) if s.common) {
         parts = vec![crate::ops::concat(&parts.iter().collect::<Vec<_>>())?];
     }
@@ -273,9 +275,9 @@ pub fn lighten(
     bundle: Bundle,
     jobs: &RepairJobs,
     emit: &mut dyn FnMut(&ShapeProgress),
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, Text> {
     let damaged =
-        || "Could not make the lighter copy: the request from the window is damaged.".to_string();
+        || text!("Could not make the lighter copy: the request from the window is damaged.");
     let job = bundle
         .meta
         .get("job")
@@ -300,7 +302,7 @@ pub fn lighten(
     });
     let light =
         lighten::lighten(&part, target as usize, &mut control).map_err(|err| match err {
-            RepairError::Cancelled => CANCELLED.to_string(),
+            RepairError::Cancelled => Text::from(CANCELLED),
             RepairError::Failed(why) => why,
         })?;
     let mesh = OutMesh {

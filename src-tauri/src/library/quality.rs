@@ -2,6 +2,8 @@
 //! standards' dimensions (D638 types I to V, D790, D695); the microscale and multi-feature tests are
 //! tricky3D's own designs for checking a printer's accuracy.
 
+use crate::msg;
+use crate::texts::Text;
 use std::f64::consts::PI;
 
 use super::build::{Builder, P2, circle_2d, extrude};
@@ -93,87 +95,92 @@ pub(super) fn catalog() -> Vec<Item> {
     vec![
         quality(
             "tensile",
-            "Tensile Test Part",
-            "A dog-bone bar for pulling apart, to ASTM D638.",
+            msg!("Tensile Test Part"),
+            msg!("A dog-bone bar for pulling apart, to ASTM D638."),
             vec![
                 choice(
                     "spec",
-                    "Specification",
+                    msg!("Specification"),
                     "I",
                     &[
-                        ("I", "Type I (165 mm)"),
-                        ("II", "Type II (183 mm)"),
-                        ("III", "Type III (246 mm)"),
-                        ("IV", "Type IV (115 mm)"),
-                        ("V", "Type V (63.5 mm)"),
+                        ("I", msg!("Type I (165 mm)")),
+                        ("II", msg!("Type II (183 mm)")),
+                        ("III", msg!("Type III (246 mm)")),
+                        ("IV", msg!("Type IV (115 mm)")),
+                        ("V", msg!("Type V (63.5 mm)")),
                     ],
                 ),
-                mm("thickness", "Thickness", 3.2)
-                    .help("The standard asks for 7 mm or less (Type III: 7 to 14 mm)."),
+                mm("thickness", msg!("Thickness"), 3.2).help(msg!(
+                    "The standard asks for 7 mm or less (Type III: 7 to 14 mm)."
+                )),
             ],
         ),
         quality(
             "flexure",
-            "Flexure Test Part",
-            "A bar for bending, to ASTM D790 (127 × 12.7 × 3.2 mm).",
+            msg!("Flexure Test Part"),
+            msg!("A bar for bending, to ASTM D790 (127 × 12.7 × 3.2 mm)."),
             vec![choice(
                 "spec",
-                "Specification",
+                msg!("Specification"),
                 "d790",
                 &[
-                    ("d790", "D790 bar 127 × 12.7 × 3.2 mm"),
-                    ("d790_thick", "D790 bar 127 × 12.7 × 6.4 mm"),
+                    ("d790", msg!("D790 bar 127 × 12.7 × 3.2 mm")),
+                    ("d790_thick", msg!("D790 bar 127 × 12.7 × 6.4 mm")),
                 ],
             )],
         ),
         quality(
             "compression",
-            "Compression Test Part",
-            "A block for crushing, to ASTM D695.",
+            msg!("Compression Test Part"),
+            msg!("A block for crushing, to ASTM D695."),
             vec![
                 choice(
                     "spec",
-                    "Specification",
+                    msg!("Specification"),
                     "cylinder",
                     &[
-                        ("cylinder", "Cylinder 12.7 mm across, 25.4 mm high"),
-                        ("prism", "Prism 12.7 × 12.7 × 25.4 mm"),
+                        ("cylinder", msg!("Cylinder 12.7 mm across, 25.4 mm high")),
+                        ("prism", msg!("Prism 12.7 × 12.7 × 25.4 mm")),
                     ],
                 ),
-                count("segments", "Segments", 96.0, 8.0, 2048.0),
+                count("segments", msg!("Segments"), 96.0, 8.0, 2048.0),
             ],
         ),
         quality(
             "nist",
-            "NIST Test Design",
-            "The NIST additive manufacturing test artifact.",
+            msg!("NIST Test Design"),
+            msg!("The NIST additive manufacturing test artifact."),
             Vec::new(),
         )
-        .soon("tricky3D does not have the published artifact's exact dimensions to build it from."),
+        .soon(msg!(
+            "tricky3D does not have the published artifact's exact dimensions to build it from."
+        )),
         quality(
             "microscale",
-            "Microscale test",
-            "Rows of ever finer pins, walls and holes, to see the smallest your printer makes.",
+            msg!("Microscale test"),
+            msg!(
+                "Rows of ever finer pins, walls and holes, to see the smallest your printer makes."
+            ),
             vec![
-                mm("smallest", "Smallest feature", 0.2),
-                mm("step", "Step", 0.1),
-                count("steps", "Steps", 6.0, 2.0, 12.0),
+                mm("smallest", msg!("Smallest feature"), 0.2),
+                mm("step", msg!("Step"), 0.1),
+                count("steps", msg!("Steps"), 6.0, 2.0, 12.0),
             ],
         ),
         quality(
             "multi_feature",
-            "Multi-Feature Test",
-            "Walls, pins, holes, overhangs and bridges in steps on one plate.",
-            vec![count("steps", "Steps", 5.0, 3.0, 8.0)],
+            msg!("Multi-Feature Test"),
+            msg!("Walls, pins, holes, overhangs and bridges in steps on one plate."),
+            vec![count("steps", msg!("Steps"), 5.0, 3.0, 8.0)],
         ),
         quality(
             "test_rod",
-            "Test rod",
-            "A plain round rod.",
+            msg!("Test rod"),
+            msg!("A plain round rod."),
             vec![
-                mm("diameter", "Diameter", 5.0),
-                mm("length", "Length", 50.0),
-                count("segments", "Segments", 64.0, 8.0, 2048.0),
+                mm("diameter", msg!("Diameter"), 5.0),
+                mm("length", msg!("Length"), 50.0),
+                count("segments", msg!("Segments"), 64.0, 8.0, 2048.0),
             ],
         ),
     ]
@@ -238,7 +245,7 @@ fn boxed(x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64) -> Mesh {
 }
 
 /// A round pin standing at (x, y) from z0 to z1.
-fn pin(x: f64, y: f64, d: f64, z0: f64, z1: f64) -> Result<Mesh, String> {
+fn pin(x: f64, y: f64, d: f64, z0: f64, z1: f64) -> Result<Mesh, Text> {
     let mut b = Builder::default();
     extrude(
         &mut b,
@@ -261,7 +268,7 @@ fn holed_plate(
     z0: f64,
     z1: f64,
     holes: &[(P2, f64)],
-) -> Result<Mesh, String> {
+) -> Result<Mesh, Text> {
     let outline = vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
     let loops = holes
         .iter()

@@ -10,6 +10,8 @@
 //!   across the hole in the plane of the triangle beside each edge (Repair's Grow a band, src/
 //!   repair/open_edges.rs, with the width typed in).
 
+use crate::texts::{self, Text};
+use crate::{msg, text};
 use serde::Deserialize;
 
 use super::{Modified, mask, triangles};
@@ -62,39 +64,50 @@ pub struct HoleOffsetSettings {
 
 pub const MAX_DISTANCE: f64 = 1000.0;
 
-fn distance_problem(d: f64, signed: bool) -> Option<String> {
+fn distance_problem(d: f64, signed: bool) -> Option<Text> {
     let ok = d.is_finite() && d.abs() <= MAX_DISTANCE && if signed { d != 0.0 } else { d > 0.0 };
     (!ok).then(|| {
         if signed {
-            format!("Enter a distance other than 0, up to {MAX_DISTANCE} mm either way.")
+            text!(
+                "Enter a distance other than 0, up to {max_distance} mm either way.",
+                max_distance = MAX_DISTANCE
+            )
         } else {
-            format!("Enter a distance greater than 0 and up to {MAX_DISTANCE} mm.")
+            text!(
+                "Enter a distance greater than 0 and up to {max_distance} mm.",
+                max_distance = MAX_DISTANCE
+            )
         }
     })
 }
 
 impl ExtrudeSettings {
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<Text> {
         distance_problem(self.distance, true)
     }
 }
 
 impl OffsetSettings {
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<Text> {
         distance_problem(self.distance, true).or_else(|| {
             (!(self.transition.is_finite() && (0.0..=MAX_DISTANCE).contains(&self.transition)))
-                .then(|| format!("Enter a transition from 0 to {MAX_DISTANCE} mm."))
+                .then(|| {
+                    text!(
+                        "Enter a transition from 0 to {max_distance} mm.",
+                        max_distance = MAX_DISTANCE
+                    )
+                })
         })
     }
 }
 
 impl HoleOffsetSettings {
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<Text> {
         distance_problem(self.distance, false)
     }
 }
 
-const SELECT_FIRST: &str = "Select the triangles to move first (in repair mode).";
+const SELECT_FIRST: &str = msg!("Select the triangles to move first (in repair mode).");
 
 fn unit(v: P3) -> Option<P3> {
     let l = exact::length(v);
@@ -137,11 +150,10 @@ pub fn extrude(
                 .filter(|(_, c)| **c)
                 .fold([0.0; 3], |m, (t, _)| add(m, tri_normal(mesh, t)));
             unit(sum).ok_or_else(|| {
-                RepairError::Failed(
+                RepairError::Failed(text!(
                     "The selected triangles face every way, so they have no normal to move \
                      along. Pick X, Y or Z instead."
-                        .into(),
-                )
+                ))
             })?
         }
     };
@@ -169,12 +181,11 @@ pub fn extrude(
         control.progress(1.0);
         return Ok(Modified::moved(
             out,
-            format!(
-                "Moved {} ({} {}) by {} mm.",
-                triangles(selection.len()),
-                fmt_count(moved_count as u64),
-                if moved_count == 1 { "point" } else { "points" },
-                s.distance
+            text!(
+                "Moved {triangles} ({points}) by {distance} mm.",
+                triangles = triangles(selection.len()),
+                points = super::points(moved_count),
+                distance = s.distance
             ),
         ));
     }
@@ -230,13 +241,12 @@ pub fn extrude(
         mesh: out,
         changed: true,
         origin: Some(origin),
-        message: format!(
-            "Extruded {} by {} mm, with {} along {} {}.",
-            triangles(selection.len()),
-            s.distance,
-            triangles(added),
-            fmt_count(walls as u64),
-            if walls == 1 { "edge" } else { "edges" }
+        message: text!(
+            "Extruded {triangles} by {distance} mm, with {added} along {edges}.",
+            triangles = triangles(selection.len()),
+            distance = s.distance,
+            added = triangles(added),
+            edges = text!("{n} edge" | "{n} edges", n = fmt_count(walls as u64))
         ),
         warnings: Vec::new(),
     })
@@ -312,18 +322,19 @@ pub fn offset_selection(
         }
     }
     control.progress(1.0);
-    let mut message = format!(
-        "Moved {} {} of the selection by {} mm.",
-        fmt_count(moved as u64),
-        if moved == 1 { "point" } else { "points" },
-        s.distance
+    let mut message = text!(
+        "Moved {n} point of the selection by {distance} mm."
+            | "Moved {n} points of the selection by {distance} mm.",
+        n = fmt_count(moved as u64),
+        distance = s.distance
     );
     if eased > 0 {
-        message.push_str(&format!(
-            " {} round it followed over {} mm.",
-            fmt_count(eased as u64),
-            s.transition
-        ));
+        let more = text!(
+            "{n} round it followed over {distance} mm.",
+            n = fmt_count(eased as u64),
+            distance = s.transition
+        );
+        message = texts::then(message, more);
     }
     Ok(Modified::moved(out, message))
 }

@@ -34,7 +34,7 @@ fn close(what: &str, got: f64, want: f64, tolerance: f64) {
     );
 }
 
-fn bundled(_: &str) -> Result<(Vec<u8>, u32), String> {
+fn bundled(_: &str) -> Result<(Vec<u8>, u32), Text> {
     Ok((font::BUNDLED.to_vec(), 0))
 }
 
@@ -59,7 +59,7 @@ fn spec(kind: Kind, build: Build, point: [f64; 3], normal: [f64; 3]) -> Spec {
     }
 }
 
-fn run(mesh: &Mesh, specs: &[Spec], pictures: &[Option<Picture>]) -> Result<Applied, String> {
+fn run(mesh: &Mesh, specs: &[Spec], pictures: &[Option<Picture>]) -> Result<Applied, Text> {
     let sources = Sources {
         font: &bundled,
         pictures,

@@ -22,6 +22,7 @@
 //! than `Surface::apart` to a vertex goes through it, so the cut leaves no edge shorter than
 //! Remove degenerate faces' tolerance (the Status tab would count each as a degenerate face).
 
+use crate::{msg, text};
 use std::collections::{HashMap, HashSet};
 
 use super::bvh::{Bvh, triangle_boxes};
@@ -664,9 +665,9 @@ pub struct Preview {
 
 /// Checks the points against `mesh`: each on a triangle it has, at a finite position.
 fn check_line(mesh: &Mesh, line: &CutLine) -> RepairResult<()> {
-    let fail = |text: &str| Err(RepairError::Failed(text.into()));
+    let fail = |text: &'static str| Err(RepairError::Failed(text.into()));
     if line.points.len() > MAX_POINTS {
-        return fail("The cut line has too many points.");
+        return fail(msg!("The cut line has too many points."));
     }
     let triangles = mesh.triangle_count();
     if line
@@ -674,13 +675,13 @@ fn check_line(mesh: &Mesh, line: &CutLine) -> RepairResult<()> {
         .iter()
         .any(|p| (p.triangle as usize) >= triangles || !p.at.iter().all(|x| x.is_finite()))
     {
-        return fail(
-            "A point of the cut line is not on the working copy any more. Delete the points and click them again.",
-        );
+        return fail(msg!(
+            "A point of the cut line is not on the working copy any more. Delete the points and click them again."
+        ));
     }
     let o = &line.options;
     if !(o.snap.is_finite() && o.snap >= 0.0) || !(o.step.is_finite() && o.step >= MIN_STEP) {
-        return fail("The cut settings are not valid.");
+        return fail(msg!("The cut settings are not valid."));
     }
     Ok(())
 }
@@ -1183,10 +1184,9 @@ impl<'a> Work<'a> {
             }
             match next {
                 None => {
-                    return Err(RepairError::Failed(
+                    return Err(RepairError::Failed(text!(
                         "Could not cut along the line: it runs through triangles too thin to split. Run Remove degenerate faces first."
-                            .into(),
-                    ));
+                    )));
                 }
                 // Flipped: the line's next edge from u is there now, or the next edge to cross.
                 Some(None) => {}
@@ -1196,7 +1196,7 @@ impl<'a> Work<'a> {
                 }
             }
         }
-        Err(RepairError::Failed("Could not cut along the line.".into()))
+        Err(RepairError::Failed(text!("Could not cut along the line.")))
     }
 
     /// The other piece of input triangle `f` on the edge (p, q) of piece `t`, and its corner
@@ -1286,10 +1286,9 @@ fn find(parent: &mut [usize], mut i: usize) -> usize {
 }
 
 fn no_area() -> RepairError {
-    RepairError::Failed(
+    RepairError::Failed(text!(
         "Could not cut along the line: it runs through a triangle with no area. Run Remove degenerate faces first."
-            .into(),
-    )
+    ))
 }
 
 /// Cuts the surface open along the line through `line`'s points. Fails when a piece of the line
@@ -1301,20 +1300,20 @@ pub fn cut(mesh: &Mesh, line: &CutLine, control: &mut Control) -> RepairResult<O
     if line.points.len() < 2 {
         return Ok(Outcome::unchanged(
             mesh,
-            "Click at least two points on the surface to cut along.",
+            msg!("Click at least two points on the surface to cut along."),
         ));
     }
-    control.stage("Following the surface");
+    control.stage(msg!("Following the surface"));
     let surface = Surface::new(mesh);
     let route = route_on(&surface, line, control)?;
     let mut stops: Vec<Stop> = Vec::new();
     let mut faces: Vec<u32> = Vec::new();
     for (piece, &(from, to)) in route.pieces.iter().zip(&route.spans) {
         let Some(piece) = piece else {
-            return Err(RepairError::Failed(format!(
-                "The line could not follow the surface from point {} to point {}. Move or delete one of them.",
-                from + 1,
-                to + 1
+            return Err(RepairError::Failed(text!(
+                "The line could not follow the surface from point {from} to point {to}. Move or delete one of them.",
+                from = from + 1,
+                to = to + 1
             )));
         };
         let skip = usize::from(!stops.is_empty());
@@ -1322,10 +1321,13 @@ pub fn cut(mesh: &Mesh, line: &CutLine, control: &mut Control) -> RepairResult<O
         faces.extend(&piece.faces);
     }
     if faces.is_empty() {
-        return Ok(Outcome::unchanged(mesh, "The cut line has no length."));
+        return Ok(Outcome::unchanged(
+            mesh,
+            msg!("The cut line has no length."),
+        ));
     }
     control.progress(0.3);
-    control.stage("Cutting");
+    control.stage(msg!("Cutting"));
     let mut work = Work::new(&surface);
     let mut verts = Vec::with_capacity(stops.len());
     for (i, &stop) in stops.iter().enumerate() {
@@ -1351,20 +1353,22 @@ pub fn cut(mesh: &Mesh, line: &CutLine, control: &mut Control) -> RepairResult<O
         indices: work.tris.iter().flatten().copied().collect(),
     };
     control.progress(1.0);
-    let unit = if edges == 1 { "edge" } else { "edges" };
-    let mut message = format!(
-        "Cut the surface open along {} {unit}, adding {} {}.",
-        fmt_count(edges as u64),
-        fmt_count(added as u64),
-        if added == 1 { "triangle" } else { "triangles" }
+    let mut message = text!(
+        "Cut the surface open along {n} edge, adding {triangles}."
+            | "Cut the surface open along {n} edges, adding {triangles}.",
+        n = fmt_count(edges as u64),
+        triangles = super::edit::triangles(added)
     );
     let mut warnings = Vec::new();
     if copies == 0 {
-        warnings.push(
-            "The line is too short to open the surface: it only split triangles.".to_string(),
-        );
+        warnings.push(text!(
+            "The line is too short to open the surface: it only split triangles."
+        ));
     } else if line.closes() {
-        message.push_str(" What the line encloses is a shell of its own now.");
+        message = crate::texts::then(
+            message,
+            text!("What the line encloses is a shell of its own now."),
+        );
     }
     Ok(Outcome {
         mesh: out,

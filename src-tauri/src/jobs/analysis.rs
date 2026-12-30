@@ -2,6 +2,9 @@
 //! panel plus what the view draws: a colour class per triangle of the part, shapes in world space
 //! (triangles and line segments) and markers in the result's own fields.
 
+use crate::mesh::fmt_count;
+use crate::texts::Text;
+use crate::{msg, text};
 use std::time::Instant;
 
 use rayon::prelude::*;
@@ -105,9 +108,14 @@ pub fn analyze_part(
     bundle: Bundle,
     jobs: &RepairJobs,
     emit: &mut dyn FnMut(&AnalysisProgress),
-) -> Result<Vec<u8>, String> {
-    const ACTION: &str = "Could not analyze the part";
-    let damaged = || format!("{ACTION}: the request from the window is damaged.");
+) -> Result<Vec<u8>, Text> {
+    const ACTION: &str = msg!("Could not analyze the part");
+    let damaged = || {
+        text!(
+            "{failed}: the request from the window is damaged.",
+            failed = Text::from(ACTION)
+        )
+    };
     let job = bundle
         .meta
         .get("job")
@@ -132,7 +140,7 @@ pub fn analyze_part(
                 matrix,
             })
         })
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect::<Result<Vec<_>, Text>>()?;
     let running = jobs.start(job);
     let cancel = running.cancel_flag();
     let mut events = Events {
@@ -159,10 +167,7 @@ pub fn analyze_part(
             let g = centre_of_gravity(&world, &mut control)
                 .map_err(run_error)?
                 .ok_or_else(|| {
-                    format!(
-                        "\"{}\" encloses no volume, so it has no centre of gravity. Close its holes first.",
-                        part.name
-                    )
+                    text!("\"{part}\" encloses no volume, so it has no centre of gravity. Close its holes first.", part = part.name)
                 })?;
             json!(g)
         }
@@ -171,9 +176,10 @@ pub fn analyze_part(
             let detail =
                 status::analyze(&part.mesh, &mut control.sub(0.0, 0.2)).map_err(run_error)?;
             if let Some(why) = unsound(&detail.status) {
-                return Err(format!(
-                    "Shadow area needs a closed, sound mesh, and \"{}\" {why}. Repair the part first.",
-                    part.name
+                return Err(text!(
+                    "Shadow area needs a closed, sound mesh, and \"{part}\" {why}. Repair the part first.",
+                    part = part.name,
+                    why = why
                 ));
             }
             let world = World::new(&part.mesh, &part.matrix);
@@ -284,16 +290,17 @@ pub fn analyze_part(
                 let mut control = control.sub(i as f64 * share, (i + 1) as f64 * share);
                 let detail = status::analyze(&p.mesh, &mut control).map_err(run_error)?;
                 match unsound(&detail.status) {
-                    Some(why) => left_out.push(format!("\"{}\" {why}", p.name)),
+                    Some(why) => left_out.push(text!("\"{part}\" {why}", part = p.name, why = why)),
                     None => worlds.push(World::new(&p.mesh, &p.matrix)),
                 }
             }
             if worlds.is_empty() {
-                return Err(format!(
-                    "Slice analysis needs closed, sound meshes: {}. Repair first.",
-                    left_out
+                return Err(text!(
+                    "Slice analysis needs closed, sound meshes: {why}. Repair first.",
+                    why = left_out
                         .first()
-                        .map_or("there are no parts", String::as_str)
+                        .cloned()
+                        .unwrap_or_else(|| text!("there are no parts"))
                 ));
             }
             let found =
@@ -407,38 +414,27 @@ fn collisions(
 }
 
 /// Why a mesh is not closed and sound, as the end of a sentence; None when it is.
-fn unsound(s: &status::RepairStatus) -> Option<String> {
-    let plural = |n: u64, one: &str, many: &str| {
-        format!(
-            "{} {}",
-            crate::mesh::fmt_count(n),
-            if n == 1 { one } else { many }
-        )
-    };
+fn unsound(s: &status::RepairStatus) -> Option<Text> {
     if s.triangles == 0 {
-        Some("has no triangles".into())
+        Some(text!("has no triangles"))
     } else if s.border_edges > 0 {
-        Some(format!("has {}", plural(s.holes.max(1), "hole", "holes")))
+        Some(text!(
+            "has {n} hole" | "has {n} holes",
+            n = fmt_count(s.holes.max(1))
+        ))
     } else if s.non_manifold_edges > 0 {
-        Some(format!(
-            "has {}",
-            plural(
-                s.non_manifold_edges,
-                "edge shared by more than two triangles",
-                "edges shared by more than two triangles"
-            )
+        Some(text!(
+            "has {n} edge shared by more than two triangles"
+                | "has {n} edges shared by more than two triangles",
+            n = fmt_count(s.non_manifold_edges)
         ))
     } else if s.inverted_triangles > 0 {
-        Some(format!(
-            "has {}",
-            plural(
-                s.inverted_triangles,
-                "flipped triangle",
-                "flipped triangles"
-            )
+        Some(text!(
+            "has {n} flipped triangle" | "has {n} flipped triangles",
+            n = fmt_count(s.inverted_triangles)
         ))
     } else if !s.oriented {
-        Some("cannot be oriented".into())
+        Some(text!("cannot be oriented"))
     } else {
         None
     }

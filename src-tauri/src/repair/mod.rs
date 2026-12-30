@@ -50,6 +50,8 @@ pub mod surface_cut;
 pub mod arrangement;
 pub mod levelset;
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
@@ -68,7 +70,7 @@ pub enum RepairError {
     /// The user cancelled; the caller keeps the mesh it had before.
     Cancelled,
     /// A full sentence for the user, such as "Wrap part surface ran out of memory.".
-    Failed(String),
+    Failed(Text),
 }
 
 pub type RepairResult<T> = Result<T, RepairError>;
@@ -167,9 +169,9 @@ pub struct Outcome {
     pub changed: bool,
     pub origin: Origin,
     /// What changed, as a sentence for the log and toast: "Closed 4 holes, added 212 triangles."
-    pub message: String,
+    pub message: Text,
     /// Things the user should know, as sentences: "2 holes could not be closed."
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Text>,
     /// What some of `warnings` say is wrong with the result, by index into `warnings`, so a script
     /// can tell when a later action left none of it (`run_script`).
     pub concerns: Vec<(usize, Concern)>,
@@ -224,20 +226,25 @@ impl Concern {
 
     /// The warning once the action `label` left none of it: "1 hole could not be closed. Closed
     /// by Wrap part surface."
-    fn resolved(self, warning: &str, label: &str) -> String {
+    fn resolved(self, warning: &str, label: &str) -> Text {
         let done = match self {
-            Concern::Holes => "Closed",
-            Concern::Misoriented | Concern::Inward => "Oriented",
-            Concern::Degenerate(_) => "Removed",
-            Concern::Crossings => "Resolved",
+            Concern::Holes => msg!("Closed"),
+            Concern::Misoriented | Concern::Inward => msg!("Oriented"),
+            Concern::Degenerate(_) => msg!("Removed"),
+            Concern::Crossings => msg!("Resolved"),
         };
-        format!("{warning} {done} by {label}.")
+        text!(
+            "{warning} {done} by {label}.",
+            warning = warning,
+            done = done,
+            label = label
+        )
     }
 }
 
 impl Outcome {
     /// The input unchanged, with a message such as "No holes to close.".
-    pub fn unchanged(mesh: &Mesh, message: impl Into<String>) -> Outcome {
+    pub fn unchanged(mesh: &Mesh, message: impl Into<Text>) -> Outcome {
         Outcome {
             mesh: mesh.clone(),
             changed: false,
@@ -257,11 +264,11 @@ impl Outcome {
 pub struct Report {
     pub action: ActionId,
     pub label: String,
-    pub message: String,
+    pub message: Text,
     /// What is still wrong once the whole run is done.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Text>,
     /// Warnings a later action of the run put right, reworded to say which one (`Concern`).
-    pub resolved: Vec<String>,
+    pub resolved: Vec<Text>,
     pub changed: bool,
     pub millis: u64,
 }

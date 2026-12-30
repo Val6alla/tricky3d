@@ -1,6 +1,8 @@
 //! Part library › Mathematical: classic surfaces and solids made printable (thickened and closed),
 //! fractals, the convex hull of the selected parts, and z = f(x, y) from a typed formula.
 
+use crate::msg;
+use crate::texts::Text;
 use std::f64::consts::{PI, TAU};
 
 use super::build::{Builder, Cap, P, heightfield, steps};
@@ -26,121 +28,121 @@ pub(super) fn catalog() -> Vec<Item> {
     vec![
         math(
             "mobius",
-            "Möbius strip",
-            "A band with a half twist, thickened into a solid: it has one side and one edge.",
+            msg!("Möbius strip"),
+            msg!("A band with a half twist, thickened into a solid: it has one side and one edge."),
             vec![
-                mm("radius", "Radius", 25.0),
-                mm("width", "Width", 15.0),
-                mm("thickness", "Thickness", 2.0),
-                count("half_twists", "Half twists", 1.0, 1.0, 15.0).help("Odd counts make a Möbius band; even ones a twisted ring."),
-                count("segments", "Segments", 160.0, 24.0, 4000.0),
+                mm("radius", msg!("Radius"), 25.0),
+                mm("width", msg!("Width"), 15.0),
+                mm("thickness", msg!("Thickness"), 2.0),
+                count("half_twists", msg!("Half twists"), 1.0, 1.0, 15.0).help(msg!("Odd counts make a Möbius band; even ones a twisted ring.")),
+                count("segments", msg!("Segments"), 160.0, 24.0, 4000.0),
             ],
         ),
         math(
             "klein",
-            "Klein bottle",
-            "A bottle whose neck passes through its side into its own bottom, as a solid shell.",
+            msg!("Klein bottle"),
+            msg!("A bottle whose neck passes through its side into its own bottom, as a solid shell."),
             vec![
-                mm("size", "Height", 60.0),
-                mm("thickness", "Wall thickness", 2.0),
-                num("accuracy", "Accuracy", "mm", 0.6, 0.05, 10.0).help("The grid step; smaller is finer and slower."),
+                mm("size", msg!("Height"), 60.0),
+                mm("thickness", msg!("Wall thickness"), 2.0),
+                num("accuracy", msg!("Accuracy"), "mm", 0.6, 0.05, 10.0).help(msg!("The grid step; smaller is finer and slower.")),
             ],
         ),
         math(
             "menger",
-            "Menger sponge",
-            "A cube with its centre and face centres taken out, again and again.",
-            vec![mm("size", "Size", 30.0), count("level", "Level", 3.0, 0.0, 4.0)],
+            msg!("Menger sponge"),
+            msg!("A cube with its centre and face centres taken out, again and again."),
+            vec![mm("size", msg!("Size"), 30.0), count("level", msg!("Level"), 3.0, 0.0, 4.0)],
         ),
         math(
             "sierpinski",
-            "Sierpinski pyramid",
-            "A square pyramid made of five half-size pyramids, each made the same way.",
+            msg!("Sierpinski pyramid"),
+            msg!("A square pyramid made of five half-size pyramids, each made the same way."),
             vec![
-                mm("base", "Base length", 40.0),
-                mm("height", "Height (Z)", 28.0),
-                count("level", "Level", 3.0, 0.0, 7.0),
+                mm("base", msg!("Base length"), 40.0),
+                mm("height", msg!("Height (Z)"), 28.0),
+                count("level", msg!("Level"), 3.0, 0.0, 7.0),
             ],
         ),
         math(
             "convex_hull",
-            "Convex Hull",
-            "The smallest convex solid round the selected parts.",
+            msg!("Convex Hull"),
+            msg!("The smallest convex solid round the selected parts."),
             Vec::new(),
         )
         .made_from_parts(),
         math(
             "fractal",
-            "Fractal",
-            "The power-8 bulb fractal: points whose repeated power map stays bounded.",
+            msg!("Fractal"),
+            msg!("The power-8 bulb fractal: points whose repeated power map stays bounded."),
             vec![
-                mm("size", "Size", 40.0),
-                num("power", "Power", "", 8.0, 2.0, 16.0),
-                count("iterations", "Iterations", 8.0, 2.0, 40.0),
-                count("resolution", "Resolution", 120.0, 16.0, 500.0).help("Grid points along the size."),
+                mm("size", msg!("Size"), 40.0),
+                num("power", msg!("Power"), "", 8.0, 2.0, 16.0),
+                count("iterations", msg!("Iterations"), 8.0, 2.0, 40.0),
+                count("resolution", msg!("Resolution"), 120.0, 16.0, 500.0).help(msg!("Grid points along the size.")),
             ],
         ),
         math(
             "gyroid",
-            "Gyroid",
-            "A gyroid lattice wall filling a box.",
+            msg!("Gyroid"),
+            msg!("A gyroid lattice wall filling a box."),
             vec![
-                mm("length", "Length (X)", 30.0),
-                mm("width", "Width (Y)", 30.0),
-                mm("height", "Height (Z)", 30.0),
-                mm("cell", "Cell size", 10.0),
-                mm("thickness", "Wall thickness", 1.5),
-                num("accuracy", "Accuracy", "mm", 0.3, 0.02, 10.0).help("The grid step; smaller is finer and slower."),
+                mm("length", msg!("Length (X)"), 30.0),
+                mm("width", msg!("Width (Y)"), 30.0),
+                mm("height", msg!("Height (Z)"), 30.0),
+                mm("cell", msg!("Cell size"), 10.0),
+                mm("thickness", msg!("Wall thickness"), 1.5),
+                num("accuracy", msg!("Accuracy"), "mm", 0.3, 0.02, 10.0).help(msg!("The grid step; smaller is finer and slower.")),
             ],
         ),
         math(
             "function_surface",
-            "Function Surface",
-            "z = f(x, y) from your formula, as a slab of even thickness.",
+            msg!("Function Surface"),
+            msg!("z = f(x, y) from your formula, as a slab of even thickness."),
             vec![
-                text("formula", "Formula for z", "3 * sin(x / 5) * cos(y / 5)", 500).help(
-                    "Use x and y (mm from the middle), r, pi, e, + - * / ^ and functions such as sin, cos, sqrt, abs, exp.",
+                text("formula", msg!("Formula for z"), "3 * sin(x / 5) * cos(y / 5)", 500).help(
+                    msg!("Use x and y (mm from the middle), r, pi, e, + - * / ^ and functions such as sin, cos, sqrt, abs, exp."),
                 ),
-                mm("length", "Length (X)", 60.0),
-                mm("width", "Width (Y)", 60.0),
-                mm("thickness", "Thickness", 2.0),
-                count("resolution", "Resolution", 120.0, 4.0, 1000.0).help("Grid points along the longer side."),
+                mm("length", msg!("Length (X)"), 60.0),
+                mm("width", msg!("Width (Y)"), 60.0),
+                mm("thickness", msg!("Thickness"), 2.0),
+                count("resolution", msg!("Resolution"), 120.0, 4.0, 1000.0).help(msg!("Grid points along the longer side.")),
             ],
         ),
         math(
             "mesh_pipe",
-            "Mesh pipe",
-            "A round tube along a curve.",
+            msg!("Mesh pipe"),
+            msg!("A round tube along a curve."),
             vec![
                 choice(
                     "curve",
-                    "Curve",
+                    msg!("Curve"),
                     "trefoil",
                     &[
-                        ("trefoil", "Trefoil knot"),
-                        ("torus_knot", "Torus knot (2, 5)"),
-                        ("wave", "Wavy ring"),
-                        ("spring", "Spring"),
+                        ("trefoil", msg!("Trefoil knot")),
+                        ("torus_knot", msg!("Torus knot (2, 5)")),
+                        ("wave", msg!("Wavy ring")),
+                        ("spring", msg!("Spring")),
                     ],
                 ),
-                mm("size", "Size", 50.0),
-                mm("radius", "Tube radius", 3.0),
-                count("segments", "Segments along", 300.0, 24.0, 10000.0),
-                count("around", "Segments around", 16.0, 3.0, 256.0),
+                mm("size", msg!("Size"), 50.0),
+                mm("radius", msg!("Tube radius"), 3.0),
+                count("segments", msg!("Segments along"), 300.0, 24.0, 10000.0),
+                count("around", msg!("Segments around"), 16.0, 3.0, 256.0),
             ],
         ),
         math(
             "superellipsoid",
-            "Superellipsoid",
-            "A ball made boxy or star-like by two exponents.",
+            msg!("Superellipsoid"),
+            msg!("A ball made boxy or star-like by two exponents."),
             vec![
-                mm("radius_x", "Radius X", 20.0),
-                mm("radius_y", "Radius Y", 20.0),
-                mm("radius_z", "Radius Z", 15.0),
-                num("east_west", "East–west exponent", "", 0.5, 0.1, 4.0).help("Round the Z axis: below 1 boxy, 1 round, above 1 pinched."),
-                num("north_south", "North–south exponent", "", 0.5, 0.1, 4.0).help("From pole to pole, the same way."),
-                count("segments", "Segments", 96.0, 8.0, 2048.0),
-                count("rings", "Rings", 64.0, 4.0, 1024.0),
+                mm("radius_x", msg!("Radius X"), 20.0),
+                mm("radius_y", msg!("Radius Y"), 20.0),
+                mm("radius_z", msg!("Radius Z"), 15.0),
+                num("east_west", msg!("East–west exponent"), "", 0.5, 0.1, 4.0).help(msg!("Round the Z axis: below 1 boxy, 1 round, above 1 pinched.")),
+                num("north_south", msg!("North–south exponent"), "", 0.5, 0.1, 4.0).help(msg!("From pole to pole, the same way.")),
+                count("segments", msg!("Segments"), 96.0, 8.0, 2048.0),
+                count("rings", msg!("Rings"), 64.0, 4.0, 1024.0),
             ],
         ),
     ]
@@ -174,11 +176,11 @@ fn stand(mesh: Mesh) -> RepairResult<Mesh> {
     b.finish().map_err(RepairError::Failed)
 }
 
-fn mobius(v: &Values) -> Result<Mesh, String> {
+fn mobius(v: &Values) -> Result<Mesh, Text> {
     let (r, w, t) = (v.get("radius")?, v.get("width")?, v.get("thickness")?);
     let (k, n) = (v.count("half_twists")?, v.count("segments")?);
     if w / 2.0 >= r || t / 2.0 >= r {
-        return Err("The band is wider than its radius allows.".into());
+        return Err(crate::text!("The band is wider than its radius allows."));
     }
     // A w × t rectangle (corners anticlockwise) turned by half a turn per half twist round the ring.
     let corners = [
@@ -243,9 +245,9 @@ fn klein(v: &Values, control: &mut Control) -> RepairResult<Mesh> {
         cell = cell.max(size / 60.0);
     }
     if cell > t / 2.0 {
-        return Err(failed(format!(
-            "Use an accuracy of at most half the wall thickness ({} mm).",
-            t / 2.0
+        return Err(failed(crate::text!(
+            "Use an accuracy of at most half the wall thickness ({size} mm).",
+            size = t / 2.0
         )));
     }
     // The surface as triangles. u from 0 to π closes on itself (K(π, v) = K(0, π − v)); the
@@ -290,8 +292,11 @@ fn klein(v: &Values, control: &mut Control) -> RepairResult<Mesh> {
     let box_hi = [hi[x] * s + t, hi[y] * s + t, (hi[up] - lo[up]) * s + t];
     let half = t / 2.0;
     let (lo, hi) = (box_lo, box_hi);
-    let mesh = field(lo, hi, cell, |p| near.distance(p, t) - half, control)?
-        .ok_or_else(|| failed("The bottle came out empty; make the wall thicker.".into()))?;
+    let mesh = field(lo, hi, cell, |p| near.distance(p, t) - half, control)?.ok_or_else(|| {
+        failed(crate::text!(
+            "The bottle came out empty; make the wall thicker."
+        ))
+    })?;
     stand(mesh)
 }
 
@@ -324,7 +329,7 @@ fn menger(v: &Values, control: &mut Control) -> RepairResult<Mesh> {
 /// and opened again); the volume is then (5/8)ⁿ × (1 − 10⁻⁴)³ of the pyramid's.
 pub(crate) const SIERPINSKI_SHRINK: f64 = 1e-4;
 
-fn sierpinski(v: &Values) -> Result<Mesh, String> {
+fn sierpinski(v: &Values) -> Result<Mesh, Text> {
     let (base, height, level) = (v.get("base")?, v.get("height")?, v.count("level")?);
     let mut pyramids: Vec<(P, f64)> = vec![([0.0, 0.0, 0.0], 1.0)];
     for _ in 0..level {
@@ -446,7 +451,11 @@ fn fractal(v: &Values, control: &mut Control) -> RepairResult<Mesh> {
         },
         control,
     )?
-    .ok_or_else(|| failed("The fractal came out empty; use more iterations.".into()))?;
+    .ok_or_else(|| {
+        failed(crate::text!(
+            "The fractal came out empty; use more iterations."
+        ))
+    })?;
     stand(mesh)
 }
 
@@ -466,9 +475,9 @@ fn gyroid(v: &Values, control: &mut Control) -> RepairResult<Mesh> {
         step = step.max(size.iter().fold(0.0f64, |a, &b| a.max(b)) / 60.0);
     }
     if step > t / 2.0 {
-        return Err(failed(format!(
-            "Use an accuracy of at most half the wall thickness ({} mm).",
-            t / 2.0
+        return Err(failed(crate::text!(
+            "Use an accuracy of at most half the wall thickness ({size} mm).",
+            size = t / 2.0
         )));
     }
     let k = TAU / cell_size;
@@ -490,11 +499,15 @@ fn gyroid(v: &Values, control: &mut Control) -> RepairResult<Mesh> {
         },
         control,
     )?
-    .ok_or_else(|| failed("The gyroid came out empty; make the wall thicker.".into()))?;
+    .ok_or_else(|| {
+        failed(crate::text!(
+            "The gyroid came out empty; make the wall thicker."
+        ))
+    })?;
     stand(mesh)
 }
 
-fn function_surface(v: &Values) -> Result<Mesh, String> {
+fn function_surface(v: &Values) -> Result<Mesh, Text> {
     let formula = expr::parse(&v.text("formula")?)?;
     let (l, w, t) = (v.get("length")?, v.get("width")?, v.get("thickness")?);
     let n = v.count("resolution")?;
@@ -509,13 +522,18 @@ fn function_surface(v: &Values) -> Result<Mesh, String> {
         for &x in &xs {
             let value = formula.eval(x, y);
             if !value.is_finite() {
-                return Err(format!(
-                    "The formula has no value at x = {x:.2}, y = {y:.2}; change it or the size."
+                return Err(crate::text!(
+                    "The formula has no value at x = {x}, y = {y}; change it or the size.",
+                    x = format!("{x:.2}"),
+                    y = format!("{y:.2}")
                 ));
             }
             if value.abs() > super::MAX_MM {
-                return Err(format!(
-                    "The formula gives {value:.0} mm at x = {x:.2}, y = {y:.2}, more than 10 m."
+                return Err(crate::text!(
+                    "The formula gives {value} mm at x = {x}, y = {y}, more than 10 m.",
+                    value = format!("{value:.0}"),
+                    x = format!("{x:.2}"),
+                    y = format!("{y:.2}")
                 ));
             }
             z.push(value);
@@ -600,7 +618,7 @@ fn pipe_curve(kind: &str, size: f64, n: usize) -> (Vec<P>, bool) {
     }
 }
 
-fn mesh_pipe(v: &Values) -> Result<Mesh, String> {
+fn mesh_pipe(v: &Values) -> Result<Mesh, Text> {
     let kind = v.choice("curve")?;
     let (size, radius) = (v.get("size")?, v.get("radius")?);
     let (n, around) = (v.count("segments")?, v.count("around")?);
@@ -625,9 +643,9 @@ fn mesh_pipe(v: &Values) -> Result<Mesh, String> {
         }
     }
     if 2.2 * radius >= nearest {
-        return Err(format!(
-            "The tube would run into itself; make it thinner than {:.2} mm or the curve bigger.",
-            nearest / 2.2
+        return Err(crate::text!(
+            "The tube would run into itself; make it thinner than {size} mm or the curve bigger.",
+            size = format!("{:.2}", nearest / 2.2)
         ));
     }
     let mut curvature_ok = true;
@@ -644,7 +662,9 @@ fn mesh_pipe(v: &Values) -> Result<Mesh, String> {
         }
     }
     if !curvature_ok {
-        return Err("The curve bends too tightly for a tube that thick; make it thinner or the curve bigger.".into());
+        return Err(crate::text!(
+            "The curve bends too tightly for a tube that thick; make it thinner or the curve bigger."
+        ));
     }
     let mesh = tube(&path, radius, around, closed)?;
     let mut b = Builder::default();
@@ -661,7 +681,7 @@ fn signed_pow(c: f64, e: f64) -> f64 {
     c.signum() * c.abs().powf(e)
 }
 
-fn superellipsoid(v: &Values) -> Result<Mesh, String> {
+fn superellipsoid(v: &Values) -> Result<Mesh, Text> {
     let r = [v.get("radius_x")?, v.get("radius_y")?, v.get("radius_z")?];
     let (ew, ns) = (v.get("east_west")?, v.get("north_south")?);
     let (n, m) = (v.count("segments")?, v.count("rings")?);

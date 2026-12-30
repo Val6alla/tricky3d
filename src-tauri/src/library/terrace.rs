@@ -7,6 +7,7 @@
 //! disjoint band edges, and every point on a vertical line is shared by all the faces that meet
 //! there.
 
+use crate::texts::Text;
 use std::collections::HashMap;
 
 use super::build::{Builder, P2};
@@ -174,7 +175,7 @@ pub(crate) fn terrace(
     thresholds: &[f64],
     heights: &[Option<f64>],
     base: f64,
-) -> Result<Mesh, String> {
+) -> Result<Mesh, Text> {
     assert_eq!(heights.len(), thresholds.len() + 1);
     assert_eq!(value.len(), xs.len() * ys.len());
     let (nx, ny) = (xs.len(), ys.len());

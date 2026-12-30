@@ -9,6 +9,7 @@
 //!   on the other side.
 //! - Bodies are told apart as the parts of the mesh joined over edges, so a damaged body stays one.
 
+use crate::{msg, text};
 use std::collections::HashSet;
 
 use rayon::prelude::*;
@@ -30,8 +31,12 @@ pub struct SeamParams {
     pub limit: f64,
 }
 
-const ONE_BODY: &str = "Nothing was changed: the part is one body, so it has no seams to clean. Use this before the repair, which joins the bodies.";
-const NOTHING_CLOSE: &str = "Nothing was changed: no two bodies of the part nearly coincide. Use this before the repair, which joins the bodies.";
+const ONE_BODY: &str = msg!(
+    "Nothing was changed: the part is one body, so it has no seams to clean. Use this before the repair, which joins the bodies."
+);
+const NOTHING_CLOSE: &str = msg!(
+    "Nothing was changed: no two bodies of the part nearly coincide. Use this before the repair, which joins the bodies."
+);
 
 /// Cosine of the most two surfaces that nearly coincide may lean apart (25 degrees).
 const FACING: f64 = 0.906;
@@ -41,7 +46,7 @@ type Move = Option<(P3, u32)>;
 
 /// Moves the points. The triangles round them are selected afterwards, so the view shows where.
 pub fn run(mesh: &Mesh, s: &SeamParams, control: &mut Control) -> RepairResult<Outcome> {
-    control.stage("Looking for jagged seams");
+    control.stage(msg!("Looking for jagged seams"));
     let tris = mesh.indices.as_chunks::<3>().0;
     let (body, bodies) = components(mesh, &Edges::new(mesh), Link::Edge);
     if bodies < 2 {
@@ -220,7 +225,6 @@ pub fn run(mesh: &Mesh, s: &SeamParams, control: &mut Control) -> RepairResult<O
         })
         .collect();
     control.progress(1.0);
-    let unit = if count == 1 { "point" } else { "points" };
     Ok(Outcome {
         mesh: Mesh {
             positions,
@@ -228,9 +232,11 @@ pub fn run(mesh: &Mesh, s: &SeamParams, control: &mut Control) -> RepairResult<O
         },
         changed: true,
         origin: Origin::Same,
-        message: format!(
-            "Moved {} {unit} by at most {furthest:.3} mm, under the surface they nearly touch.",
-            fmt_count(count as u64)
+        message: text!(
+            "Moved {n} point by at most {furthest} mm, under the surface they nearly touch."
+                | "Moved {n} points by at most {furthest} mm, under the surface they nearly touch.",
+            n = fmt_count(count as u64),
+            furthest = format!("{furthest:.3}")
         ),
         warnings: Vec::new(),
         concerns: Vec::new(),

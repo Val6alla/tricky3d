@@ -1,7 +1,7 @@
 // Saved settings ("Manage settings"): presets by scope (a packing method, an analysis, a mesh tool), then by name,
 // each the settings as the dialog had them. Every group keeps its own file in the app's settings folder
 // (src-tauri/src/jobs/arrange.rs): packing presets, analysis presets and mesh tool presets. Pure helpers plus the IPC.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../rust";
 import { msg } from "../texts";
 
 export type PresetValues = Record<string, unknown>;

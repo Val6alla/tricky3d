@@ -1,7 +1,8 @@
 // Typed wrappers for the Rust commands in src-tauri/src/commands.rs. Meshes travel as bundles
 // (src/io/bundle.ts), never as JSON arrays.
 import type { Paint, PictureFile } from "../texture/paint";
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel } from "@tauri-apps/api/core";
+import { invoke } from "../rust";
 import { listen } from "@tauri-apps/api/event";
 import type { CutPlane } from "../ops/types";
 import type { MeshData, PartRotation, Vec3 } from "../store";

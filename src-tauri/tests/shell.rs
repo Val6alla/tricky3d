@@ -52,7 +52,7 @@ fn answer(bytes: &[u8]) -> (Map<String, Value>, Vec<Made>) {
     )
 }
 
-fn run(bundle: Bundle, jobs: &RepairJobs) -> Result<Vec<u8>, String> {
+fn run(bundle: Bundle, jobs: &RepairJobs) -> Result<Vec<u8>, tricky3d_lib::texts::Text> {
     jobs::shell_generate(bundle, jobs, &mut |_| {})
 }
 
@@ -194,7 +194,7 @@ fn a_cancel_stops_it_with_cancelled_at_any_step() {
         request(hollow(2.0, 0.5), 100, &[("A", &part, IDENTITY)]),
         &jobs,
     );
-    assert_eq!(early, Err(CANCELLED.to_string()));
+    assert_eq!(early, Err(CANCELLED.into()));
     // When each step starts.
     for (n, stage) in [
         "Checking the part",
@@ -219,7 +219,7 @@ fn a_cancel_stops_it_with_cancelled_at_any_step() {
             },
         );
         assert!(fired.load(Ordering::Relaxed), "{stage} was never reported");
-        assert_eq!(result, Err(CANCELLED.to_string()), "cancelled at {stage}");
+        assert_eq!(result, Err(CANCELLED.into()), "cancelled at {stage}");
         assert!(jobs.is_idle());
     }
 }
@@ -231,13 +231,13 @@ fn settings_out_of_range_fail_with_a_sentence() {
     let result = run(request(bad, 5, &[("A", &cube(20.0), IDENTITY)]), &jobs);
     assert_eq!(
         result,
-        Err("Enter an accuracy of at most half the thickness (1 mm).".to_string())
+        Err("Enter an accuracy of at most half the thickness (1 mm).".into())
     );
     let unknown = json!({"kind": "melt", "thickness": 2.0, "accuracy": 0.5, "smooth": false});
     let result = run(request(unknown, 6, &[("A", &cube(20.0), IDENTITY)]), &jobs);
     assert_eq!(
         result,
-        Err("Could not generate the shell: the request from the window is damaged.".to_string())
+        Err("Could not generate the shell: the request from the window is damaged.".into())
     );
 }
 

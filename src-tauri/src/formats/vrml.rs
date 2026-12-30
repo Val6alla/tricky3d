@@ -9,6 +9,8 @@
 //! Export writes VRML 2.0 with one Shape per part, its points and an IndexedFaceSet of triangles,
 //! in millimetres.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::collections::HashMap;
 use std::io::{self, Write};
 use std::rc::Rc;
@@ -18,7 +20,7 @@ use super::{Loaded, NamedMesh, Object, clean_name};
 use crate::mesh::weld_indexed;
 use crate::progress::{Progress, Stage};
 
-pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
+pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, Text> {
     let unpacked;
     let bytes = if bytes.starts_with(&[0x1f, 0x8b]) {
         unpacked = super::xml::gunzip(bytes)?;
@@ -31,9 +33,9 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
     let first = text.lines().next().unwrap_or_default().trim();
     let classic_x3d = first.starts_with("#X3D");
     if first.starts_with("#VRML V1.0") {
-        return Err(
-            "it is a VRML 1.0 file, which tricky3D cannot open (only VRML 2.0 and VRML97)".into(),
-        );
+        return Err(text!(
+            "it is a VRML 1.0 file, which tricky3D cannot open (only VRML 2.0 and VRML97)"
+        ));
     }
     if !first.starts_with("#VRML V2.0") && !classic_x3d {
         return Err("it is not a VRML 2.0 file (it does not start with \"#VRML V2.0\")".into());
@@ -50,9 +52,9 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
     let roots = parser.statements(false)?;
     let mut warnings = Vec::new();
     if !parser.protos.is_empty() {
-        warnings.push(format!(
-            "Shapes made by the file's own node types ({}) were left out.",
-            parser.protos.join(", ")
+        warnings.push(text!(
+            "Shapes made by the file's own node types ({names}) were left out.",
+            names = parser.protos.join(", ")
         ));
     }
     let scale = parser.unit.unwrap_or(1.0);
@@ -65,9 +67,9 @@ pub(crate) fn from_scene(
     roots: &[Rc<Node>],
     scale: f64,
     declared: Option<f64>,
-    mut warnings: Vec<String>,
+    mut warnings: Vec<Text>,
     progress: &mut Progress,
-) -> Result<Loaded, String> {
+) -> Result<Loaded, Text> {
     let mut pictures = Vec::new();
     let objects = scene::collect(roots, scale, &mut warnings, &mut pictures);
     let count = objects.len();
@@ -262,23 +264,27 @@ impl Parser<'_, '_, '_> {
         }
     }
 
-    fn bad(&self, what: &str) -> String {
+    fn bad(&self, what: impl Into<Text>) -> Text {
         let line = self.lexer.text[..self.lexer.pos.min(self.lexer.text.len())]
             .matches('\n')
             .count()
             + 1;
-        format!("its VRML data is not valid at line {line} ({what})")
+        text!(
+            "its VRML data is not valid at line {line} ({what})",
+            line = line,
+            what = what.into()
+        )
     }
 
     /// Statements until the end, or until `}` when `in_body`.
-    fn statements(&mut self, in_body: bool) -> Result<Vec<Rc<Node>>, String> {
+    fn statements(&mut self, in_body: bool) -> Result<Vec<Rc<Node>>, Text> {
         let mut out = Vec::new();
         loop {
             self.report();
             match self.lexer.peek() {
                 Token::End => {
                     if in_body {
-                        return Err(self.bad("a { is never closed"));
+                        return Err(self.bad(msg!("a { is never closed")));
                     }
                     return Ok(out);
                 }
@@ -334,7 +340,7 @@ impl Parser<'_, '_, '_> {
         }
     }
 
-    fn skip_proto(&mut self) -> Result<(), String> {
+    fn skip_proto(&mut self) -> Result<(), Text> {
         let extern_ = self.lexer.next() == Token::Word("EXTERNPROTO");
         if let Token::Word(name) = self.lexer.next() {
             self.protos.push(name.to_string());
@@ -353,14 +359,14 @@ impl Parser<'_, '_, '_> {
         }
     }
 
-    fn skip_group(&mut self, open: Token, close: Token) -> Result<(), String> {
+    fn skip_group(&mut self, open: Token, close: Token) -> Result<(), Text> {
         if self.lexer.next() != open {
-            return Err(self.bad("a PROTO is not written as expected"));
+            return Err(self.bad(msg!("a PROTO is not written as expected")));
         }
         let mut depth = 1;
         while depth > 0 {
             match self.lexer.next() {
-                Token::End => return Err(self.bad("a PROTO is never closed")),
+                Token::End => return Err(self.bad(msg!("a PROTO is never closed"))),
                 t if t == open => depth += 1,
                 t if t == close => depth -= 1,
                 _ => {}
@@ -370,9 +376,9 @@ impl Parser<'_, '_, '_> {
     }
 
     /// DEF name Node {…}, USE name, or Node {…}; None for NULL or a USE of an unknown name.
-    fn node(&mut self, depth: usize) -> Result<Option<Rc<Node>>, String> {
+    fn node(&mut self, depth: usize) -> Result<Option<Rc<Node>>, Text> {
         if depth > MAX_NESTING {
-            return Err(self.bad("nodes are nested too deeply"));
+            return Err(self.bad(msg!("nodes are nested too deeply")));
         }
         let name;
         match self.lexer.next() {
@@ -380,7 +386,7 @@ impl Parser<'_, '_, '_> {
             Token::Word("USE") => {
                 return match self.lexer.next() {
                     Token::Word(n) => Ok(self.defs.get(n).cloned()),
-                    _ => Err(self.bad("USE without a name")),
+                    _ => Err(self.bad(msg!("USE without a name"))),
                 };
             }
             Token::Word("DEF") => match self.lexer.next() {
@@ -388,7 +394,7 @@ impl Parser<'_, '_, '_> {
                 _ => return Err(self.bad("DEF without a name")),
             },
             Token::Word(kind) => return self.body(kind, None, depth).map(Some),
-            _ => return Err(self.bad("a node was expected")),
+            _ => return Err(self.bad(msg!("a node was expected"))),
         }
         match self.lexer.next() {
             Token::Word(kind) => {
@@ -398,13 +404,13 @@ impl Parser<'_, '_, '_> {
                 }
                 Ok(Some(n))
             }
-            _ => Err(self.bad("a node type was expected after DEF")),
+            _ => Err(self.bad(msg!("a node type was expected after DEF"))),
         }
     }
 
-    fn body(&mut self, kind: &str, name: Option<String>, depth: usize) -> Result<Rc<Node>, String> {
+    fn body(&mut self, kind: &str, name: Option<String>, depth: usize) -> Result<Rc<Node>, Text> {
         if self.lexer.next() != Token::Open {
-            return Err(self.bad(&format!("{kind} is not followed by {{")));
+            return Err(self.bad(text!("{kind} is not followed by {", kind = kind)));
         }
         let mut node = Node::new(kind);
         node.name = name;
@@ -412,7 +418,7 @@ impl Parser<'_, '_, '_> {
             self.report();
             match self.lexer.next() {
                 Token::Close => break,
-                Token::End => return Err(self.bad(&format!("{kind} is never closed"))),
+                Token::End => return Err(self.bad(text!("{kind} is never closed", kind = kind))),
                 Token::Word(w) => {
                     // Interface declarations of Script nodes: kind type name [value].
                     if matches!(
@@ -439,14 +445,16 @@ impl Parser<'_, '_, '_> {
                         node.fields.push((w.to_string(), v));
                     }
                 }
-                _ => return Err(self.bad(&format!("a field name was expected in {kind}"))),
+                _ => {
+                    return Err(self.bad(text!("a field name was expected in {kind}", kind = kind)));
+                }
             }
         }
         Ok(Rc::new(node))
     }
 
     /// A field's value; None for NULL or nothing usable.
-    fn value(&mut self, depth: usize) -> Result<Option<Field>, String> {
+    fn value(&mut self, depth: usize) -> Result<Option<Field>, Text> {
         match self.lexer.peek() {
             Token::Number(_) => {
                 let mut v = Vec::new();
@@ -477,11 +485,11 @@ impl Parser<'_, '_, '_> {
                 self.lexer.next();
                 self.list(depth)
             }
-            _ => Err(self.bad("a value was expected")),
+            _ => Err(self.bad(msg!("a value was expected"))),
         }
     }
 
-    fn list(&mut self, depth: usize) -> Result<Option<Field>, String> {
+    fn list(&mut self, depth: usize) -> Result<Option<Field>, Text> {
         let mut numbers = Vec::new();
         let mut texts = Vec::new();
         let mut nodes = Vec::new();
@@ -491,7 +499,7 @@ impl Parser<'_, '_, '_> {
                     self.lexer.next();
                     break;
                 }
-                Token::End => return Err(self.bad("a [ is never closed")),
+                Token::End => return Err(self.bad(msg!("a [ is never closed"))),
                 Token::Number(x) => {
                     self.lexer.next();
                     numbers.push(x);
@@ -514,7 +522,7 @@ impl Parser<'_, '_, '_> {
                         nodes.push(n);
                     }
                 }
-                _ => return Err(self.bad("a list holds something it cannot")),
+                _ => return Err(self.bad(msg!("a list holds something it cannot"))),
             }
         }
         Ok(Some(if !nodes.is_empty() {
@@ -586,7 +594,7 @@ mod tests {
     use super::*;
     use crate::mesh::stats;
 
-    fn read_text(text: &str) -> Result<Loaded, String> {
+    fn read_text(text: &str) -> Result<Loaded, crate::texts::Text> {
         read(text.as_bytes(), &mut Progress::silent())
     }
 

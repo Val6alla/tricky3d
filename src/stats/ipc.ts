@@ -1,6 +1,6 @@
 // Typed wrappers for Platform statistics' Rust commands (src-tauri/src/commands.rs platform_stats, export_text).
 // Rust measures every part; nothing here looks at a mesh.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../rust";
 import { listen } from "@tauri-apps/api/event";
 import { encodeBundle } from "../io/bundle";
 import type { MeshData, Vec3 } from "../store";

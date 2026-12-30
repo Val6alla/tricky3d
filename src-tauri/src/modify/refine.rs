@@ -5,6 +5,8 @@
 //! triangles (and of the triangles split out of them) are split; their unselected neighbours are
 //! split along the shared edges only.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use serde::Deserialize;
 
 use super::{Modified, mask, triangles};
@@ -26,9 +28,9 @@ pub struct RefineSettings {
 pub const MAX_TRIANGLES: usize = 40_000_000;
 
 impl RefineSettings {
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<Text> {
         (!(self.max_edge.is_finite() && self.max_edge > 0.0))
-            .then(|| "Enter a Max. edge length greater than 0 mm.".into())
+            .then(|| text!("Enter a Max. edge length greater than 0 mm."))
     }
 }
 
@@ -64,19 +66,18 @@ pub fn refine(
     let n = mesh.triangle_count();
     let chosen0 = s.selected_only.then(|| mask(selection, n));
     if chosen0.as_ref().is_some_and(|c| !c.contains(&true)) {
-        return Err(RepairError::Failed(
-            "Select the triangles to refine first, or switch off Selected triangles only.".into(),
-        ));
-    }
-    if estimate(mesh, chosen0.as_deref(), s.max_edge) > MAX_TRIANGLES as f64 {
-        return Err(RepairError::Failed(format!(
-            "Refining to {} mm would make more than {} triangles. Enter a larger Max. edge \
-             length.",
-            s.max_edge,
-            crate::mesh::fmt_count(MAX_TRIANGLES as u64)
+        return Err(RepairError::Failed(text!(
+            "Select the triangles to refine first, or switch off Selected triangles only."
         )));
     }
-    control.stage("Splitting edges");
+    if estimate(mesh, chosen0.as_deref(), s.max_edge) > MAX_TRIANGLES as f64 {
+        return Err(RepairError::Failed(text!(
+            "Refining to {edge} mm would make more than {n} triangles. Enter a larger Max. edge length.",
+            edge = s.max_edge,
+            n = crate::mesh::fmt_count(MAX_TRIANGLES as u64)
+        )));
+    }
+    control.stage(msg!("Splitting edges"));
     let mut current = mesh.clone();
     // The input triangle of each triangle of `current`.
     let mut origin: Vec<u32> = (0..n as u32).collect();
@@ -115,9 +116,9 @@ pub fn refine(
             break;
         };
         if out.mesh.triangle_count() > MAX_TRIANGLES {
-            return Err(RepairError::Failed(format!(
-                "Refining would make more than {} triangles. Enter a larger Max. edge length.",
-                crate::mesh::fmt_count(MAX_TRIANGLES as u64)
+            return Err(RepairError::Failed(text!(
+                "Refining would make more than {n} triangles. Enter a larger Max. edge length.",
+                n = crate::mesh::fmt_count(MAX_TRIANGLES as u64)
             )));
         }
         chosen = chosen.map(|m| out.origin.iter().map(|&t| m[t as usize]).collect());
@@ -132,11 +133,15 @@ pub fn refine(
     if made == n {
         return Ok(Modified::unchanged(
             mesh,
-            format!("No edge is longer than {} mm.", s.max_edge),
+            text!("No edge is longer than {edge} mm.", edge = s.max_edge),
         ));
     }
     Ok(Modified {
-        message: format!("Refined {} into {}.", triangles(n), triangles(made)),
+        message: text!(
+            "Refined {before} into {after}.",
+            before = triangles(n),
+            after = triangles(made)
+        ),
         mesh: current,
         changed: true,
         origin: Some(origin),

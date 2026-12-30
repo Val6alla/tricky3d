@@ -2,6 +2,8 @@
 //! overlap a little and are joined into one closed body by Wrap part surface. Sizes are in mm; a
 //! Scale parameter sizes the whole model.
 
+use crate::msg;
+use crate::texts::Text;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::build::{Builder, P, P2, circle_2d, extrude, revolve};
@@ -33,30 +35,46 @@ pub(super) fn catalog() -> Vec<Item> {
             label,
             Category::Design,
             description,
-            vec![num("scale", "Scale", "%", 100.0, 10.0, 1000.0)],
+            vec![num("scale", msg!("Scale"), "%", 100.0, 10.0, 1000.0)],
         )
     };
     vec![
-        sample("toy_car", "Toy car", "A small car with four wheels."),
+        sample(
+            "toy_car",
+            msg!("Toy car"),
+            msg!("A small car with four wheels."),
+        ),
         sample(
             "small_house",
-            "Small house",
-            "A house with a pitched roof and a chimney.",
+            msg!("Small house"),
+            msg!("A house with a pitched roof and a chimney."),
         ),
         sample(
             "toy_plane",
-            "Toy plane",
-            "A propeller plane with wings and a tail.",
+            msg!("Toy plane"),
+            msg!("A propeller plane with wings and a tail."),
         ),
-        sample("boat", "Boat", "A little boat with a cabin and a mast."),
-        sample("rocket", "Rocket", "A rocket on three fins."),
-        sample("chess_pawn", "Chess pawn", "A pawn turned on a lathe."),
+        sample(
+            "boat",
+            msg!("Boat"),
+            msg!("A little boat with a cabin and a mast."),
+        ),
+        sample("rocket", msg!("Rocket"), msg!("A rocket on three fins.")),
+        sample(
+            "chess_pawn",
+            msg!("Chess pawn"),
+            msg!("A pawn turned on a lathe."),
+        ),
         sample(
             "bottle_opener",
-            "Bottle opener",
-            "A flat opener with a hook to catch the cap.",
+            msg!("Bottle opener"),
+            msg!("A flat opener with a hook to catch the cap."),
         ),
-        sample("robot", "Robot", "A boxy robot with an antenna."),
+        sample(
+            "robot",
+            msg!("Robot"),
+            msg!("A boxy robot with an antenna."),
+        ),
     ]
 }
 
@@ -95,7 +113,7 @@ fn cuboid(min: P, max: P) -> Mesh {
 }
 
 /// A cylinder of `r` along X from x0 to x1 through (y, z).
-fn rod_x(r: f64, x0: f64, x1: f64, y: f64, z: f64) -> Result<Mesh, String> {
+fn rod_x(r: f64, x0: f64, x1: f64, y: f64, z: f64) -> Result<Mesh, Text> {
     let c = frustum_of_cone(r, Some(r), x1 - x0, 32)?;
     Ok(bake(
         &c,
@@ -104,7 +122,7 @@ fn rod_x(r: f64, x0: f64, x1: f64, y: f64, z: f64) -> Result<Mesh, String> {
 }
 
 /// A cylinder of `r` along Y from y0 to y1 through (x, z).
-fn rod_y(r: f64, y0: f64, y1: f64, x: f64, z: f64) -> Result<Mesh, String> {
+fn rod_y(r: f64, y0: f64, y1: f64, x: f64, z: f64) -> Result<Mesh, Text> {
     let c = frustum_of_cone(r, Some(r), y1 - y0, 32)?;
     Ok(bake(
         &c,
@@ -113,12 +131,12 @@ fn rod_y(r: f64, y0: f64, y1: f64, x: f64, z: f64) -> Result<Mesh, String> {
 }
 
 /// A cylinder of `r` standing from z0 to z1 at (x, y).
-fn rod_z(r: f64, z0: f64, z1: f64, x: f64, y: f64) -> Result<Mesh, String> {
+fn rod_z(r: f64, z0: f64, z1: f64, x: f64, y: f64) -> Result<Mesh, Text> {
     let c = frustum_of_cone(r, Some(r), z1 - z0, 32)?;
     Ok(bake(&c, &translate([x, y, z0])))
 }
 
-fn ball(r: [f64; 3], centre: P) -> Result<Mesh, String> {
+fn ball(r: [f64; 3], centre: P) -> Result<Mesh, Text> {
     let e = ellipsoid(r, 48, 24)?;
     // `ellipsoid` stands on z = 0; move its middle to the centre.
     Ok(bake(
@@ -128,7 +146,7 @@ fn ball(r: [f64; 3], centre: P) -> Result<Mesh, String> {
 }
 
 /// A 2D outline (in X and Z) extruded along Y from y0 to y1.
-fn profile_y(outline: Vec<P2>, y0: f64, y1: f64) -> Result<Mesh, String> {
+fn profile_y(outline: Vec<P2>, y0: f64, y1: f64) -> Result<Mesh, Text> {
     let mut b = Builder::default();
     extrude(&mut b, &[Polygon::new(outline, Vec::new())], y0, y1)?;
     let m = b.finish_in_place()?;
@@ -167,7 +185,7 @@ pub(super) fn make(id: &str, v: &Values, control: &mut Control) -> RepairResult<
     b.finish().map_err(failed)
 }
 
-fn car() -> Result<Vec<Mesh>, String> {
+fn car() -> Result<Vec<Mesh>, Text> {
     let mut parts = vec![
         // The body, rounded at the front and back by its profile.
         profile_y(
@@ -197,7 +215,7 @@ fn car() -> Result<Vec<Mesh>, String> {
     Ok(parts)
 }
 
-fn house() -> Result<Vec<Mesh>, String> {
+fn house() -> Result<Vec<Mesh>, Text> {
     Ok(vec![
         cuboid([-15.0, -12.0, 0.0], [15.0, 12.0, 18.0]),
         // A pitched roof overhanging the walls.
@@ -219,7 +237,7 @@ fn house() -> Result<Vec<Mesh>, String> {
     ])
 }
 
-fn plane() -> Result<Vec<Mesh>, String> {
+fn plane() -> Result<Vec<Mesh>, Text> {
     let fuselage = ball([24.0, 4.5, 4.5], [0.0, 0.0, 8.0])?;
     Ok(vec![
         fuselage,
@@ -242,7 +260,7 @@ fn plane() -> Result<Vec<Mesh>, String> {
     ])
 }
 
-fn boat() -> Result<Vec<Mesh>, String> {
+fn boat() -> Result<Vec<Mesh>, Text> {
     // The hull: cross-sections from stern to bow, narrowing to a point at the bow.
     let n = 24;
     let mut b = Builder::default();
@@ -273,7 +291,7 @@ fn boat() -> Result<Vec<Mesh>, String> {
     ])
 }
 
-fn rocket() -> Result<Vec<Mesh>, String> {
+fn rocket() -> Result<Vec<Mesh>, Text> {
     let body = revolve(
         &[
             (0.0, 0.0),
@@ -304,7 +322,7 @@ fn rocket() -> Result<Vec<Mesh>, String> {
     Ok(parts)
 }
 
-fn pawn(scale: f64) -> Result<Mesh, String> {
+fn pawn(scale: f64) -> Result<Mesh, Text> {
     let s = |v: f64| v * scale;
     let profile: Vec<(f64, f64)> = [
         (0.0, 0.0),
@@ -334,7 +352,7 @@ fn pawn(scale: f64) -> Result<Mesh, String> {
     revolve(&cleaned, 64)
 }
 
-fn opener(scale: f64) -> Result<Mesh, String> {
+fn opener(scale: f64) -> Result<Mesh, Text> {
     let s = |p: P2| [p[0] * scale, p[1] * scale];
     // A handle with rounded ends: a stadium 90 × 26.
     let (len, w) = (90.0, 26.0);
@@ -383,7 +401,7 @@ fn opener(scale: f64) -> Result<Mesh, String> {
     b.finish()
 }
 
-fn robot() -> Result<Vec<Mesh>, String> {
+fn robot() -> Result<Vec<Mesh>, Text> {
     Ok(vec![
         // Feet, legs, body, arms, neck, head.
         cuboid([-9.0, -5.0, 0.0], [-2.0, 6.0, 3.0]),

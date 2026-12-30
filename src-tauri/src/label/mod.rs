@@ -17,6 +17,8 @@ mod tag;
 #[cfg(test)]
 mod tests;
 
+use crate::text;
+use crate::texts::Text;
 use serde::{Deserialize, Serialize};
 
 pub(crate) use emboss::Frame;
@@ -142,7 +144,7 @@ pub struct ShapeReply {
 }
 
 impl Shape {
-    pub fn reply(&self) -> Result<ShapeReply, String> {
+    pub fn reply(&self) -> Result<ShapeReply, Text> {
         let points: Vec<[f64; 2]> = self.region.loops().flatten().copied().collect();
         let mut fill = Vec::new();
         for t in self.region.triangles()? {
@@ -167,9 +169,9 @@ impl Shape {
 
 /// `text` in the font at unit height. Fails with a sentence for an empty caption or letters the
 /// font lacks.
-pub fn text_shape(font: &[u8], index: u32, text: &str, size: f64) -> Result<Shape, String> {
+pub fn text_shape(font: &[u8], index: u32, text: &str, size: f64) -> Result<Shape, Text> {
     if text.trim().is_empty() {
-        return Err("Type a caption first.".into());
+        return Err(text!("Type a caption first."));
     }
     let contours = font::text_contours(font, index, text, size)?;
     let mut lo = [f64::INFINITY; 2];
@@ -182,7 +184,7 @@ pub fn text_shape(font: &[u8], index: u32, text: &str, size: f64) -> Result<Shap
     }
     let height = hi[1] - lo[1];
     if contours.is_empty() || height <= 0.0 || hi[0] <= lo[0] {
-        return Err("The caption has no letters to raise.".into());
+        return Err(text!("The caption has no letters to raise."));
     }
     let centre = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
     let unit: Vec<Vec<[f64; 2]>> = contours
@@ -208,7 +210,7 @@ pub fn list_shapes(
     index: u32,
     entries: &[String],
     size: f64,
-) -> Result<Vec<Shape>, String> {
+) -> Result<Vec<Shape>, Text> {
     let shapes: Vec<Shape> = entries
         .iter()
         .map(|e| text_shape(font, index, e, size))
@@ -217,7 +219,9 @@ pub fn list_shapes(
         .iter()
         .max_by(|a, b| (a.aspect * a.unit).total_cmp(&(b.aspect * b.unit)))
     else {
-        return Err("The list is empty. Make a list or load a CSV file first.".into());
+        return Err(text!(
+            "The list is empty. Make a list or load a CSV file first."
+        ));
     };
     let (unit, aspect) = (widest.unit, widest.aspect);
     Ok(shapes
@@ -239,15 +243,15 @@ pub fn sizing_shape(
     kind: Kind,
     text: &str,
     entries: &[String],
-    font: &dyn Fn() -> Result<(Vec<u8>, u32), String>,
+    font: &dyn Fn() -> Result<(Vec<u8>, u32), Text>,
     size: f64,
     picture: Option<&Picture>,
     threshold: f64,
-) -> Result<Shape, String> {
+) -> Result<Shape, Text> {
     match kind {
         Kind::Image => match picture {
             Some(p) => picture_shape(p, threshold),
-            None => Err("Pick a picture first: click the picture area.".into()),
+            None => Err(text!("Pick a picture first: click the picture area.")),
         },
         Kind::List => {
             let (data, index) = font()?;
@@ -270,9 +274,9 @@ fn region_width(region: &Region) -> f64 {
 }
 
 /// The picture's parts darker than `threshold`, the picture at unit height.
-pub fn picture_shape(picture: &Picture, threshold: f64) -> Result<Shape, String> {
+pub fn picture_shape(picture: &Picture, threshold: f64) -> Result<Shape, Text> {
     if picture.width == 0 || picture.height == 0 {
-        return Err("Pick a picture first: click the picture area.".into());
+        return Err(text!("Pick a picture first: click the picture area."));
     }
     let small = picture::shrunk(picture);
     let (w, h) = (small.width as f64, small.height as f64);
@@ -286,10 +290,9 @@ pub fn picture_shape(picture: &Picture, threshold: f64) -> Result<Shape, String>
         .collect();
     let region = Region::from_contours(&contours)?;
     if region.is_empty() {
-        return Err(
+        return Err(text!(
             "Nothing of the picture is darker than the threshold. Move Threshold to the right."
-                .into(),
-        );
+        ));
     }
     Ok(Shape {
         region,
@@ -320,37 +323,42 @@ pub(crate) fn sized(shape: &Shape, height: f64, width: f64, mirrored: bool) -> R
 }
 
 /// Checks a label's numbers; a sentence names the first one that is wrong.
-fn check(spec: &Spec, aspect: f64) -> Result<(), String> {
+fn check(spec: &Spec, aspect: f64) -> Result<(), Text> {
     let ok = |x: f64| x.is_finite() && x > 0.0 && x <= MAX_SIZE;
     if !ok(spec.height) {
-        return Err(format!(
-            "Height must be more than 0 and at most {MAX_SIZE} mm."
+        return Err(text!(
+            "Height must be more than 0 and at most {max_size} mm.",
+            max_size = MAX_SIZE
         ));
     }
     if !ok(width_of(spec, aspect)) {
-        return Err(format!(
-            "Width must be more than 0 and at most {MAX_SIZE} mm."
+        return Err(text!(
+            "Width must be more than 0 and at most {max_size} mm.",
+            max_size = MAX_SIZE
         ));
     }
     if !ok(spec.depth) {
-        return Err(format!(
-            "Depth must be more than 0 and at most {MAX_SIZE} mm."
+        return Err(text!(
+            "Depth must be more than 0 and at most {max_size} mm.",
+            max_size = MAX_SIZE
         ));
     }
     if spec.kind == Kind::Tag && !ok(spec.thickness) {
-        return Err("Thickness must be more than 0.".into());
+        return Err(text!("Thickness must be more than 0."));
     }
     if spec.kind == Kind::Tag && !spec.build.raised() && spec.depth >= spec.thickness {
-        return Err("A sunk caption must be less deep than the tag is thick.".into());
+        return Err(text!(
+            "A sunk caption must be less deep than the tag is thick."
+        ));
     }
     if !(spec.point.iter().chain(&spec.normal).all(|x| x.is_finite()) && spec.angle.is_finite()) {
-        return Err("The label's place is damaged; place it again.".into());
+        return Err(text!("The label's place is damaged; place it again."));
     }
     Ok(())
 }
 
 /// A font's bytes and face index, by font id.
-pub type FontData<'a> = &'a dyn Fn(&str) -> Result<(Vec<u8>, u32), String>;
+pub type FontData<'a> = &'a dyn Fn(&str) -> Result<(Vec<u8>, u32), Text>;
 
 /// What a label's text or picture is made from.
 pub struct Sources<'a> {
@@ -365,7 +373,7 @@ pub struct Applied {
     /// Each copy's mesh (world space) with its list entries joined, or "" without a list.
     pub copies: Vec<(String, Mesh)>,
     /// Said to the user: lists of different lengths made as many copies as the shortest.
-    pub note: Option<String>,
+    pub note: Option<Text>,
 }
 
 /// Every label in `specs` put on `mesh` (world space), in order. With list labels, one copy per
@@ -375,9 +383,9 @@ pub fn apply(
     specs: &[Spec],
     sources: &Sources,
     control: &mut Control,
-) -> RepairResult<Result<Applied, String>> {
+) -> RepairResult<Result<Applied, Text>> {
     if specs.is_empty() {
-        return Ok(Err("Place a label first: click on the part.".into()));
+        return Ok(Err(text!("Place a label first: click on the part.")));
     }
     let lists: Vec<usize> = specs
         .iter()
@@ -386,15 +394,18 @@ pub fn apply(
         .collect();
     let copies = lists.iter().copied().min().unwrap_or(1);
     if copies == 0 {
-        return Ok(Err(
-            "The list is empty. Make a list or load a CSV file first.".into(),
-        ));
+        return Ok(Err(text!(
+            "The list is empty. Make a list or load a CSV file first."
+        )));
     }
     if copies > MAX_COPIES {
-        return Ok(Err(format!("A list may make at most {MAX_COPIES} copies.")));
+        return Ok(Err(text!(
+            "A list may make at most {max_copies} copies.",
+            max_copies = MAX_COPIES
+        )));
     }
     let note = (lists.len() > 1 && lists.iter().any(|&n| n != copies)).then(|| {
-        format!("The lists have different lengths, so {copies} copies were made, as many as the shortest list has entries.")
+        text!("The lists have different lengths, so {copies} copies were made, as many as the shortest list has entries.", copies = copies)
     });
     // Every shape is made once: one per label, or one per entry of a list, all at its scale.
     let mut shapes: Vec<Vec<Shape>> = Vec::with_capacity(specs.len());
@@ -407,7 +418,7 @@ pub fn apply(
         };
         match made {
             Ok(s) => shapes.push(s),
-            Err(why) => return Ok(Err(numbered(specs.len(), i, &why))),
+            Err(why) => return Ok(Err(numbered(specs.len(), i, why))),
         }
     }
     let mut out = Vec::with_capacity(copies);
@@ -425,11 +436,11 @@ pub fn apply(
                 &shapes[i][0]
             };
             if let Err(why) = check(spec, shape.aspect) {
-                return Ok(Err(numbered(specs.len(), i, &why)));
+                return Ok(Err(numbered(specs.len(), i, why)));
             }
             match place(&current, spec, shape, &mut sub)? {
                 Ok(m) => current = m,
-                Err(why) => return Ok(Err(numbered(specs.len(), i, &why))),
+                Err(why) => return Ok(Err(numbered(specs.len(), i, why))),
             }
         }
         out.push((names.join(" "), current));
@@ -438,20 +449,20 @@ pub fn apply(
     Ok(Ok(Applied { copies: out, note }))
 }
 
-fn numbered(count: usize, i: usize, why: &str) -> String {
+fn numbered(count: usize, i: usize, why: Text) -> Text {
     if count == 1 {
-        why.to_string()
+        why
     } else {
-        format!("Label {}: {why}", i + 1)
+        text!("Label {number}: {why}", number = i + 1, why = why)
     }
 }
 
 /// The shape of label `i` with `text`.
-pub fn shape_for(spec: &Spec, text: &str, i: usize, sources: &Sources) -> Result<Shape, String> {
+pub fn shape_for(spec: &Spec, text: &str, i: usize, sources: &Sources) -> Result<Shape, Text> {
     match spec.kind {
         Kind::Image => match sources.pictures.get(i).and_then(|p| p.as_ref()) {
             Some(p) => picture_shape(p, spec.threshold),
-            None => Err("Pick a picture first: click the picture area.".into()),
+            None => Err(text!("Pick a picture first: click the picture area.")),
         },
         _ => {
             let (data, index) = (sources.font)(&spec.font)?;
@@ -466,9 +477,9 @@ fn place(
     spec: &Spec,
     shape: &Shape,
     control: &mut Control,
-) -> RepairResult<Result<Mesh, String>> {
+) -> RepairResult<Result<Mesh, Text>> {
     let Some(frame) = Frame::label(spec.point, spec.normal, spec.angle.to_radians()) else {
-        return Ok(Err("The label's place is damaged; place it again.".into()));
+        return Ok(Err(text!("The label's place is damaged; place it again.")));
     };
     let width = width_of(spec, shape.aspect);
     let region = sized(shape, spec.height, width, spec.build.mirrored());
@@ -491,7 +502,7 @@ pub(crate) fn emboss_region(
     raised: bool,
     depth: f64,
     control: &mut Control,
-) -> RepairResult<Result<Mesh, String>> {
+) -> RepairResult<Result<Mesh, Text>> {
     let relief = if raised {
         Relief::Raise(depth)
     } else {

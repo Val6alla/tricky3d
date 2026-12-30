@@ -22,6 +22,8 @@
 //! anything rounding to f32 makes wrong are found and the label is shifted by a fraction of a
 //! micrometre and tried again.
 
+use crate::msg;
+use crate::texts::Text;
 use std::collections::{HashMap, VecDeque};
 
 use spade::handles::{FixedFaceHandle, FixedVertexHandle, InnerTag};
@@ -43,19 +45,25 @@ const MIN_SLOPE: f64 = 0.1;
 const ATTEMPTS: usize = 6;
 
 pub(crate) const NOT_ON_SURFACE: &str =
-    "The label's centre is not on the part's surface. Place it again with Place label.";
-pub(crate) const OVER_EDGE: &str = "The label runs over an edge or a steep slope of the part. Make it smaller or move it onto a flatter spot.";
+    msg!("The label's centre is not on the part's surface. Place it again with Place label.");
+pub(crate) const OVER_EDGE: &str = msg!(
+    "The label runs over an edge or a steep slope of the part. Make it smaller or move it onto a flatter spot."
+);
 pub(crate) const PAST_EDGE: &str =
-    "The label reaches past the edge of the part's surface. Make it smaller or move it.";
+    msg!("The label reaches past the edge of the part's surface. Make it smaller or move it.");
 pub(crate) const TOO_LOW: &str =
-    "The surface under the label rises above its top. Make Depth larger or move the label.";
-pub(crate) const CURVES_AWAY: &str = "The surface under the label curves away more than the label is deep. Make Depth larger or the label smaller.";
+    msg!("The surface under the label rises above its top. Make Depth larger or move the label.");
+pub(crate) const CURVES_AWAY: &str = msg!(
+    "The surface under the label curves away more than the label is deep. Make Depth larger or the label smaller."
+);
 pub(crate) const BLOCKED: &str =
-    "Another part of the surface is in the way above the label. Move it to an open spot.";
-pub(crate) const THIN: &str =
-    "The part is too thin under the label for that depth. Make Depth smaller or move the label.";
-pub(crate) const FAILED: &str =
-    "The label could not be joined to the part cleanly here. Move it a little or change its size.";
+    msg!("Another part of the surface is in the way above the label. Move it to an open spot.");
+pub(crate) const THIN: &str = msg!(
+    "The part is too thin under the label for that depth. Make Depth smaller or move the label."
+);
+pub(crate) const FAILED: &str = msg!(
+    "The label could not be joined to the part cleanly here. Move it a little or change its size."
+);
 
 /// An orthonormal frame: `w = u × v`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -152,7 +160,7 @@ pub(crate) fn emboss(
     region: &Region,
     relief: Relief,
     control: &mut Control,
-) -> RepairResult<Result<Embossed, String>> {
+) -> RepairResult<Result<Embossed, Text>> {
     for attempt in 0..ATTEMPTS {
         let shaken;
         let region = if attempt == 0 {
@@ -172,7 +180,7 @@ pub(crate) fn emboss(
         };
         match attempt_emboss(mesh, frame, region, relief, control)? {
             Ok(done) => return Ok(Ok(done)),
-            Err(Fail::Refused(why)) => return Ok(Err(why.to_string())),
+            Err(Fail::Refused(why)) => return Ok(Err(why.into())),
             Err(Fail::Degenerate(_why)) => {
                 #[cfg(test)]
                 eprintln!("label attempt {attempt}: {_why}");
@@ -180,7 +188,7 @@ pub(crate) fn emboss(
             }
         }
     }
-    Ok(Err(FAILED.to_string()))
+    Ok(Err(FAILED.into()))
 }
 
 /// Patch triangles bucketed on a grid over the label's box.
@@ -860,7 +868,9 @@ fn split(
             }
             if let Some(nf) = e.rev().face().as_inner() {
                 match side.insert(nf.fix(), value) {
-                    Some(old) if old != value => return Err("a face reached from both sides"),
+                    Some(old) if old != value => {
+                        return Err("a face reached from both sides");
+                    }
                     None => queue.push_back(nf.fix()),
                     _ => {}
                 }

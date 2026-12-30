@@ -1,5 +1,5 @@
 // Typed wrappers for the export_report and export_picture commands (src-tauri/src/report.rs).
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../rust";
 
 /** `Report` in src-tauri/src/report.rs. Pictures are JPEG files in base64, without the "data:" start. */
 export interface Report {

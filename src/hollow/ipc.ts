@@ -1,6 +1,6 @@
 // Typed wrappers for Hollow's Rust commands (src-tauri/src/commands.rs hollow_*). Rust does all the geometry: the
 // cavity, the holes' checks and shapes, and the cut; the window sends the part and the holes' places.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../rust";
 import { listen } from "@tauri-apps/api/event";
 import { decodeBundle, encodeBundle } from "../io/bundle";
 import { analyzed, opResult, type AnalyzedMesh } from "../io/ipc";

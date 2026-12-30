@@ -22,6 +22,8 @@ mod solid;
 mod terrace;
 mod threads;
 
+use crate::text;
+use crate::texts::Text;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -350,7 +352,7 @@ impl Values<'_> {
             .unwrap_or_else(|| panic!("{} has no parameter {key}", self.spec.id))
     }
 
-    pub(crate) fn get(&self, key: &str) -> Result<f64, String> {
+    pub(crate) fn get(&self, key: &str) -> Result<f64, Text> {
         let p = self.param(key);
         let Kind::Number {
             unit,
@@ -366,7 +368,7 @@ impl Values<'_> {
             None | Some(Value::Null) => default,
             Some(v) => v
                 .as_f64()
-                .ok_or_else(|| format!("{} must be a number.", p.label))?,
+                .ok_or_else(|| text!("{label} must be a number.", label = Text::from(p.label)))?,
         };
         if !v.is_finite() || v < min || v > max || (integer && v.fract() != 0.0) {
             let unit = if unit.is_empty() {
@@ -376,38 +378,60 @@ impl Values<'_> {
             } else {
                 format!(" {unit}")
             };
-            let kind = if integer { "a whole number " } else { "" };
-            return Err(format!(
-                "{} must be {kind}from {min}{unit} to {max}{unit}.",
-                p.label
-            ));
+            let label = Text::from(p.label);
+            return Err(if integer {
+                text!(
+                    "{label} must be a whole number from {min}{unit} to {max}{unit}.",
+                    label = label,
+                    min = min,
+                    max = max,
+                    unit = unit
+                )
+            } else {
+                text!(
+                    "{label} must be from {min}{unit} to {max}{unit}.",
+                    label = label,
+                    min = min,
+                    max = max,
+                    unit = unit
+                )
+            });
         }
         Ok(v)
     }
 
-    pub(crate) fn count(&self, key: &str) -> Result<usize, String> {
+    pub(crate) fn count(&self, key: &str) -> Result<usize, Text> {
         self.get(key).map(|v| v as usize)
     }
 
-    pub(crate) fn choice(&self, key: &str) -> Result<&'static str, String> {
+    pub(crate) fn choice(&self, key: &str) -> Result<&'static str, Text> {
         let p = self.param(key);
         let Kind::Choice { default, options } = &p.kind else {
             panic!("{key} is not a choice");
         };
         let picked = match self.given.get(key) {
             None | Some(Value::Null) => *default,
-            Some(v) => v
-                .as_str()
-                .ok_or_else(|| format!("{} must be one of its choices.", p.label))?,
+            Some(v) => v.as_str().ok_or_else(|| {
+                text!(
+                    "{label} must be one of its choices.",
+                    label = Text::from(p.label)
+                )
+            })?,
         };
         match options.iter().find(|o| o.value == picked) {
-            Some(o) if o.soon => Err(format!("{} is not available yet.", o.label)),
+            Some(o) if o.soon => Err(text!(
+                "{label} is not available yet.",
+                label = Text::from(o.label)
+            )),
             Some(o) => Ok(o.value),
-            None => Err(format!("{} must be one of its choices.", p.label)),
+            None => Err(text!(
+                "{label} must be one of its choices.",
+                label = Text::from(p.label)
+            )),
         }
     }
 
-    pub(crate) fn toggle(&self, key: &str) -> Result<bool, String> {
+    pub(crate) fn toggle(&self, key: &str) -> Result<bool, Text> {
         let p = self.param(key);
         let Kind::Toggle { default } = p.kind else {
             panic!("{key} is not a toggle");
@@ -416,11 +440,11 @@ impl Values<'_> {
             None | Some(Value::Null) => Ok(default),
             Some(v) => v
                 .as_bool()
-                .ok_or_else(|| format!("{} must be on or off.", p.label)),
+                .ok_or_else(|| text!("{label} must be on or off.", label = Text::from(p.label))),
         }
     }
 
-    pub(crate) fn text(&self, key: &str) -> Result<String, String> {
+    pub(crate) fn text(&self, key: &str) -> Result<String, Text> {
         let p = self.param(key);
         let Kind::Text {
             default,
@@ -433,13 +457,14 @@ impl Values<'_> {
             None | Some(Value::Null) => default.to_string(),
             Some(v) => v
                 .as_str()
-                .ok_or_else(|| format!("{} must be text.", p.label))?
+                .ok_or_else(|| text!("{label} must be text.", label = Text::from(p.label)))?
                 .to_string(),
         };
         if text.chars().count() > max_length {
-            return Err(format!(
-                "{} can hold at most {max_length} characters.",
-                p.label
+            return Err(text!(
+                "{label} can hold at most {n} characters.",
+                label = Text::from(p.label),
+                n = max_length
             ));
         }
         Ok(text)
@@ -486,14 +511,14 @@ pub fn make(
     control: &mut Control,
 ) -> RepairResult<Made> {
     let all = catalog();
-    let spec = all
-        .iter()
-        .find(|p| p.id == id)
-        .ok_or_else(|| RepairError::Failed(format!("The part library has no item \"{id}\".")))?;
+    let spec = all.iter().find(|p| p.id == id).ok_or_else(|| {
+        RepairError::Failed(text!("The part library has no item \"{id}\".", id = id))
+    })?;
     if let Some(why) = spec.soon {
-        return Err(RepairError::Failed(format!(
-            "{} is not available yet: {why}",
-            spec.label
+        return Err(RepairError::Failed(text!(
+            "{label} is not available yet: {why}",
+            label = Text::from(spec.label),
+            why = Text::from(why)
         )));
     }
     let v = Values {
@@ -502,9 +527,9 @@ pub fn make(
         preview,
     };
     if spec.input == Input::Parts && sources.parts.is_empty() && !preview {
-        return Err(RepairError::Failed(format!(
-            "Select the part to make the {} from first.",
-            spec.label.to_lowercase()
+        return Err(RepairError::Failed(text!(
+            "Select the part to make the {item} from first.",
+            item = Text::mid(spec.label)
         )));
     }
     let failed = RepairError::Failed;
@@ -517,16 +542,16 @@ pub fn make(
         Category::Quality => quality::make(id, &v, control)?,
     };
     if mesh.triangle_count() > MAX_TRIANGLES {
-        return Err(RepairError::Failed(format!(
-            "That would make {} triangles; lower the resolution to stay under {}.",
-            fmt_count(mesh.triangle_count() as u64),
-            fmt_count(MAX_TRIANGLES as u64)
+        return Err(RepairError::Failed(text!(
+            "That would make {n} triangles; lower the resolution to stay under {max}.",
+            n = fmt_count(mesh.triangle_count() as u64),
+            max = fmt_count(MAX_TRIANGLES as u64)
         )));
     }
     if mesh.triangle_count() == 0 {
-        return Err(RepairError::Failed(
-            "Those values leave nothing to make.".into(),
-        ));
+        return Err(RepairError::Failed(text!(
+            "Those values leave nothing to make."
+        )));
     }
     // Wrap part surface leaves edges one 0.002 mm grid step long; moving the part to the origin can
     // round a few of them a hair shorter, below the tolerance Repair's status counts degenerate
@@ -543,21 +568,17 @@ pub fn make(
 }
 
 /// A cylinder of `radius` and `height` standing centred on the Z axis on z = 0.
-pub(crate) fn primitive_cylinder(
-    radius: f64,
-    height: f64,
-    segments: usize,
-) -> Result<Mesh, String> {
+pub(crate) fn primitive_cylinder(radius: f64, height: f64, segments: usize) -> Result<Mesh, Text> {
     primitive::frustum_of_cone(radius, Some(radius), height, segments)
 }
 
 /// `make` without sources or cancelling, for tests and callers that only have numbers.
-pub fn generate(id: &str, params: &Map<String, Value>) -> Result<Mesh, String> {
+pub fn generate(id: &str, params: &Map<String, Value>) -> Result<Mesh, Text> {
     crate::repair::silent(|c| make(id, params, &Sources::default(), false, c))
         .map(|m| m.mesh)
         .map_err(|e| match e {
             RepairError::Failed(why) => why,
-            RepairError::Cancelled => "Cancelled.".into(),
+            RepairError::Cancelled => text!("Cancelled."),
         })
 }
 

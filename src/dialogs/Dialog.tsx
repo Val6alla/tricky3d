@@ -3,10 +3,10 @@ import { HelpButton } from "../help/HelpButton";
 import { dialogTopic } from "../help/topics";
 import { useUi } from "../ui";
 import "./dialogs.css";
-import { msg, t } from "../texts";
+import { t } from "../texts";
 
 const FOCUSABLE =
-  msg("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex=\"-1\"])");
+  'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 interface DialogProps {
   title: string;

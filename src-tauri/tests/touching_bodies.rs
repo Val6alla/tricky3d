@@ -74,7 +74,7 @@ fn closed_volume(m: &Mesh, what: &str) -> f64 {
     s.volume
 }
 
-fn why<T>(result: Result<T, RepairError>) -> Result<T, String> {
+fn why<T>(result: Result<T, RepairError>) -> Result<T, tricky3d_lib::texts::Text> {
     result.map_err(|e| match e {
         RepairError::Failed(why) => why,
         RepairError::Cancelled => "cancelled".into(),

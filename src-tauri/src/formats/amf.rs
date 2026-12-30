@@ -2,6 +2,8 @@
 //! with all its volumes in one mesh, named from `<metadata type="name">`; the `unit` attribute is
 //! converted to millimetres. Constellations (arrangements of objects) are not applied.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::io::{self, Write};
 
 use quick_xml::events::Event;
@@ -15,7 +17,7 @@ use super::{Loaded, NamedMesh, Object, clean_name};
 use crate::mesh::{fmt_count, weld_indexed};
 use crate::progress::{Progress, Stage};
 
-pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
+pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, Text> {
     if bytes.starts_with(b"PK\x03\x04") {
         let mut zip = open_zip(bytes)?;
         let files = entries_ending(&mut zip, "");
@@ -24,11 +26,19 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
             .find(|(n, _)| n.to_ascii_lowercase().ends_with(".amf"))
             .or(files.first())
             .map(|(n, _)| n.clone())
-            .ok_or("its zip package is empty")?;
+            .ok_or(msg!("its zip package is empty"))?;
         let data = read_entry(&mut zip, &name)?;
-        return parse(utf8(&data, "AMF data")?, &mut Budget::default(), progress);
+        return parse(
+            utf8(&data, msg!("AMF data"))?,
+            &mut Budget::default(),
+            progress,
+        );
     }
-    parse(utf8(bytes, "AMF data")?, &mut Budget::default(), progress)
+    parse(
+        utf8(bytes, msg!("AMF data"))?,
+        &mut Budget::default(),
+        progress,
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,8 +88,8 @@ struct AmfObject {
 }
 
 /// Parses AMF text, counting vertices and triangles against the limits as they are read.
-fn parse(text: &str, budget: &mut Budget, progress: &mut Progress) -> Result<Loaded, String> {
-    let bad = |what: String| format!("its AMF data has {what}");
+fn parse(text: &str, budget: &mut Budget, progress: &mut Progress) -> Result<Loaded, Text> {
+    let bad = |what: Text| text!("its AMF data has {what}", what = what);
     let mut reader = Reader::from_str(text);
     let mut stack: Vec<Tag> = Vec::new();
     let mut objects: Vec<AmfObject> = Vec::new();
@@ -93,7 +103,9 @@ fn parse(text: &str, budget: &mut Budget, progress: &mut Progress) -> Result<Loa
     let mut constellations = false;
     let mut elements = 0usize;
     loop {
-        let event = reader.read_event().map_err(|e| xml_error("AMF data", &e))?;
+        let event = reader
+            .read_event()
+            .map_err(|e| xml_error(msg!("AMF data"), &e))?;
         match &event {
             Event::Start(e) | Event::Empty(e) => {
                 let tag = tag_for(stack.last().copied(), e.local_name().as_ref());
@@ -106,18 +118,18 @@ fn parse(text: &str, budget: &mut Budget, progress: &mut Progress) -> Result<Loa
                     }
                     Tag::Mesh => mesh_base = object.positions.len() / 3,
                     Tag::Vertex => {
-                        budget.add(1, 0, "has")?;
+                        budget.add(1, 0, false)?;
                         point = [None; 3];
                     }
                     Tag::Triangle => {
-                        budget.add(0, 1, "has")?;
+                        budget.add(0, 1, false)?;
                         corners = [None; 3];
                     }
                     Tag::Constellation => constellations = true,
                     Tag::Other if is_start => {
                         reader
                             .read_to_end(e.name())
-                            .map_err(|e| xml_error("AMF data", &e))?;
+                            .map_err(|e| xml_error(msg!("AMF data"), &e))?;
                         continue;
                     }
                     _ => {}
@@ -152,12 +164,12 @@ fn parse(text: &str, budget: &mut Budget, progress: &mut Progress) -> Result<Loa
                     Tag::Coordinate(axis) => {
                         point[axis] = Some(
                             number(&text_buf)
-                                .ok_or_else(|| bad("a coordinate that is not a number".into()))?,
+                                .ok_or_else(|| bad(text!("a coordinate that is not a number")))?,
                         );
                     }
                     Tag::Corner(k) => {
                         corners[k] = Some(index(&text_buf).ok_or_else(|| {
-                            bad("a triangle corner that is not a vertex number".into())
+                            bad(text!("a triangle corner that is not a vertex number"))
                         })?);
                     }
                     _ => end_tag(
@@ -186,14 +198,15 @@ fn parse(text: &str, budget: &mut Budget, progress: &mut Progress) -> Result<Loa
     let scale = match unit.as_deref() {
         None => 1.0,
         Some(u) => unit_scale(u).unwrap_or_else(|| {
-            warnings.push(format!(
-                "The unit \"{u}\" is unknown, so the sizes were read as millimetres."
+            warnings.push(text!(
+                "The unit \"{u}\" is unknown, so the sizes were read as millimetres.",
+                u = u
             ));
             1.0
         }),
     };
     if constellations {
-        warnings.push("The file arranges its objects in constellations; each object was loaded on its own instead.".into());
+        warnings.push(text!("The file arranges its objects in constellations; each object was loaded on its own instead."));
     }
     let object_count = objects.len();
     let mut out = Vec::with_capacity(objects.len());
@@ -227,25 +240,27 @@ fn end_tag(
     corners: &[Option<u32>; 3],
     text: &str,
     metadata_is_name: bool,
-) -> Result<(), String> {
+) -> Result<(), Text> {
     match tag {
         Tag::ObjectMetadata if metadata_is_name => object.name = clean_name(Some(text)),
         Tag::Vertex => {
             let [Some(x), Some(y), Some(z)] = *point else {
-                return Err(format!(
-                    "a vertex without x, y and z (vertex {})",
-                    fmt_count(object.positions.len() as u64 / 3 + 1)
+                return Err(text!(
+                    "a vertex without x, y and z (vertex {number})",
+                    number = fmt_count(object.positions.len() as u64 / 3 + 1)
                 ));
             };
             object.positions.extend_from_slice(&[x, y, z]);
         }
         Tag::Triangle => {
             let [Some(a), Some(b), Some(c)] = *corners else {
-                return Err("a triangle without v1, v2 and v3".into());
+                return Err(text!("a triangle without v1, v2 and v3"));
             };
             let count = object.positions.len() / 3 - mesh_base;
             if [a, b, c].iter().any(|&i| i as usize >= count) {
-                return Err("a triangle that refers to a vertex that does not exist".into());
+                return Err(text!(
+                    "a triangle that refers to a vertex that does not exist"
+                ));
             }
             let base = mesh_base as u32;
             object

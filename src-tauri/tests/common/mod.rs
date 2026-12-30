@@ -217,3 +217,23 @@ pub fn posts() -> [Mesh; 2] {
         make_box([12.0, 2.0, 10.9], [14.0, 4.0, 17.0]),
     ]
 }
+
+/// A message of a reply in English, as the window shows it (`{"text": "{n} holes", "values": {"n": 2}}`).
+#[allow(dead_code)]
+pub fn english(message: &serde_json::Value) -> String {
+    use serde_json::Value;
+    let Value::Object(fields) = message else {
+        return (message.as_str()).map_or_else(|| message.to_string(), str::to_string);
+    };
+    let values = fields["values"].as_object().unwrap();
+    let single = values.get("n").is_some_and(|n| english(n) == "1");
+    let template = fields.get("one").filter(|_| single);
+    let mut text = english(template.unwrap_or(&fields["text"]));
+    for (name, value) in values {
+        text = text.replace(&format!("{{{name}}}"), &english(value));
+    }
+    if fields.get("mid").is_some_and(|mid| mid == true) {
+        text = text.to_lowercase();
+    }
+    text
+}

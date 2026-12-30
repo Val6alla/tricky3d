@@ -2,6 +2,8 @@
 //! filling the platform. Works on the group's world box and gives each copy a move from where the
 //! originals are.
 
+use crate::text;
+use crate::texts::Text;
 use serde::Deserialize;
 
 use super::{Aabb, V3, size};
@@ -70,12 +72,15 @@ pub fn duplicate(
     others: &[Aabb],
     platform: V3,
     how: &Duplicate,
-) -> Result<Copies, String> {
+) -> Result<Copies, Text> {
     let s = size(group);
     match how {
         Duplicate::InPlace { copies } => {
             if *copies == 0 || u64::from(*copies) > MAX_COPIES {
-                return Err(format!("Enter 1 to {MAX_COPIES} copies."));
+                return Err(text!(
+                    "Enter 1 to {max_copies} copies.",
+                    max_copies = MAX_COPIES
+                ));
             }
             Ok(Copies {
                 group: [0.0; 3],
@@ -85,19 +90,20 @@ pub fn duplicate(
         Duplicate::Grid { axes, spacing } => {
             let total: u64 = axes.iter().map(|a| u64::from(a.count)).product();
             if axes.iter().any(|a| a.count == 0) {
-                return Err("Enter a count of at least 1 for each axis.".into());
+                return Err(text!("Enter a count of at least 1 for each axis."));
             }
             if total < 2 {
-                return Err("Enter a count above 1 for at least one axis.".into());
+                return Err(text!("Enter a count above 1 for at least one axis."));
             }
             if total - 1 > MAX_COPIES {
-                return Err(format!(
-                    "That makes {} copies; at most {MAX_COPIES} are possible.",
-                    total - 1
+                return Err(text!(
+                    "That makes {n} copies; at most {max} are possible.",
+                    n = total - 1,
+                    max = MAX_COPIES
                 ));
             }
             if axes.iter().any(|a| !a.gap.is_finite()) {
-                return Err("Enter a number for each gap.".into());
+                return Err(text!("Enter a number for each gap."));
             }
             let step: Vec<f64> = (0..3)
                 .map(|k| {
@@ -136,10 +142,12 @@ pub fn duplicate(
         } => {
             let (spacing, wall) = (*spacing, *wall);
             if !(spacing.is_finite() && spacing >= 0.0) {
-                return Err("Enter a distance between parts of 0 mm or more.".into());
+                return Err(text!("Enter a distance between parts of 0 mm or more."));
             }
             if !(wall.is_finite() && wall >= 0.0) {
-                return Err("Enter a distance to the platform's sides of 0 mm or more.".into());
+                return Err(text!(
+                    "Enter a distance to the platform's sides of 0 mm or more."
+                ));
             }
             let fit = |avail: f64, extent: f64| -> u64 {
                 let step = extent + spacing;
@@ -153,12 +161,12 @@ pub fn duplicate(
             let ny = fit(platform[1] - 2.0 * wall, s[1]);
             let nz = if *stack { fit(platform[2], s[2]) } else { 1 };
             if nx == 0 || ny == 0 || nz == 0 {
-                return Err(format!(
-                    "The selection ({} × {} × {} mm) does not fit on the platform with {} mm to its sides.",
-                    mm(s[0]),
-                    mm(s[1]),
-                    mm(s[2]),
-                    mm(wall)
+                return Err(text!(
+                    "The selection ({x} × {y} × {z} mm) does not fit on the platform with {wall} mm to its sides.",
+                    x = mm(s[0]),
+                    y = mm(s[1]),
+                    z = mm(s[2]),
+                    wall = mm(wall)
                 ));
             }
             let blocked = |cell: &Aabb| {
@@ -190,10 +198,9 @@ pub fn duplicate(
                 }
             }
             let Some(first) = places.first().copied() else {
-                return Err(
+                return Err(text!(
                     "Other parts take up every place on the platform the selection would fit in."
-                        .into(),
-                );
+                ));
             };
             let group_move = [
                 first[0] - group[0][0],

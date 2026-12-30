@@ -6,6 +6,7 @@
 //! Head and nut sizes follow ISO 4762 (hexagon socket head), ISO 4017 (hexagon head), ISO 1207
 //! (slotted cheese head, extended past M10 in proportion) and ISO 4032 (nuts).
 
+use crate::texts::Text;
 use std::f64::consts::TAU;
 
 use super::Polygon;
@@ -247,7 +248,7 @@ pub(crate) fn screw(
 
 /// A hexagon nut for `size` with its thread `clearance` mm wider than the screw's all round, the
 /// standard height, bottom at z = 0.
-pub(crate) fn nut(size: &Metric, clearance: f64, asked_per_turn: usize) -> Result<Mesh, String> {
+pub(crate) fn nut(size: &Metric, clearance: f64, asked_per_turn: usize) -> Result<Mesh, Text> {
     let n = per_turn(asked_per_turn);
     let (d, p) = (size.d, size.pitch);
     let h = size.nut_height;

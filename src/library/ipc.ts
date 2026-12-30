@@ -1,7 +1,7 @@
 // Typed wrappers for the Part library's Rust commands (src-tauri/src/commands.rs library_catalog, library_build,
 // library_pick_image). Rust builds every mesh; the window sends the values typed into the form, the selected parts
 // for the items made from them, and a picked picture as grey levels, which the WebView decodes.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../rust";
 import { listen } from "@tauri-apps/api/event";
 import { decodeBundle, encodeBundle, type OutMesh } from "../io/bundle";
 import { partMeshes, type AnalyzedMesh, type MeshStats, type PartMesh } from "../io/ipc";

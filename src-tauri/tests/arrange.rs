@@ -41,7 +41,7 @@ fn request(job: u64, action: &str, settings: Value, parts: &[Part]) -> Bundle {
     decode(&encode(&meta, &out)).unwrap()
 }
 
-fn run(bundle: Bundle, jobs: &RepairJobs) -> Result<Map<String, Value>, String> {
+fn run(bundle: Bundle, jobs: &RepairJobs) -> Result<Map<String, Value>, tricky3d_lib::texts::Text> {
     jobs::arrange(bundle, jobs, &mut |_| {}).map(|bytes| decode(&bytes).unwrap().meta)
 }
 
@@ -135,7 +135,7 @@ fn a_cancel_before_or_during_a_run_answers_cancelled() {
         request(5, "orient", json!({"goal": "least-support"}), &parts),
         &jobs,
     );
-    assert_eq!(early, Err(CANCELLED.to_string()));
+    assert_eq!(early, Err(CANCELLED.into()));
     for at in [0.0, 0.3, 0.9] {
         let jobs = RepairJobs::default();
         let sent = Cell::new(false);
@@ -149,7 +149,7 @@ fn a_cancel_before_or_during_a_run_answers_cancelled() {
                 }
             },
         );
-        assert_eq!(answer, Err(CANCELLED.to_string()), "cancelled at {at}");
+        assert_eq!(answer, Err(CANCELLED.into()), "cancelled at {at}");
         assert!(jobs.is_idle());
     }
     // Run to the end, the same request lays the torus on its side's flat ring: 16 mm tall.
@@ -266,7 +266,7 @@ fn pack_and_check(
     parts: &[(String, Mesh, Matrix)],
     settings: &Value,
     platform: f64,
-) -> Result<Packed, String> {
+) -> Result<Packed, tricky3d_lib::texts::Text> {
     let list: Vec<Part> = parts.iter().map(|(_, m, x)| (m, *x, true)).collect();
     let mut bundle = request(1, "pack", json!({"pack": settings}), &list);
     bundle
@@ -404,11 +404,7 @@ fn a_pack_cancelled_at_any_point_changes_nothing() {
                     }
                 },
             );
-            assert_eq!(
-                answer,
-                Err(CANCELLED.to_string()),
-                "{name} cancelled at {at}"
-            );
+            assert_eq!(answer, Err(CANCELLED.into()), "{name} cancelled at {at}");
             assert!(jobs.is_idle());
         }
     }

@@ -1,6 +1,8 @@
 //! Wavefront OBJ through tobj: polygons are triangulated, points and lines ignored. Of the
 //! material libraries (.mtl) in the file's own folder, the colours (Kd) and pictures (map_Kd) are read.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -14,7 +16,7 @@ use crate::progress::{Progress, Stage};
 
 /// One object per `o` or `g` of the file, or all of them in one welded mesh with `merge`. Without the file's folder its
 /// materials are left out.
-pub fn read(bytes: &[u8], merge: bool, progress: &mut Progress) -> Result<Loaded, String> {
+pub fn read(bytes: &[u8], merge: bool, progress: &mut Progress) -> Result<Loaded, Text> {
     read_beside(bytes, merge, None, progress)
 }
 
@@ -25,7 +27,7 @@ pub fn read_beside(
     merge: bool,
     folder: Option<&Path>,
     progress: &mut Progress,
-) -> Result<Loaded, String> {
+) -> Result<Loaded, Text> {
     // tobj reads line by line and gives up on bytes that are not UTF-8, which old exporters
     // write in comments and names; replace them instead of failing.
     let text: Cow<str> = String::from_utf8_lossy(bytes);
@@ -40,11 +42,12 @@ pub fn read_beside(
         ) => load(&tidy(&text), folder, progress),
         loaded => loaded,
     }
-    .map_err(|e| format!("its OBJ data is not valid ({e})"))?;
+    .map_err(|e| text!("its OBJ data is not valid ({e})", e = e))?;
     let mut warnings = Vec::new();
     for name in &materials.missing {
-        warnings.push(format!(
-            "The colours in \"{name}\" could not be read, so the part came in without them."
+        warnings.push(text!(
+            "The colours in \"{name}\" could not be read, so the part came in without them.",
+            name = name
         ));
     }
 
@@ -87,7 +90,9 @@ pub fn read_beside(
     })
 }
 
-const NO_LIBRARY: &str = "The file names materials but no .mtl file with their colours, so the part came in without them.";
+const NO_LIBRARY: &str = msg!(
+    "The file names materials but no .mtl file with their colours, so the part came in without them."
+);
 
 /// Whether the file gives its faces materials (`usemtl`) and never says where they are (`mtllib`).
 fn names_materials_only(text: &str) -> bool {
@@ -222,7 +227,7 @@ impl Raw {
         self.colors.iter().all(Option::is_none)
     }
 
-    fn object(self, materials: &Materials) -> Result<Object, String> {
+    fn object(self, materials: &Materials) -> Result<Object, Text> {
         let (color, colors) = if self.is_plain() {
             (None, None)
         } else {

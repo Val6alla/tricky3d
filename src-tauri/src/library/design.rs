@@ -1,6 +1,8 @@
 //! Part library › Design: grids, pictures as reliefs, QR codes, screws and nuts, gears, vases,
 //! picture sweeps, bracelets, bricks and base plates.
 
+use crate::msg;
+use crate::texts::Text;
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::{PI, TAU};
 use std::hash::Hash;
@@ -31,7 +33,7 @@ fn sizes() -> Vec<(&'static str, &'static str)> {
 }
 
 fn metric_choice() -> Param {
-    let mut p = choice("thread", "Metric thread", "M6", &[]);
+    let mut p = choice("thread", msg!("Metric thread"), "M6", &[]);
     if let Kind::Choice { options, .. } = &mut p.kind {
         *options = sizes()
             .into_iter()
@@ -42,18 +44,20 @@ fn metric_choice() -> Param {
             })
             .collect();
     }
-    p.help("The thread size; the head and nut sizes follow the ISO standards for it.")
+    p.help(msg!(
+        "The thread size; the head and nut sizes follow the ISO standards for it."
+    ))
 }
 
 pub(super) fn catalog() -> Vec<Item> {
     let mut qr_kind = choice(
         "code",
-        "Code type",
+        msg!("Code type"),
         "qr",
         &[
-            ("qr", "QR code"),
-            ("datamatrix", "Data Matrix"),
-            ("aztec", "Aztec code"),
+            ("qr", msg!("QR code")),
+            ("datamatrix", msg!("Data Matrix")),
+            ("aztec", msg!("Aztec code")),
         ],
     );
     if let Kind::Choice { options, .. } = &mut qr_kind.kind {
@@ -64,329 +68,373 @@ pub(super) fn catalog() -> Vec<Item> {
     vec![
         design(
             "rect_grid",
-            "Rectangle grid",
-            "A flat plate with a grid of rectangular holes.",
+            msg!("Rectangle grid"),
+            msg!("A flat plate with a grid of rectangular holes."),
             vec![
-                mm("length", "Length (X)", 60.0),
-                mm("width", "Width (Y)", 40.0),
-                mm("height", "Height (Z)", 3.0),
-                count("holes_x", "Holes in X", 6.0, 1.0, 200.0),
-                count("holes_y", "Holes in Y", 4.0, 1.0, 200.0),
-                mm("wall", "Wall thickness", 2.0)
-                    .help("The width of the bars between the holes and of the frame."),
+                mm("length", msg!("Length (X)"), 60.0),
+                mm("width", msg!("Width (Y)"), 40.0),
+                mm("height", msg!("Height (Z)"), 3.0),
+                count("holes_x", msg!("Holes in X"), 6.0, 1.0, 200.0),
+                count("holes_y", msg!("Holes in Y"), 4.0, 1.0, 200.0),
+                mm("wall", msg!("Wall thickness"), 2.0).help(msg!(
+                    "The width of the bars between the holes and of the frame."
+                )),
             ],
         ),
         design(
             "hex_grid",
-            "Hexagonal grid",
-            "A honeycomb plate of hexagonal holes.",
+            msg!("Hexagonal grid"),
+            msg!("A honeycomb plate of hexagonal holes."),
             vec![
-                mm("hole", "Hole width", 8.0).help("Corner to corner across each hexagonal hole."),
-                mm("wall", "Wall thickness", 1.5),
-                count("holes_x", "Holes in X", 6.0, 1.0, 100.0),
-                count("holes_y", "Holes in Y", 5.0, 1.0, 100.0),
-                mm("height", "Height (Z)", 3.0),
+                mm("hole", msg!("Hole width"), 8.0)
+                    .help(msg!("Corner to corner across each hexagonal hole.")),
+                mm("wall", msg!("Wall thickness"), 1.5),
+                count("holes_x", msg!("Holes in X"), 6.0, 1.0, 100.0),
+                count("holes_y", msg!("Holes in Y"), 5.0, 1.0, 100.0),
+                mm("height", msg!("Height (Z)"), 3.0),
             ],
         ),
         design(
             "hex_cylinder",
-            "Cylinder with hexagon grid",
-            "A tube whose wall is a honeycomb of hexagonal holes.",
+            msg!("Cylinder with hexagon grid"),
+            msg!("A tube whose wall is a honeycomb of hexagonal holes."),
             vec![
-                mm("radius", "Radius", 15.0),
-                mm("height", "Height (Z)", 40.0),
-                mm("wall", "Wall thickness", 2.0),
-                count("around", "Holes around", 12.0, 6.0, 200.0),
-                mm("bars", "Thickness of bars", 1.5)
-                    .help("The width of the bars between two holes."),
+                mm("radius", msg!("Radius"), 15.0),
+                mm("height", msg!("Height (Z)"), 40.0),
+                mm("wall", msg!("Wall thickness"), 2.0),
+                count("around", msg!("Holes around"), 12.0, 6.0, 200.0),
+                mm("bars", msg!("Thickness of bars"), 1.5)
+                    .help(msg!("The width of the bars between two holes.")),
             ],
         ),
         design(
             "square_grid",
-            "Square grid",
-            "A flat mesh of square holes.",
+            msg!("Square grid"),
+            msg!("A flat mesh of square holes."),
             vec![
-                mm("cell", "Cell size", 5.0).help("The side of each square hole."),
-                mm("wall", "Wall thickness", 1.0),
-                count("holes_x", "Holes in X", 8.0, 1.0, 300.0),
-                count("holes_y", "Holes in Y", 8.0, 1.0, 300.0),
-                mm("height", "Height (Z)", 2.0),
+                mm("cell", msg!("Cell size"), 5.0).help(msg!("The side of each square hole.")),
+                mm("wall", msg!("Wall thickness"), 1.0),
+                count("holes_x", msg!("Holes in X"), 8.0, 1.0, 300.0),
+                count("holes_y", msg!("Holes in Y"), 8.0, 1.0, 300.0),
+                mm("height", msg!("Height (Z)"), 2.0),
             ],
         ),
         design(
             "bitmap",
-            "Bitmap",
-            "A picture as a relief in steps of grey: raised from a plate, or cut into a block.",
+            msg!("Bitmap"),
+            msg!(
+                "A picture as a relief in steps of grey: raised from a plate, or cut into a block."
+            ),
             vec![
-                image("image", "Image"),
-                mm("width", "Width (X)", 60.0),
-                toggle("keep_aspect", "Keep aspect ratio", true),
-                mm("depth", "Depth (Y)", 40.0).when("!keep_aspect"),
+                image("image", msg!("Image")),
+                mm("width", msg!("Width (X)"), 60.0),
+                toggle("keep_aspect", msg!("Keep aspect ratio"), true),
+                mm("depth", msg!("Depth (Y)"), 40.0).when("!keep_aspect"),
                 choice(
                     "relief",
-                    "Relief",
+                    msg!("Relief"),
                     "raised",
-                    &[("raised", "Raised"), ("cut", "Cut in")],
+                    &[("raised", msg!("Raised")), ("cut", msg!("Cut in"))],
                 ),
-                mm("base", "Base thickness", 2.0),
-                mm("relief_height", "Relief height", 2.0),
-                count("levels", "Levels of grey", 2.0, 2.0, 250.0)
-                    .help("How many heights the greys are sorted into."),
-                toggle("invert", "Invert colours", false)
-                    .help("By default dark parts stand highest (or are cut deepest)."),
-                count("detail", "Level of detail", 200.0, 16.0, 1000.0)
-                    .help("Samples along the longer side."),
+                mm("base", msg!("Base thickness"), 2.0),
+                mm("relief_height", msg!("Relief height"), 2.0),
+                count("levels", msg!("Levels of grey"), 2.0, 2.0, 250.0)
+                    .help(msg!("How many heights the greys are sorted into.")),
+                toggle("invert", msg!("Invert colours"), false).help(msg!(
+                    "By default dark parts stand highest (or are cut deepest)."
+                )),
+                count("detail", msg!("Level of detail"), 200.0, 16.0, 1000.0)
+                    .help(msg!("Samples along the longer side.")),
             ],
         ),
         design(
             "heightmap",
-            "Heightmap",
-            "A picture as a smooth height field: the darker, the higher.",
+            msg!("Heightmap"),
+            msg!("A picture as a smooth height field: the darker, the higher."),
             vec![
-                image("image", "Image"),
-                mm("width", "Width (X)", 60.0),
-                toggle("keep_aspect", "Keep aspect ratio", true),
-                mm("depth", "Depth (Y)", 40.0).when("!keep_aspect"),
-                mm("base", "Base thickness", 1.0),
-                mm("height", "Height (Z)", 8.0).help("Height of the darkest point above the base."),
-                toggle("invert", "Invert colours", false),
-                count("detail", "Level of detail", 150.0, 8.0, 1000.0)
-                    .help("Samples along the longer side."),
+                image("image", msg!("Image")),
+                mm("width", msg!("Width (X)"), 60.0),
+                toggle("keep_aspect", msg!("Keep aspect ratio"), true),
+                mm("depth", msg!("Depth (Y)"), 40.0).when("!keep_aspect"),
+                mm("base", msg!("Base thickness"), 1.0),
+                mm("height", msg!("Height (Z)"), 8.0)
+                    .help(msg!("Height of the darkest point above the base.")),
+                toggle("invert", msg!("Invert colours"), false),
+                count("detail", msg!("Level of detail"), 150.0, 8.0, 1000.0)
+                    .help(msg!("Samples along the longer side.")),
             ],
         ),
         design(
             "qr_code",
-            "QR Code",
-            "A QR code standing on a plate.",
+            msg!("QR Code"),
+            msg!("A QR code standing on a plate."),
             vec![
                 qr_kind,
-                text("data", "Text", "https://example.com", 1000)
-                    .help("What the code says, up to 1000 characters."),
-                mm("size", "Size", 40.0)
-                    .help("The edge length of the square plate, quiet zone included."),
-                mm("base", "Plate thickness", 2.0),
-                mm("module_height", "Raised by", 1.0),
+                text("data", msg!("Text"), "https://example.com", 1000)
+                    .help(msg!("What the code says, up to 1000 characters.")),
+                mm("size", msg!("Size"), 40.0).help(msg!(
+                    "The edge length of the square plate, quiet zone included."
+                )),
+                mm("base", msg!("Plate thickness"), 2.0),
+                mm("module_height", msg!("Raised by"), 1.0),
                 choice(
                     "ecc",
-                    "Error correction",
+                    msg!("Error correction"),
                     "medium",
                     &[
-                        ("low", "Low (7 %)"),
-                        ("medium", "Medium (15 %)"),
-                        ("quartile", "Quartile (25 %)"),
-                        ("high", "High (30 %)"),
+                        ("low", msg!("Low (7 %)")),
+                        ("medium", msg!("Medium (15 %)")),
+                        ("quartile", msg!("Quartile (25 %)")),
+                        ("high", msg!("High (30 %)")),
                     ],
                 ),
-                count("quiet", "Quiet zone (modules)", 2.0, 0.0, 10.0),
+                count("quiet", msg!("Quiet zone (modules)"), 2.0, 0.0, 10.0),
             ],
         ),
         design(
             "screw",
-            "Screw",
-            "A metric screw with an ISO thread and a choice of heads.",
+            msg!("Screw"),
+            msg!("A metric screw with an ISO thread and a choice of heads."),
             vec![
                 metric_choice(),
-                mm("length", "Thread length", 16.0).help("The threaded length, without the head."),
+                mm("length", msg!("Thread length"), 16.0)
+                    .help(msg!("The threaded length, without the head.")),
                 choice(
                     "head",
-                    "Kind of head",
+                    msg!("Kind of head"),
                     "socket",
                     &[
-                        ("socket", "Hexagon socket"),
-                        ("hexagon", "Hexagon head"),
-                        ("slotted", "Slotted"),
+                        ("socket", msg!("Hexagon socket")),
+                        ("hexagon", msg!("Hexagon head")),
+                        ("slotted", msg!("Slotted")),
                     ],
                 ),
-                count("resolution", "Points per turn", 48.0, 24.0, 240.0),
+                count("resolution", msg!("Points per turn"), 48.0, 24.0, 240.0),
             ],
         ),
         design(
             "nut",
-            "Nut",
-            "A hexagon nut for the metric screw of the same size.",
+            msg!("Nut"),
+            msg!("A hexagon nut for the metric screw of the same size."),
             vec![
                 metric_choice(),
-                num("clearance", "Clearance to screw", "mm", 0.2, 0.0, 2.0)
-                    .help("How much wider than the screw's thread the nut's is, all round."),
-                count("resolution", "Points per turn", 48.0, 24.0, 240.0),
+                num("clearance", msg!("Clearance to screw"), "mm", 0.2, 0.0, 2.0).help(msg!(
+                    "How much wider than the screw's thread the nut's is, all round."
+                )),
+                count("resolution", msg!("Points per turn"), 48.0, 24.0, 240.0),
             ],
         ),
         design(
             "gear",
-            "Gear wheel",
-            "A spur gear with involute teeth.",
+            msg!("Gear wheel"),
+            msg!("A spur gear with involute teeth."),
             vec![
-                count("teeth", "Number of teeth", 20.0, 6.0, 400.0),
-                num("module", "Module", "mm", 2.0, 0.2, 50.0)
-                    .help("Pitch diameter ÷ teeth; gears that mesh share it."),
-                mm("thickness", "Thickness", 8.0),
-                num("bore", "Bore diameter", "mm", 5.0, 0.0, 1000.0),
-                num("pressure", "Pressure angle", "°", 20.0, 14.5, 30.0),
-                num("backlash", "Backlash", "mm", 0.1, 0.0, 2.0),
+                count("teeth", msg!("Number of teeth"), 20.0, 6.0, 400.0),
+                num("module", msg!("Module"), "mm", 2.0, 0.2, 50.0)
+                    .help(msg!("Pitch diameter ÷ teeth; gears that mesh share it.")),
+                mm("thickness", msg!("Thickness"), 8.0),
+                num("bore", msg!("Bore diameter"), "mm", 5.0, 0.0, 1000.0),
+                num("pressure", msg!("Pressure angle"), "°", 20.0, 14.5, 30.0),
+                num("backlash", msg!("Backlash"), "mm", 0.1, 0.0, 2.0),
             ],
         ),
         design(
             "light_gear",
-            "Light gear wheel",
-            "A spur gear with round holes between hub and rim to save material.",
+            msg!("Light gear wheel"),
+            msg!("A spur gear with round holes between hub and rim to save material."),
             vec![
-                count("teeth", "Number of teeth", 40.0, 12.0, 400.0),
-                num("module", "Module", "mm", 2.0, 0.2, 50.0)
-                    .help("Pitch diameter ÷ teeth; gears that mesh share it."),
-                mm("thickness", "Thickness", 6.0),
-                num("bore", "Bore diameter", "mm", 8.0, 0.0, 1000.0),
-                count("holes", "Lightening holes", 6.0, 2.0, 24.0),
-                num("pressure", "Pressure angle", "°", 20.0, 14.5, 30.0),
-                num("backlash", "Backlash", "mm", 0.1, 0.0, 2.0),
+                count("teeth", msg!("Number of teeth"), 40.0, 12.0, 400.0),
+                num("module", msg!("Module"), "mm", 2.0, 0.2, 50.0)
+                    .help(msg!("Pitch diameter ÷ teeth; gears that mesh share it.")),
+                mm("thickness", msg!("Thickness"), 6.0),
+                num("bore", msg!("Bore diameter"), "mm", 8.0, 0.0, 1000.0),
+                count("holes", msg!("Lightening holes"), 6.0, 2.0, 24.0),
+                num("pressure", msg!("Pressure angle"), "°", 20.0, 14.5, 30.0),
+                num("backlash", msg!("Backlash"), "mm", 0.1, 0.0, 2.0),
             ],
         ),
         design(
             "vase",
-            "Vase",
-            "A vase turned from a profile, optionally twisted, with handles.",
+            msg!("Vase"),
+            msg!("A vase turned from a profile, optionally twisted, with handles."),
             vec![
                 choice(
                     "profile",
-                    "Profile",
+                    msg!("Profile"),
                     "classic",
                     &[
-                        ("classic", "Classic"),
-                        ("bulb", "Bulb"),
-                        ("tulip", "Tulip"),
-                        ("cylinder", "Straight"),
+                        ("classic", msg!("Classic")),
+                        ("bulb", msg!("Bulb")),
+                        ("tulip", msg!("Tulip")),
+                        ("cylinder", msg!("Straight")),
                     ],
                 ),
-                mm("height", "Height (Z)", 80.0),
-                mm("width", "Widest diameter", 60.0),
-                mm("wall", "Wall thickness", 2.0),
-                count("lobes", "Ribs", 8.0, 0.0, 32.0)
-                    .help("Ribs round the vase; 0 keeps it round."),
-                num("turns", "Turns", "", 0.25, -4.0, 4.0)
-                    .help("How far the ribs twist from bottom to top."),
-                count("handles", "Handles", 2.0, 0.0, 4.0),
-                count("segments", "Segments", 96.0, 24.0, 720.0),
+                mm("height", msg!("Height (Z)"), 80.0),
+                mm("width", msg!("Widest diameter"), 60.0),
+                mm("wall", msg!("Wall thickness"), 2.0),
+                count("lobes", msg!("Ribs"), 8.0, 0.0, 32.0)
+                    .help(msg!("Ribs round the vase; 0 keeps it round.")),
+                num("turns", msg!("Turns"), "", 0.25, -4.0, 4.0)
+                    .help(msg!("How far the ribs twist from bottom to top.")),
+                count("handles", msg!("Handles"), 2.0, 0.0, 4.0),
+                count("segments", msg!("Segments"), 96.0, 24.0, 720.0),
             ],
         ),
         design(
             "picture_sweep",
-            "Picture sweep",
-            "The outline of a picture swept along a path, turning as it goes.",
+            msg!("Picture sweep"),
+            msg!("The outline of a picture swept along a path, turning as it goes."),
             vec![
-                image("image", "Image"),
-                mm("size", "Picture size", 30.0).help("The longer side of the picture's outline."),
+                image("image", msg!("Image")),
+                mm("size", msg!("Picture size"), 30.0)
+                    .help(msg!("The longer side of the picture's outline.")),
                 choice(
                     "path",
-                    "Path",
+                    msg!("Path"),
                     "straight",
-                    &[("straight", "Straight up"), ("arc", "Quarter circle")],
+                    &[
+                        ("straight", msg!("Straight up")),
+                        ("arc", msg!("Quarter circle")),
+                    ],
                 ),
-                mm("length", "Path length", 40.0),
-                num("spin", "Spin", "°", 90.0, -1440.0, 1440.0)
-                    .help("How far the outline turns from start to end."),
-                count("steps", "Steps", 40.0, 1.0, 1000.0),
-                toggle("invert", "Invert colours", false)
-                    .help("By default the dark parts make the outline."),
+                mm("length", msg!("Path length"), 40.0),
+                num("spin", msg!("Spin"), "°", 90.0, -1440.0, 1440.0)
+                    .help(msg!("How far the outline turns from start to end.")),
+                count("steps", msg!("Steps"), 40.0, 1.0, 1000.0),
+                toggle("invert", msg!("Invert colours"), false)
+                    .help(msg!("By default the dark parts make the outline.")),
             ],
         ),
         design(
             "bracelet",
-            "Bracelet",
-            "A bangle sized to the wrist.",
+            msg!("Bracelet"),
+            msg!("A bangle sized to the wrist."),
             vec![
                 choice(
                     "style",
-                    "Style",
+                    msg!("Style"),
                     "smooth",
                     &[
-                        ("smooth", "Smooth band"),
-                        ("wave", "Wave"),
-                        ("twisted", "Twisted"),
+                        ("smooth", msg!("Smooth band")),
+                        ("wave", msg!("Wave")),
+                        ("twisted", msg!("Twisted")),
                     ],
                 ),
-                mm("wrist", "Wrist circumference", 170.0),
+                mm("wrist", msg!("Wrist circumference"), 170.0),
                 choice(
                     "fit",
-                    "Fit",
+                    msg!("Fit"),
                     "balanced",
                     &[
-                        ("close", "Close"),
-                        ("balanced", "Balanced"),
-                        ("loose", "Loose"),
+                        ("close", msg!("Close", "Fit")),
+                        ("balanced", msg!("Balanced")),
+                        ("loose", msg!("Loose")),
                     ],
                 ),
-                mm("band_width", "Band width", 12.0),
-                mm("thickness", "Thickness", 3.0),
-                count("around", "Horizontal mesh density", 180.0, 24.0, 2000.0),
-                count("across", "Vertical mesh density", 16.0, 6.0, 200.0),
+                mm("band_width", msg!("Band width"), 12.0),
+                mm("thickness", msg!("Thickness"), 3.0),
+                count(
+                    "around",
+                    msg!("Horizontal mesh density"),
+                    180.0,
+                    24.0,
+                    2000.0,
+                ),
+                count("across", msg!("Vertical mesh density"), 16.0, 6.0, 200.0),
             ],
         ),
         design(
             "brick",
-            "Brick",
-            "A stud-style building brick, its size counted in studs.",
+            msg!("Brick"),
+            msg!("A stud-style building brick, its size counted in studs."),
             vec![
-                count("studs_x", "Length in studs", 4.0, 1.0, 48.0),
-                count("studs_y", "Width in studs", 2.0, 1.0, 48.0),
+                count("studs_x", msg!("Length in studs"), 4.0, 1.0, 48.0),
+                count("studs_y", msg!("Width in studs"), 2.0, 1.0, 48.0),
                 choice(
                     "kind",
-                    "Height",
+                    msg!("Height"),
                     "brick",
-                    &[("brick", "Brick (9.6 mm)"), ("plate", "Plate (3.2 mm)")],
+                    &[
+                        ("brick", msg!("Brick (9.6 mm)")),
+                        ("plate", msg!("Plate (3.2 mm)")),
+                    ],
                 ),
-                toggle("hollow", "Hollow underside", true),
+                toggle("hollow", msg!("Hollow underside"), true),
             ],
         ),
         design(
             "mesh_on_spline",
-            "Mesh on spline",
-            "A mesh bent along a curve.",
+            msg!("Mesh on spline"),
+            msg!("A mesh bent along a curve."),
             Vec::new(),
         )
-        .soon("its behaviour is not documented well enough to build it."),
+        .soon(msg!(
+            "its behaviour is not documented well enough to build it."
+        )),
         design(
             "base_plate",
-            "Base plate",
-            "A plate under the selected part, shaped like its shadow.",
+            msg!("Base plate"),
+            msg!("A plate under the selected part, shaped like its shadow."),
             vec![
                 choice(
                     "type",
-                    "Baseplate type",
+                    msg!("Baseplate type"),
                     "solid",
                     &[
-                        ("solid", "Solid"),
-                        ("hexagon", "Hexagonal cells"),
-                        ("square", "Square cells"),
+                        ("solid", msg!("Solid")),
+                        ("hexagon", msg!("Hexagonal cells")),
+                        ("square", msg!("Square cells")),
                     ],
                 ),
-                mm("thickness", "Baseplate height", 2.0)
-                    .help("The plate's thickness; it ends where the part's lowest point is."),
-                mm("cell", "Cell size", 5.0).help("The width of each hole in a structured plate."),
-                mm("wall", "Wall thickness", 1.2)
-                    .help("The walls between the holes, and the plate's rim."),
-                num("offset", "Offset of shadow", "mm", 2.0, 0.0, 1000.0)
-                    .help("A margin added round the shadow."),
-                toggle("outer_only", "Use only outer contours", false)
-                    .help("Fill in areas the shadow surrounds completely."),
-                toggle("invert", "Invert baseplate", false).help(
-                    "Make the plate round the shadow instead: its box, padded, without the shadow.",
-                ),
+                mm("thickness", msg!("Baseplate height"), 2.0).help(msg!(
+                    "The plate's thickness; it ends where the part's lowest point is."
+                )),
+                mm("cell", msg!("Cell size"), 5.0)
+                    .help(msg!("The width of each hole in a structured plate.")),
+                mm("wall", msg!("Wall thickness"), 1.2)
+                    .help(msg!("The walls between the holes, and the plate's rim.")),
+                num("offset", msg!("Offset of shadow"), "mm", 2.0, 0.0, 1000.0)
+                    .help(msg!("A margin added round the shadow.")),
+                toggle("outer_only", msg!("Use only outer contours"), false)
+                    .help(msg!("Fill in areas the shadow surrounds completely.")),
+                toggle("invert", msg!("Invert baseplate"), false).help(msg!(
+                    "Make the plate round the shadow instead: its box, padded, without the shadow."
+                )),
                 num(
                     "outer_offset",
-                    "Outer offset of inverted baseplate",
+                    msg!("Outer offset of inverted baseplate"),
                     "mm",
                     5.0,
                     0.0,
                     1000.0,
                 )
                 .when("invert"),
-                toggle("use_lower", "Use lower limit", false),
-                num("lower", "Lower limit", "mm", 0.0, -MAX_LIMIT, MAX_LIMIT)
-                    .help("Take the shadow only from the part above this height.")
-                    .when("use_lower"),
-                toggle("use_upper", "Use upper limit", false),
-                num("upper", "Upper limit", "mm", 10.0, -MAX_LIMIT, MAX_LIMIT)
-                    .help("Take the shadow only from the part below this height.")
-                    .when("use_upper"),
+                toggle("use_lower", msg!("Use lower limit"), false),
+                num(
+                    "lower",
+                    msg!("Lower limit"),
+                    "mm",
+                    0.0,
+                    -MAX_LIMIT,
+                    MAX_LIMIT,
+                )
+                .help(msg!(
+                    "Take the shadow only from the part above this height."
+                ))
+                .when("use_lower"),
+                toggle("use_upper", msg!("Use upper limit"), false),
+                num(
+                    "upper",
+                    msg!("Upper limit"),
+                    "mm",
+                    10.0,
+                    -MAX_LIMIT,
+                    MAX_LIMIT,
+                )
+                .help(msg!(
+                    "Take the shadow only from the part below this height."
+                ))
+                .when("use_upper"),
             ],
         )
         .made_from_parts(),
@@ -453,7 +501,7 @@ fn recentre(mesh: Mesh) -> RepairResult<Mesh> {
     recentre_plain(mesh).map_err(RepairError::Failed)
 }
 
-fn recentre_plain(mesh: Mesh) -> Result<Mesh, String> {
+fn recentre_plain(mesh: Mesh) -> Result<Mesh, Text> {
     let mut b = Builder::default();
     b.append(&mesh);
     b.finish()
@@ -515,7 +563,7 @@ fn cells(
     solid: impl Fn(usize, usize) -> bool,
     z0: f64,
     z1: f64,
-) -> Result<Mesh, String> {
+) -> Result<Mesh, Text> {
     let mut faces = Vec::new();
     for j in 0..ys.len() - 1 {
         for i in 0..xs.len() - 1 {
@@ -543,22 +591,21 @@ fn frame_lines(holes: usize, hole: f64, wall: f64) -> Vec<f64> {
     out
 }
 
-fn rect_grid(v: &Values) -> Result<Mesh, String> {
+fn rect_grid(v: &Values) -> Result<Mesh, Text> {
     let (l, w, h) = (v.get("length")?, v.get("width")?, v.get("height")?);
     let (nx, ny, wall) = (v.count("holes_x")?, v.count("holes_y")?, v.get("wall")?);
     let hx = (l - (nx + 1) as f64 * wall) / nx as f64;
     let hy = (w - (ny + 1) as f64 * wall) / ny as f64;
     if hx <= 0.0 || hy <= 0.0 {
-        return Err(
+        return Err(crate::text!(
             "The walls take up the whole plate; make it bigger, or the walls thinner or fewer."
-                .into(),
-        );
+        ));
     }
     let (xs, ys) = (frame_lines(nx, hx, wall), frame_lines(ny, hy, wall));
     cells(&xs, &ys, |i, j| i % 2 == 0 || j % 2 == 0, 0.0, h)
 }
 
-fn square_grid(v: &Values) -> Result<Mesh, String> {
+fn square_grid(v: &Values) -> Result<Mesh, Text> {
     let (cell, wall, h) = (v.get("cell")?, v.get("wall")?, v.get("height")?);
     let (nx, ny) = (v.count("holes_x")?, v.count("holes_y")?);
     let (xs, ys) = (frame_lines(nx, cell, wall), frame_lines(ny, cell, wall));
@@ -694,7 +741,7 @@ impl Honeycomb {
     }
 }
 
-fn hex_grid(v: &Values) -> Result<Mesh, String> {
+fn hex_grid(v: &Values) -> Result<Mesh, Text> {
     let (hole, wall, h) = (v.get("hole")?, v.get("wall")?, v.get("height")?);
     let (nx, ny) = (v.count("holes_x")?, v.count("holes_y")?);
     let hole_r = hole / 2.0;
@@ -717,25 +764,27 @@ fn hex_grid(v: &Values) -> Result<Mesh, String> {
     .finish()
 }
 
-fn hex_cylinder(v: &Values) -> Result<Mesh, String> {
+fn hex_cylinder(v: &Values) -> Result<Mesh, Text> {
     let (radius, height, wall) = (v.get("radius")?, v.get("height")?, v.get("wall")?);
     let (around, bars) = (v.count("around")?, v.get("bars")?);
     if wall >= radius {
-        return Err("The wall must be thinner than the radius.".into());
+        return Err(crate::text!("The wall must be thinner than the radius."));
     }
     let circumference = TAU * radius;
     let cell_r = circumference / (3f64.sqrt() * around as f64);
     let hole_r = cell_r - bars / 3f64.sqrt();
     if hole_r <= 0.0 {
-        return Err(
-            "The bars are too thick for that many holes; use fewer holes or thinner bars.".into(),
-        );
+        return Err(crate::text!(
+            "The bars are too thick for that many holes; use fewer holes or thinner bars."
+        ));
     }
     // Rows that fit with a solid band of at least one bar above and below.
     let band = bars.max(wall);
     let rows = ((height - 2.0 * band - 2.0 * cell_r) / (1.5 * cell_r)).floor();
     if rows < 0.0 {
-        return Err("The tube is too short for one row of holes; make it taller or use more holes round it.".into());
+        return Err(crate::text!(
+            "The tube is too short for one row of holes; make it taller or use more holes round it."
+        ));
     }
     let rows = rows as usize + 1;
     let lattice = 1.5 * cell_r * (rows - 1) as f64 + 2.0 * cell_r;
@@ -812,7 +861,7 @@ fn sample(p: &Picture, u: f64, v: f64) -> f64 {
 
 /// The size in X and Y a picture takes, and the sample grid over it (at most `detail` along the
 /// longer side).
-fn picture_grid(v: &Values, p: &Picture) -> Result<(Vec<f64>, Vec<f64>), String> {
+fn picture_grid(v: &Values, p: &Picture) -> Result<(Vec<f64>, Vec<f64>), Text> {
     let width = v.get("width")?;
     let depth = if v.toggle("keep_aspect")? {
         width * p.height as f64 / p.width as f64
@@ -840,7 +889,7 @@ fn darkness(p: &Picture, xs: &[f64], ys: &[f64], i: usize, j: usize, invert: boo
     if invert { g } else { 1.0 - g }
 }
 
-fn bitmap(v: &Values, picked: Option<&Picture>) -> Result<Mesh, String> {
+fn bitmap(v: &Values, picked: Option<&Picture>) -> Result<Mesh, Text> {
     let p = picture_or_sample(picked);
     let (xs, ys) = picture_grid(v, &p)?;
     let invert = v.toggle("invert")?;
@@ -897,7 +946,7 @@ fn bitmap(v: &Values, picked: Option<&Picture>) -> Result<Mesh, String> {
     recentre_plain(mesh)
 }
 
-fn heightmap(v: &Values, picked: Option<&Picture>) -> Result<Mesh, String> {
+fn heightmap(v: &Values, picked: Option<&Picture>) -> Result<Mesh, Text> {
     let p = picture_or_sample(picked);
     let (xs, ys) = picture_grid(v, &p)?;
     let invert = v.toggle("invert")?;
@@ -906,11 +955,11 @@ fn heightmap(v: &Values, picked: Option<&Picture>) -> Result<Mesh, String> {
     heightfield(&xs, &ys, top, |_, _| 0.0).finish()
 }
 
-fn qr_code(v: &Values) -> Result<Mesh, String> {
+fn qr_code(v: &Values) -> Result<Mesh, Text> {
     v.choice("code")?;
     let data = v.text("data")?;
     if data.is_empty() {
-        return Err("Type the text the code should hold.".into());
+        return Err(crate::text!("Type the text the code should hold."));
     }
     let ecl = match v.choice("ecc")? {
         "low" => super::Ecc::Low,
@@ -952,7 +1001,7 @@ fn qr_code(v: &Values) -> Result<Mesh, String> {
     recentre_plain(mesh)
 }
 
-fn gear(v: &Values, holes: usize) -> Result<Mesh, String> {
+fn gear(v: &Values, holes: usize) -> Result<Mesh, Text> {
     let g = Gear {
         module: v.get("module")?,
         teeth: v.count("teeth")?,
@@ -963,7 +1012,7 @@ fn gear(v: &Values, holes: usize) -> Result<Mesh, String> {
     gear_mesh(&g, v.get("thickness")?, v.get("bore")?, holes)
 }
 
-fn light_gear(v: &Values) -> Result<Mesh, String> {
+fn light_gear(v: &Values) -> Result<Mesh, Text> {
     gear(v, v.count("holes")?)
 }
 
@@ -1037,9 +1086,9 @@ fn vase(v: &Values, control: &mut Control) -> RepairResult<Mesh> {
         * half
         * (1.0 - rib);
     if wall >= narrowest * 0.8 {
-        return Err(failed(
-            "The wall is too thick for the vase's narrowest part.".into(),
-        ));
+        return Err(failed(crate::text!(
+            "The wall is too thick for the vase's narrowest part."
+        )));
     }
     let floor = (1.5 * wall).min(height / 4.0);
     let rows = 120;
@@ -1115,7 +1164,7 @@ fn vase(v: &Values, control: &mut Control) -> RepairResult<Mesh> {
 
 /// A round tube of `radius` along `path` (a closed loop when `closed`, else capped flat at both
 /// ends), `around` points round, with frames that turn as little as possible along the path.
-pub(crate) fn tube(path: &[P], radius: f64, around: usize, closed: bool) -> Result<Mesh, String> {
+pub(crate) fn tube(path: &[P], radius: f64, around: usize, closed: bool) -> Result<Mesh, Text> {
     let rings = sweep_rings(path, closed, |k: usize| {
         (0..around)
             .map(|i| {
@@ -1344,7 +1393,7 @@ pub(crate) fn polygons_of(loops: Vec<Vec<P2>>) -> Vec<Polygon> {
     polys.into_iter().map(|(o, h)| Polygon::new(o, h)).collect()
 }
 
-fn picture_sweep(v: &Values, picked: Option<&Picture>) -> Result<Mesh, String> {
+fn picture_sweep(v: &Values, picked: Option<&Picture>) -> Result<Mesh, Text> {
     let p = picture_or_sample(picked);
     let invert = v.toggle("invert")?;
     let size = v.get("size")?;
@@ -1373,7 +1422,9 @@ fn picture_sweep(v: &Values, picked: Option<&Picture>) -> Result<Mesh, String> {
     }
     let polys = polygons_of(outlines(&dark, nx, ny));
     if polys.is_empty() {
-        return Err("The picture has nothing dark to sweep; try Invert colours.".into());
+        return Err(crate::text!(
+            "The picture has nothing dark to sweep; try Invert colours."
+        ));
     }
     // Scaled so the longer side of the outlines' box is `size`, centred on the origin.
     let pts: Vec<P2> = polys
@@ -1405,9 +1456,9 @@ fn picture_sweep(v: &Values, picked: Option<&Picture>) -> Result<Mesh, String> {
     // A quarter circle whose length is the path length; it must bend wider than the outline.
     let bend = length / (PI / 2.0);
     if arc && bend <= reach * 1.05 {
-        return Err(format!(
-            "The quarter circle is too tight for the picture; make the path longer than {:.1} mm.",
-            reach * 1.05 * PI / 2.0
+        return Err(crate::text!(
+            "The quarter circle is too tight for the picture; make the path longer than {length} mm.",
+            length = format!("{:.1}", reach * 1.05 * PI / 2.0)
         ));
     }
     let place = |q: P2, k: usize| -> P {
@@ -1456,7 +1507,7 @@ fn picture_sweep(v: &Values, picked: Option<&Picture>) -> Result<Mesh, String> {
 // ---------------------------------------------------------------------------------------------
 // Bracelet and brick
 
-fn bracelet(v: &Values) -> Result<Mesh, String> {
+fn bracelet(v: &Values) -> Result<Mesh, Text> {
     let style = v.choice("style")?;
     let wrist = v.get("wrist")?;
     let fit = match v.choice("fit")? {
@@ -1468,7 +1519,7 @@ fn bracelet(v: &Values) -> Result<Mesh, String> {
     let (around, across) = (v.count("around")?, v.count("across")?);
     let r_in = wrist * fit / TAU;
     if thick >= r_in || width / 2.0 >= r_in {
-        return Err("The band is too big for that wrist.".into());
+        return Err(crate::text!("The band is too big for that wrist."));
     }
     // The band's cross-section: a rounded slot (thickness across, band width up), `across` points
     // round, anticlockwise in (radial, up).
@@ -1541,7 +1592,7 @@ fn brick(v: &Values, control: &mut Control) -> RepairResult<Mesh> {
             [x1 as f32, y1 as f32, z1 as f32],
         )
     };
-    let disc = |cx: f64, cy: f64, r: f64, hole: f64, z0: f64, z1: f64| -> Result<Mesh, String> {
+    let disc = |cx: f64, cy: f64, r: f64, hole: f64, z0: f64, z1: f64| -> Result<Mesh, Text> {
         let holes = if hole > 0.0 {
             vec![circle_2d([cx, cy], hole, 48, 0.0)]
         } else {
@@ -1714,7 +1765,7 @@ fn base_plate(v: &Values, sources: &Sources, control: &mut Control) -> RepairRes
         }
     }
     if !lo[0].is_finite() {
-        return Err(failed("The selected part has no triangles.".into()));
+        return Err(failed(crate::text!("The selected part has no triangles.")));
     }
     // Samples fine enough for the walls, but not more than about 4 million.
     let pad = offset + outer_offset + 2.0 * cell.max(wall) + 1.0;
@@ -1780,9 +1831,9 @@ fn base_plate(v: &Values, sources: &Sources, control: &mut Control) -> RepairRes
         }
     }
     if !shadow.iter().any(|&s| s) {
-        return Err(failed(
-            "The part casts no shadow between the limits.".into(),
-        ));
+        return Err(failed(crate::text!(
+            "The part casts no shadow between the limits."
+        )));
     }
     if outer_only {
         shadow = fill_enclosed(&shadow, nx, ny);

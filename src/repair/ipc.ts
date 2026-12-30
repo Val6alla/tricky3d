@@ -2,7 +2,7 @@
 // travels as a bundle (src/io/bundle.ts) with its selection and highlights as extra arrays, never as JSON arrays;
 // catalogs, scripts and reports are JSON. Nothing about a repair session is kept in Rust: every run sends the mesh
 // and gets the result back.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../rust";
 import { listen } from "@tauri-apps/api/event";
 import { decodeBundle, encodeBundle, type ExtraBlob } from "../io/bundle";
 import type { MeshStats } from "../io/ipc";

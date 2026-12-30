@@ -49,6 +49,8 @@
 //!    softens detail thinner than a cell all over the part, so it is the user's choice (Modify,
 //!    Remesh).
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::cmp::Ordering;
 use std::sync::atomic::{AtomicBool, Ordering as Atomic};
 use std::time::{Duration, Instant};
@@ -82,7 +84,7 @@ const TOO_MANY_LEFT: usize = 1;
 
 /// Why a part was not wrapped: its own crossings, or the ones rounding a whole pass left, are too
 /// many to resolve exactly.
-const TOO_DENSE: &str = "it crosses itself too densely";
+const TOO_DENSE: &str = msg!("it crosses itself too densely");
 
 /// Closed shells with less volume than this × the bounding-box diagonal³ are flat: they go.
 const FLAT_SHELL: f64 = 1e-12;
@@ -147,7 +149,7 @@ pub(crate) fn wrap(
     timings: &mut Timings,
 ) -> RepairResult<Outcome> {
     let clock = Instant::now();
-    control.stage("Closing and orienting the shells");
+    control.stage(msg!("Closing and orienting the shells"));
     let prepared = prepare(mesh, &mut control.sub(0.0, 0.1))?;
     timings.prepare = clock.elapsed();
     // Holes the preparation could not close stay only where the part keeps its prepared surface:
@@ -156,7 +158,7 @@ pub(crate) fn wrap(
     let holes = warnings.len();
     let sheets = prepared.sheets.clone();
     let clock = Instant::now();
-    control.stage("Finding intersections");
+    control.stage(msg!("Finding intersections"));
     let pairs = tritri::intersecting_pairs(&prepared.mesh, &mut control.sub(0.1, 0.15))?;
     timings.pairs = clock.elapsed();
     // Far more crossings than faces, by the million, would take the arrangement more memory than
@@ -168,13 +170,13 @@ pub(crate) fn wrap(
     let shape = shape_check(&prepared.mesh);
     if pairs.is_empty() && shape.open == 0 && shape.misoriented == 0 {
         let clock = Instant::now();
-        control.stage("Removing inner shells");
+        control.stage(msg!("Removing inner shells"));
         let keep = inner_or_flat_shells(&prepared.mesh, &mut control.sub(0.15, 1.0))?;
         timings.cleanup = clock.elapsed();
         let out = match keep {
             None if !prepared.changed => Outcome {
                 warnings,
-                ..Outcome::unchanged(mesh, "Nothing to wrap.")
+                ..Outcome::unchanged(mesh, msg!("Nothing to wrap."))
             },
             None => finish(mesh, prepared.mesh, prepared.origin, warnings),
             Some(keep) => {
@@ -263,9 +265,9 @@ pub(crate) fn wrap(
         } else {
             if whole.is_none() {
                 failure.get_or_insert(if checked.open > 0 {
-                    "the result was not closed"
+                    msg!("the result was not closed")
                 } else {
-                    "the result was not consistently oriented"
+                    msg!("the result was not consistently oriented")
                 });
             }
             wrapped = whole;
@@ -301,7 +303,7 @@ pub(crate) fn wrap(
             Ok(noting(out, sheets))
         }
         (None, why) => {
-            let why = why.unwrap_or("no pass finished");
+            let why = why.unwrap_or(msg!("no pass finished"));
             let kept = match prepared.unbalanced {
                 Some(before) => *before,
                 None => prepared,
@@ -309,16 +311,13 @@ pub(crate) fn wrap(
             let mut warnings = holes_left(kept.open_holes);
             let holes = warnings.len();
             let sheets = kept.sheets.clone();
-            warnings.push(format!(
-                "Wrap part surface could not resolve the intersections ({why}), so the part keeps \
-                 them{crossing_at}."
-            ));
+            warnings.push(text!("Wrap part surface could not resolve the intersections ({why}), so the part keeps them{crossing_at}.", why = Text::from(why), crossing_at = crossing_at));
             let out = if kept.changed {
                 let shape = shape_check(&kept.mesh);
                 let message = if shape.open == 0 && shape.misoriented == 0 {
-                    "Closed and oriented the shells, but could not wrap the surface."
+                    msg!("Closed and oriented the shells, but could not wrap the surface.")
                 } else {
-                    "Could not wrap the surface."
+                    msg!("Could not wrap the surface.")
                 };
                 Outcome {
                     message: message.into(),
@@ -327,7 +326,7 @@ pub(crate) fn wrap(
             } else {
                 Outcome {
                     warnings,
-                    ..Outcome::unchanged(mesh, "Could not wrap the surface.")
+                    ..Outcome::unchanged(mesh, msg!("Could not wrap the surface."))
                 }
             };
             Ok(noting(about(out, holes), sheets))
@@ -362,7 +361,7 @@ fn surround(
     timings: &mut Timings,
 ) -> RepairResult<Result<Wrapped, Failure>> {
     let clock = Instant::now();
-    control.stage("Snapping near contacts");
+    control.stage(msg!("Snapping near contacts"));
     let cavity = cavities(mesh);
     let (work, work_origin) = arrangement_input(mesh);
     let (work, work_origin) = match snap_contacts(&work, control)? {
@@ -376,7 +375,7 @@ fn surround(
         None => (work, work_origin),
     };
     timings.pairs += clock.elapsed();
-    control.stage("Splitting the triangles where they cross");
+    control.stage(msg!("Splitting the triangles where they cross"));
     let arr = match arrangement::build(&work, &mut control.sub(0.05, 0.6))? {
         Ok(arr) => arr,
         Err(why) => return Ok(Err(why)),
@@ -385,11 +384,11 @@ fn surround(
     timings.retriangulation += arr.counts.time_points + arr.counts.time_triangulation;
     timings.assembly += arr.counts.time_assembly;
     let clock = Instant::now();
-    control.stage("Telling inside from outside");
+    control.stage(msg!("Telling inside from outside"));
     let decision = classify(&arr, None, &mut control.sub(0.6, 0.7))?;
     timings.classification += clock.elapsed();
     let clock = Instant::now();
-    control.stage("Building the outer surface");
+    control.stage(msg!("Building the outer surface"));
     let surf = surface(&arr, &decision);
     drop(arr);
     control.check()?;
@@ -399,7 +398,7 @@ fn surround(
     let surf = surf.simplified(work.vertex_count() as u32, &on_plane, control)?;
     timings.assembly += clock.elapsed();
     let clock = Instant::now();
-    control.stage("Rounding to the grid");
+    control.stage(msg!("Rounding to the grid"));
     let (rounded, round_origin, _) = round_surface(&surf, &|_| false, &mut control.sub(0.7, 0.85))?;
     timings.rounding += clock.elapsed();
     let clock = Instant::now();
@@ -417,7 +416,7 @@ fn surround(
     // The whole check: even faces whose corners did not move can cross, where the exact surface
     // was degenerate (two faces over the same corners).
     let clock = Instant::now();
-    control.stage("Checking the result");
+    control.stage(msg!("Checking the result"));
     let mut spots = tritri::intersecting_pairs(&out, &mut control.sub(0.86, 1.0))?;
     let problems = Check {
         intersecting: spots.len(),
@@ -435,7 +434,7 @@ fn surround(
 /// any dust they left goes, and the whole gets its shape checked.
 fn settled(w: Wrapped, control: &mut Control) -> RepairResult<Wrapped> {
     let (out, origin, _, spots) = w;
-    control.stage("Checking the result");
+    control.stage(msg!("Checking the result"));
     let n = out.triangle_count();
     // The voids left are cavities: `surround` filled the others.
     let (clean, keep) = drop_dust(out, &|_| true, &mut control.sub(0.99, 1.0))?;
@@ -483,7 +482,7 @@ fn covered(
         if current.2.intersecting == 0 {
             break;
         }
-        control.stage("Covering the crossings left");
+        control.stage(msg!("Covering the crossings left"));
         let pairs: Vec<(u32, u32)> = current.3.iter().copied().filter(|&(a, b)| a != b).collect();
         let blocks: Vec<Mesh> = cover_boxes(&current.0, &pairs, reach)
             .iter()
@@ -576,19 +575,19 @@ fn crossing_box(p: [P3; 3], q: [P3; 3]) -> Aabb {
 }
 
 /// The note for a result whose crossings were covered with blocks up to `size` mm across.
-fn cover_note(size: f64) -> String {
+fn cover_note(size: f64) -> Text {
     let size = format!("{size:.3}")
         .trim_end_matches('0')
         .trim_end_matches('.')
         .to_string();
-    format!(
-        "The exact wrap left a few spots where the surface crossed itself; they were filled with \
-         small blocks up to {size} mm across, so detail below {size} mm may be softened there."
+    text!(
+        "The exact wrap left a few spots where the surface crossed itself; they were filled with small blocks up to {size} mm across, so detail below {size} mm may be softened there.",
+        size = size
     )
 }
 
 /// Where the faces of `pairs` cross, for a warning (`topology::whereabouts`).
-fn crossing_places(mesh: &Mesh, pairs: &[(u32, u32)]) -> String {
+fn crossing_places(mesh: &Mesh, pairs: &[(u32, u32)]) -> Text {
     let places = pairs.iter().map(|&(a, b)| {
         let c = crossing_box(exact::corners(mesh, a), exact::corners(mesh, b));
         [0, 1, 2].map(|k| (c[0][k] + c[1][k]) / 2.0)
@@ -614,7 +613,7 @@ fn unclosed_faces(mesh: &Mesh) -> Vec<u32> {
 }
 
 /// The outcome for a wrapped mesh. Inner triangles are input triangles that left no piece behind.
-fn finish(input: &Mesh, mesh: Mesh, origin: Vec<u32>, warnings: Vec<String>) -> Outcome {
+fn finish(input: &Mesh, mesh: Mesh, origin: Vec<u32>, warnings: Vec<Text>) -> Outcome {
     let mut used = vec![false; input.triangle_count()];
     for &t in &origin {
         if t != NEW {
@@ -622,14 +621,21 @@ fn finish(input: &Mesh, mesh: Mesh, origin: Vec<u32>, warnings: Vec<String>) -> 
         }
     }
     let removed = used.iter().filter(|&&u| !u).count();
-    let shells = count_of(crate::mesh::stats(&mesh).shells as usize, "shell", "shells");
+    let shells = text!(
+        "{n} shell" | "{n} shells",
+        n = fmt_count(crate::mesh::stats(&mesh).shells)
+    );
     let message = if removed > 0 {
-        format!(
-            "Wrapped the surface: removed {}, {shells} left.",
-            count_of(removed, "inner triangle", "inner triangles")
+        text!(
+            "Wrapped the surface: removed {triangles}, {shells} left.",
+            triangles = text!(
+                "{n} inner triangle" | "{n} inner triangles",
+                n = fmt_count(removed as u64)
+            ),
+            shells = shells
         )
     } else {
-        format!("Wrapped the surface: {shells} left.")
+        text!("Wrapped the surface: {shells} left.", shells = shells)
     };
     Outcome {
         mesh,
@@ -662,29 +668,20 @@ fn about(mut out: Outcome, holes: usize) -> Outcome {
 }
 
 /// `out` with a warning no later action resolves.
-fn noting(mut out: Outcome, warning: Option<String>) -> Outcome {
+fn noting(mut out: Outcome, warning: Option<Text>) -> Outcome {
     out.warnings.extend(warning);
     out
 }
 
 /// The warning about holes the preparation could not close, if there are any.
-fn holes_left(open_holes: usize) -> Vec<String> {
+fn holes_left(open_holes: usize) -> Vec<Text> {
     if open_holes == 0 {
         return Vec::new();
     }
-    vec![format!(
-        "{} could not be closed.",
-        count_of(open_holes, "hole", "holes")
+    vec![text!(
+        "{n} hole could not be closed." | "{n} holes could not be closed.",
+        n = fmt_count(open_holes as u64)
     )]
-}
-
-/// "1 shell", "1,204 shells".
-fn count_of(n: usize, one: &str, many: &str) -> String {
-    format!(
-        "{} {}",
-        fmt_count(n as u64),
-        if n == 1 { one } else { many }
-    )
 }
 
 /// `origin` carried through a step whose own map gives, per output triangle, its input triangle.
@@ -710,7 +707,7 @@ struct Prepared {
     /// Holes that Close all holes could not close.
     open_holes: usize,
     /// The warning about sheets that went, if any did.
-    sheets: Option<String>,
+    sheets: Option<Text>,
     /// The preparation as it was before `balance` patched it, when it did: what the part keeps if
     /// it cannot be wrapped. The patches only make the winding numbers defined; across an edge
     /// whose two sides run the same way (a shell that cannot be oriented) they are single
@@ -2981,7 +2978,7 @@ fn resolve_spots(mut w: Wrapped, control: &mut Control) -> RepairResult<Wrapped>
 /// resolves an eighth of them or more, once over wider regions when a round gets nowhere; the
 /// crossings left are then mended on the grid (`mend_on_grid`).
 fn resolve_round(mut w: Wrapped, on_grid: bool, control: &mut Control) -> RepairResult<Wrapped> {
-    control.stage("Wrapping the crossings left again");
+    control.stage(msg!("Wrapping the crossings left again"));
     let mut rings = SPOT_RINGS;
     let mut failed = std::collections::HashSet::new();
     for _ in 0..LOCAL_PASSES {
@@ -3011,7 +3008,7 @@ fn resolve_round(mut w: Wrapped, on_grid: bool, control: &mut Control) -> Repair
 /// The crossings of `w` mended on the grid (`mend_on_grid`), when that leaves fewer spots.
 fn mend_spots(w: &Wrapped, control: &mut Control) -> RepairResult<Option<Wrapped>> {
     let (mesh, origin, problems, spots) = w;
-    control.stage("Mending what is left");
+    control.stage(msg!("Mending what is left"));
     let (mended, map, left) = mend_on_grid(mesh, spots, GRID, control)?;
     let crossing = left.iter().filter(|&&(a, b)| a != b).count();
     if left.len() >= spots.len() {
@@ -5392,16 +5389,14 @@ impl Check {
         self.open == 0 && self.misoriented == 0 && self.flat == 0
     }
 
-    fn warnings(&self, at: &str) -> Vec<String> {
+    fn warnings(&self, at: &Text) -> Vec<Text> {
         let mut out = Vec::new();
         if self.intersecting > 0 {
-            out.push(format!(
-                "{} remain{at}.",
-                count_of(
-                    self.intersecting,
-                    "small self-intersection",
-                    "small self-intersections"
-                )
+            out.push(text!(
+                "{n} small self-intersection remain{at}."
+                    | "{n} small self-intersections remain{at}.",
+                n = fmt_count(self.intersecting as u64),
+                at = at
             ));
         }
         out

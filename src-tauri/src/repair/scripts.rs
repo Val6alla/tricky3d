@@ -5,6 +5,8 @@
 //!
 //! A step's `params` may leave any parameter out; the catalog default (defaults.rs) fills it in.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -64,9 +66,14 @@ pub struct StoredScripts {
 /// The runnable action for a step, with missing parameters taken from the catalog defaults. An
 /// error is a reason clause naming the parameter, such as "Stitch triangles: the tolerance must
 /// be a number of 0 mm or more". Parameters the action does not have are ignored.
-pub fn parse_action(step: &Step) -> Result<Action, String> {
+pub fn parse_action(step: &Step) -> Result<Action, Text> {
     let label = defaults::label_of(step.action);
-    let unavailable = || Err(format!("{label} is not available yet"));
+    let unavailable = || {
+        Err(text!(
+            "{label} is not available yet",
+            label = Text::from(label)
+        ))
+    };
     if !defaults::is_implemented(step.action) {
         return unavailable();
     }
@@ -117,8 +124,11 @@ pub fn parse_action(step: &Step) -> Result<Action, String> {
         ActionId::CleanSeams => {
             let limit = number(step, "limit")?;
             if limit > MOST_LIMIT {
-                return Err(format!(
-                    "{label}: the limit must be from {LEAST_LIMIT} to {MOST_LIMIT} mm"
+                return Err(text!(
+                    "{label}: the limit must be from {least_limit} to {most_limit} mm",
+                    label = Text::from(label),
+                    least_limit = LEAST_LIMIT,
+                    most_limit = MOST_LIMIT
                 ));
             }
             Action::CleanSeams(SeamParams { limit })
@@ -133,12 +143,16 @@ pub fn parse_action(step: &Step) -> Result<Action, String> {
 }
 
 /// Bridge a gap as the window asks for it: `first` and `second`, each an open edge's two vertices.
-fn bridge_pick(step: &Step) -> Result<BridgePick, String> {
+fn bridge_pick(step: &Step) -> Result<BridgePick, Text> {
     let label = defaults::label_of(step.action);
     let edge = |k: &str| {
         let v = step.params.get(k).cloned().unwrap_or_default();
-        serde_json::from_value::<[u32; 2]>(v)
-            .map_err(|_| format!("{label}: the two edges to join are missing"))
+        serde_json::from_value::<[u32; 2]>(v).map_err(|_| {
+            text!(
+                "{label}: the two edges to join are missing",
+                label = Text::from(label)
+            )
+        })
     };
     Ok(BridgePick {
         first: edge("first")?,
@@ -147,9 +161,14 @@ fn bridge_pick(step: &Step) -> Result<BridgePick, String> {
 }
 
 /// Move nodes as the window asks for it: `vertex` and where it goes, `x`, `y`, `z` (mm).
-fn node_move(step: &Step) -> Result<NodeMove, String> {
+fn node_move(step: &Step) -> Result<NodeMove, Text> {
     let label = defaults::label_of(step.action);
-    let bad = || format!("{label}: the point to move or its new position is missing");
+    let bad = || {
+        text!(
+            "{label}: the point to move or its new position is missing",
+            label = Text::from(label)
+        )
+    };
     let vertex = step
         .params
         .get("vertex")
@@ -165,9 +184,14 @@ fn node_move(step: &Step) -> Result<NodeMove, String> {
 
 /// Cut surfaces as the window asks for it: `points` as [x, y, z, triangle] each, and the cut
 /// panel's `smooth`, `step` (mm), `snap` (mm) and `closed`; a setting left out takes its default.
-fn cut_line(step: &Step) -> Result<CutLine, String> {
+fn cut_line(step: &Step) -> Result<CutLine, Text> {
     let label = defaults::label_of(step.action);
-    let bad = || format!("{label}: the points of the line are damaged");
+    let bad = || {
+        text!(
+            "{label}: the points of the line are damaged",
+            label = Text::from(label)
+        )
+    };
     let list = step
         .params
         .get("points")
@@ -194,16 +218,27 @@ fn cut_line(step: &Step) -> Result<CutLine, String> {
     let given = |k: &str| step.params.get(k).filter(|v| !v.is_null());
     let flag = |k: &str, default: bool| match given(k) {
         None => Ok(default),
-        Some(v) => v
-            .as_bool()
-            .ok_or_else(|| format!("{label}: \"{k}\" must be yes or no")),
+        Some(v) => v.as_bool().ok_or_else(|| {
+            text!(
+                "{label}: \"{k}\" must be yes or no",
+                label = Text::from(label),
+                k = k
+            )
+        }),
     };
     let length = |k: &str, default: f64, min: f64, name: &str| match given(k) {
         None => Ok(default),
         Some(v) => v
             .as_f64()
             .filter(|x| x.is_finite() && *x >= min)
-            .ok_or_else(|| format!("{label}: the {name} must be a number of {min} mm or more")),
+            .ok_or_else(|| {
+                text!(
+                    "{label}: the {name} must be a number of {min} mm or more",
+                    label = Text::from(label),
+                    name = name,
+                    min = min
+                )
+            }),
     };
     let d = surface_cut::OPTIONS;
     Ok(CutLine {
@@ -211,7 +246,7 @@ fn cut_line(step: &Step) -> Result<CutLine, String> {
         options: CutOptions {
             smooth: flag("smooth", d.smooth)?,
             step: length("step", d.step, surface_cut::MIN_STEP, "smooth step length")?,
-            snap: length("snap", d.snap, 0.0, "snap distance")?,
+            snap: length("snap", d.snap, 0.0, msg!("snap distance"))?,
             closed: flag("closed", d.closed)?,
         },
     })
@@ -219,13 +254,17 @@ fn cut_line(step: &Step) -> Result<CutLine, String> {
 
 /// The spec of the parameter `id` of `step`'s action and the step's value for it: its own, or the
 /// default when the step leaves it out (or sends null).
-fn lookup(step: &Step, id: &str) -> Result<(ParamSpec, Value), String> {
+fn lookup(step: &Step, id: &str) -> Result<(ParamSpec, Value), Text> {
     let spec = defaults::params_of(step.action)
         .into_iter()
         .find(|p| p.id == id)
         .ok_or_else(|| {
             let label = defaults::label_of(step.action);
-            format!("{label}: tricky3D has no setting called \"{id}\"")
+            text!(
+                "{label}: tricky3D has no setting called \"{id}\"",
+                label = Text::from(label),
+                id = id
+            )
         })?;
     let value = match step.params.get(id) {
         None | Some(Value::Null) => spec.default.clone(),
@@ -234,7 +273,7 @@ fn lookup(step: &Step, id: &str) -> Result<(ParamSpec, Value), String> {
     Ok((spec, value))
 }
 
-fn number(step: &Step, id: &str) -> Result<f64, String> {
+fn number(step: &Step, id: &str) -> Result<f64, Text> {
     let (spec, value) = lookup(step, id)?;
     value
         .as_f64()
@@ -242,12 +281,12 @@ fn number(step: &Step, id: &str) -> Result<f64, String> {
         .ok_or_else(|| invalid(step.action, &spec))
 }
 
-fn flag(step: &Step, id: &str) -> Result<bool, String> {
+fn flag(step: &Step, id: &str) -> Result<bool, Text> {
     let (spec, value) = lookup(step, id)?;
     value.as_bool().ok_or_else(|| invalid(step.action, &spec))
 }
 
-fn mode(step: &Step, id: &str) -> Result<TinyShellMode, String> {
+fn mode(step: &Step, id: &str) -> Result<TinyShellMode, Text> {
     let (spec, value) = lookup(step, id)?;
     value
         .as_str()
@@ -271,22 +310,40 @@ fn valid(spec: &ParamSpec, value: &Value) -> bool {
 }
 
 /// What a value for `spec` must be, as a reason clause naming the action and the parameter.
-fn invalid(action: ActionId, spec: &ParamSpec) -> String {
+fn invalid(action: ActionId, spec: &ParamSpec) -> Text {
     let label = defaults::label_of(action);
-    let param = spec.label.to_lowercase();
+    let param = Text::mid(spec.label);
     match spec.kind {
         ParamKind::Float => {
             let unit = spec.unit.map(|u| format!(" {u}")).unwrap_or_default();
             match spec.min {
                 Some(min) => {
-                    format!("{label}: the {param} must be a number of {min}{unit} or more")
+                    text!(
+                        "{label}: the {param} must be a number of {min}{unit} or more",
+                        label = Text::from(label),
+                        param = param,
+                        min = min,
+                        unit = unit
+                    )
                 }
-                None => format!("{label}: the {param} must be a number"),
+                None => text!(
+                    "{label}: the {param} must be a number",
+                    label = Text::from(label),
+                    param = param
+                ),
             }
         }
-        ParamKind::Bool => format!("{label}: \"{}\" must be yes or no", spec.label),
+        ParamKind::Bool => text!(
+            "{label}: \"{setting}\" must be yes or no",
+            label = Text::from(label),
+            setting = Text::from(spec.label)
+        ),
         ParamKind::Choice => {
-            format!("{label}: the {param} must be one of the choices tricky3D offers")
+            text!(
+                "{label}: the {param} must be one of the choices tricky3D offers",
+                label = Text::from(label),
+                param = param
+            )
         }
     }
 }
@@ -320,7 +377,7 @@ fn complete(
 pub struct Imported {
     pub script: Script,
     /// Sentences naming what was skipped or replaced by a default.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Text>,
 }
 
 /// The name an imported script gets when its file has none.
@@ -414,7 +471,7 @@ impl ListReader {
 /// type or option tricky3D does not know is skipped with a warning, as is an option value that
 /// does not fit (the default stays). Every step gets all of its action's parameters. Whitespace
 /// and line breaks (CRLF in the reference tool's files) may sit anywhere between elements.
-pub fn import_repair_xml(text: &str) -> Result<Imported, String> {
+pub fn import_repair_xml(text: &str) -> Result<Imported, Text> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut reader = Reader::from_str(text);
     let mut stack: Vec<Tag> = Vec::new();
@@ -423,7 +480,7 @@ pub fn import_repair_xml(text: &str) -> Result<Imported, String> {
     loop {
         let event = reader
             .read_event()
-            .map_err(|e| xml_error("repair list", &e))?;
+            .map_err(|e| xml_error(msg!("repair list"), &e))?;
         match &event {
             Event::Start(e) | Event::Empty(e) => {
                 let tag = tag_for(stack.last().copied(), e.local_name().as_ref());
@@ -443,7 +500,7 @@ pub fn import_repair_xml(text: &str) -> Result<Imported, String> {
                     Tag::Other if is_start => {
                         reader
                             .read_to_end(e.name())
-                            .map_err(|e| xml_error("repair list", &e))?;
+                            .map_err(|e| xml_error(msg!("repair list"), &e))?;
                         continue;
                     }
                     _ => {}
@@ -469,7 +526,9 @@ pub fn import_repair_xml(text: &str) -> Result<Imported, String> {
         }
     }
     if !list.found {
-        return Err("it is not a repair list (it has no <repairlist> element)".into());
+        return Err(text!(
+            "it is not a repair list (it has no <repairlist> element)"
+        ));
     }
 
     let mut warnings = Vec::new();
@@ -499,32 +558,40 @@ fn enabled(value: Option<&str>) -> bool {
 }
 
 /// The step for the `n`th `<repair>` element, or None (with a warning) when it cannot be one.
-fn repair_step(entry: &RepairEntry, n: usize, warnings: &mut Vec<String>) -> Option<Step> {
+fn repair_step(entry: &RepairEntry, n: usize, warnings: &mut Vec<Text>) -> Option<Step> {
     let number = match entry.number.as_deref() {
         None | Some("") => {
-            warnings.push(format!("Skipped action {n}, which has no type number."));
+            warnings.push(text!(
+                "Skipped action {number}, which has no type number.",
+                number = n
+            ));
             return None;
         }
         Some(text) => match text.parse::<u32>() {
             Ok(number) => number,
             Err(_) => {
-                warnings.push(format!(
-                    "Skipped action {n}, whose type \"{text}\" is not a number."
+                warnings.push(text!(
+                    "Skipped action {number}, whose type \"{text}\" is not a number.",
+                    number = n,
+                    text = text
                 ));
                 return None;
             }
         },
     };
     let Some(action) = defaults::action_of_repair_type(number) else {
-        warnings.push(format!(
-            "Skipped action type {number}, which tricky3D does not know."
+        warnings.push(text!(
+            "Skipped action type {number}, which tricky3D does not know.",
+            number = number
         ));
         return None;
     };
     let label = defaults::label_of(action);
     if !defaults::is_implemented(action) {
-        warnings.push(format!(
-            "Skipped {label} (action {n}), which is not available yet."
+        warnings.push(text!(
+            "Skipped {label} (action {number}), which is not available yet.",
+            label = Text::from(label),
+            number = n
         ));
         return None;
     }
@@ -539,11 +606,9 @@ fn repair_step(entry: &RepairEntry, n: usize, warnings: &mut Vec<String>) -> Opt
         let spec = repair_option(action, &id).and_then(|key| specs.iter().find(|s| s.id == key));
         let Some(spec) = spec else {
             warnings.push(if id.is_empty() {
-                format!("Skipped an option without an id of {label} (action {n}).")
+                text!("Skipped an option without an id of {label} (action {number}).", label = Text::from(label), number = n)
             } else {
-                format!(
-                    "Skipped option {id} of {label} (action {n}), which tricky3D does not know."
-                )
+                text!("Skipped option {id} of {label} (action {number}), which tricky3D does not know.", id = id, label = Text::from(label), number = n)
             });
             continue;
         };
@@ -556,10 +621,7 @@ fn repair_step(entry: &RepairEntry, n: usize, warnings: &mut Vec<String>) -> Opt
             Some(value) => {
                 given.insert(spec.id.to_string(), value);
             }
-            None => warnings.push(format!(
-                "Used the default {} for {label} (action {n}): \"{text}\" is not valid.",
-                spec.label.to_lowercase()
-            )),
+            None => warnings.push(text!("Used the default {setting} for {label} (action {number}): \"{text}\" is not valid.", setting = Text::mid(spec.label), label = Text::from(label), number = n, text = text)),
         }
     }
     let (params, _) = complete(action, &given);
@@ -624,12 +686,12 @@ pub const EXPORT_VERSION: u64 = 1;
 /// `RepairScript` object. Actions tricky3D does not know, or does not offer yet, are skipped with
 /// a warning, parameter values that do not fit get the default (with a warning), and every step
 /// gets all of its action's parameters. The script gets a fresh id.
-pub fn import_json(text: &str) -> Result<Imported, String> {
+pub fn import_json(text: &str) -> Result<Imported, Text> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let value: Value =
-        serde_json::from_str(text).map_err(|e| format!("it is not valid JSON ({e})"))?;
+        serde_json::from_str(text).map_err(|e| text!("it is not valid JSON ({e})", e = e))?;
     let Value::Object(object) = value else {
-        return Err("it is not a repair script".into());
+        return Err(text!("it is not a repair script"));
     };
     let mut warnings = Vec::new();
     match object.get("format") {
@@ -640,31 +702,38 @@ pub fn import_json(text: &str) -> Result<Imported, String> {
                 .and_then(Value::as_u64)
                 .is_some_and(|v| v > EXPORT_VERSION)
             {
-                warnings.push("The script comes from a newer tricky3D; anything this version does not know was left out.".into());
+                warnings.push(text!("The script comes from a newer tricky3D; anything this version does not know was left out."));
             }
         }
-        Some(_) => return Err("it is not a tricky3D repair script".into()),
+        Some(_) => return Err(text!("it is not a tricky3D repair script")),
     }
     let Some(Value::Array(list)) = object.get("actions") else {
-        return Err("it has no list of repair actions".into());
+        return Err(text!("it has no list of repair actions"));
     };
     let mut actions = Vec::new();
     for (n, entry) in list.iter().enumerate() {
         let n = n + 1;
         let Some(name) = entry.get("type").and_then(Value::as_str) else {
-            warnings.push(format!("Skipped action {n}, which names no repair action."));
+            warnings.push(text!(
+                "Skipped action {number}, which names no repair action.",
+                number = n
+            ));
             continue;
         };
         let Ok(action) = serde_json::from_value::<ActionId>(Value::String(name.into())) else {
-            warnings.push(format!(
-                "Skipped action {n} (\"{name}\"), which tricky3D does not know."
+            warnings.push(text!(
+                "Skipped action {number} (\"{name}\"), which tricky3D does not know.",
+                number = n,
+                name = name
             ));
             continue;
         };
         let label = defaults::label_of(action);
         if !defaults::is_implemented(action) {
-            warnings.push(format!(
-                "Skipped {label} (action {n}), which is not available yet."
+            warnings.push(text!(
+                "Skipped {label} (action {number}), which is not available yet.",
+                label = Text::from(label),
+                number = n
             ));
             continue;
         }
@@ -673,8 +742,10 @@ pub fn import_json(text: &str) -> Result<Imported, String> {
             action,
             ActionId::BridgeGap | ActionId::MoveNode | ActionId::CutSurface
         ) {
-            warnings.push(format!(
-                "Skipped {label} (action {n}), which works on points you pick on the part."
+            warnings.push(text!(
+                "Skipped {label} (action {number}), which works on points you pick on the part.",
+                label = Text::from(label),
+                number = n
             ));
             continue;
         }
@@ -685,9 +756,12 @@ pub fn import_json(text: &str) -> Result<Imported, String> {
             .unwrap_or_default();
         let (params, rejected) = complete(action, &given);
         for (spec, value) in rejected {
-            warnings.push(format!(
-                "Used the default {} for {label} (action {n}): {value} is not valid.",
-                spec.label.to_lowercase()
+            warnings.push(text!(
+                "Used the default {setting} for {label} (action {number}): {value} is not valid.",
+                setting = Text::mid(spec.label),
+                label = Text::from(label),
+                number = n,
+                value = value
             ));
         }
         actions.push(Step {
@@ -886,7 +960,7 @@ mod tests {
         ] {
             assert_eq!(
                 parse_action(&step(action, json!({}))),
-                Err(format!("{label} is not available yet"))
+                Err(format!("{label} is not available yet").into())
             );
         }
     }

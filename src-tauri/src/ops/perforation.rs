@@ -4,6 +4,8 @@
 //! same walls as one down its middle, and the walls must lie apart. Others are left out, so no hole breaks out at an
 //! edge or runs along a side wall.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use serde::Deserialize;
 
 use super::solid::{Keep, Solid, basis, box_round, prism, refusal, round, sound_cut};
@@ -43,16 +45,16 @@ const MOST_SPOTS: f64 = 100_000.0;
 const RIM: usize = 24;
 
 impl PerforationSettings {
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<Text> {
         let within = |x: f64, lo: f64, hi: f64| x.is_finite() && (lo..=hi).contains(&x);
         let text = if !within(self.size, 0.3, 200.0) {
-            "Enter a hole size from 0.3 to 200 mm.".into()
+            text!("Enter a hole size from 0.3 to 200 mm.")
         } else if !within(self.wall, 0.1, 100.0) {
-            "Enter a least wall from 0.1 to 100 mm.".into()
+            text!("Enter a least wall from 0.1 to 100 mm.")
         } else if !within(self.spacing, 2.0 * self.reach() + 0.1, 1000.0) {
-            format!(
-                "The holes would run into each other. Enter a spacing from {:.1} to 1000 mm.",
-                2.0 * self.reach() + 0.15
+            text!(
+                "The holes would run into each other. Enter a spacing from {least} to 1000 mm.",
+                least = format!("{:.1}", 2.0 * self.reach() + 0.15)
             )
         } else if self.sides.is_empty()
             || self
@@ -60,7 +62,7 @@ impl PerforationSettings {
                 .iter()
                 .any(|&(axis, way)| axis > 2 || way.abs() != 1.0)
         {
-            "Pick at least one side for the holes.".into()
+            text!("Pick at least one side for the holes.")
         } else {
             return None;
         };
@@ -235,9 +237,9 @@ pub fn perforate(
             s.spacing
         };
         if (2.0 * width / s.spacing + 1.0) * (2.0 * height / row + 1.0) > MOST_SPOTS {
-            return Err(RepairError::Failed(
-                "The holes are too small and close for this part. Enter a wider spacing.".into(),
-            ));
+            return Err(RepairError::Failed(text!(
+                "The holes are too small and close for this part. Enter a wider spacing."
+            )));
         }
         let rows = (height / row).floor() as i64;
         let columns = (width / s.spacing).floor() as i64 + 1;
@@ -260,8 +262,9 @@ pub fn perforate(
             continue;
         }
         if out.holes + holes.len() > MOST_HOLES {
-            return Err(RepairError::Failed(format!(
-                "That makes more than {MOST_HOLES} holes in one part. Enter a wider spacing."
+            return Err(RepairError::Failed(text!(
+                "That makes more than {most_holes} holes in one part. Enter a wider spacing.",
+                most_holes = MOST_HOLES
             )));
         }
         control.progress(0.2);
@@ -287,9 +290,9 @@ pub fn perforate(
                 return Err(refusal(
                     &out.mesh,
                     &box_round(&tools(0.0)),
-                    "The holes could not be cut cleanly",
+                    msg!("The holes could not be cut cleanly"),
                     &why,
-                    "Change their size or spacing a little.",
+                    msg!("Change their size or spacing a little."),
                     &mut control,
                 )?);
             }

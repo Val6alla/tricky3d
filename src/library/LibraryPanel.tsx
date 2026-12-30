@@ -70,7 +70,7 @@ function Field({ param, value }: { param: LibraryParam; value: FieldValue }) {
         <select id={id} className="dlg-input" value={String(value)} title={help && t(help)} onChange={(e) => setValue(param.key, e.target.value)} onKeyDown={keys}>
           {param.options.map((o) => (
             <option key={o.value} value={o.value} disabled={o.soon}>
-              {o.soon ? t("{label} (Soon)", { label: t(o.label) }) : t(o.label)}
+              {o.soon ? t("{label} (Soon)", { label: t(o.label, {}, param.label) }) : t(o.label, {}, param.label)}
             </option>
           ))}
         </select>

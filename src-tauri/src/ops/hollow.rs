@@ -18,6 +18,8 @@
 //! own: closed, oriented, no new crossings; should rounding the new points to the mesh's precision
 //! make two triangles cross, the cut runs again with the holes turned a little about their axes.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use serde::{Deserialize, Serialize};
 
 use super::shell::field::Surface;
@@ -39,12 +41,18 @@ pub struct HollowSettings {
 }
 
 impl HollowSettings {
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<Text> {
         if self.smoothness > 3 {
-            return Some("Pick a smoothness from Off to High.".into());
+            return Some(text!("Pick a smoothness from Off to High."));
         }
-        super::shell::settings_problem(&self.shell())
-            .map(|p| p.replace("shell thickness", "wall thickness"))
+        let shell = self.shell();
+        if !super::shell::thickness_fits(shell.thickness) {
+            return Some(text!(
+                "Enter a wall thickness greater than 0 and up to {max_thickness} mm.",
+                max_thickness = super::shell::MAX_THICKNESS
+            ));
+        }
+        super::shell::settings_problem(&shell)
     }
 
     fn shell(&self) -> super::shell::ShellSettings {
@@ -84,22 +92,30 @@ pub const MAX_TAPER: f64 = 45.0;
 pub const MAX_FLARE: f64 = 10.0;
 
 impl Hole {
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<Text> {
         if !(self.diameter.is_finite() && (MIN_DIAMETER..=MAX_DIAMETER).contains(&self.diameter)) {
-            return Some(format!(
-                "Enter a hole diameter from {MIN_DIAMETER} to {MAX_DIAMETER} mm."
+            return Some(text!(
+                "Enter a hole diameter from {min_diameter} to {max_diameter} mm.",
+                min_diameter = MIN_DIAMETER,
+                max_diameter = MAX_DIAMETER
             ));
         }
         if !(self.taper.is_finite() && (0.0..=MAX_TAPER).contains(&self.taper)) {
-            return Some(format!("Enter a taper from 0° to {MAX_TAPER}°."));
+            return Some(text!(
+                "Enter a taper from 0° to {max_taper}°.",
+                max_taper = MAX_TAPER
+            ));
         }
         if !(self.flare.is_finite() && (0.0..=MAX_FLARE).contains(&self.flare)) {
-            return Some(format!("Enter a flare from 0 to {MAX_FLARE} mm."));
+            return Some(text!(
+                "Enter a flare from 0 to {max_flare} mm.",
+                max_flare = MAX_FLARE
+            ));
         }
         if !(self.at.iter().chain(&self.normal).all(|x| x.is_finite())
             && exact::length(self.normal) > 0.0)
         {
-            return Some("The hole's place is damaged.".into());
+            return Some(text!("The hole's place is damaged."));
         }
         None
     }
@@ -115,7 +131,7 @@ impl Hole {
 pub struct HoleCheck {
     pub ok: bool,
     /// Why it would not be cut, as a sentence.
-    pub reason: Option<String>,
+    pub reason: Option<Text>,
     /// How far it runs through the wall before it reaches the cavity, mm.
     pub depth: Option<f64>,
     /// How far the cavity reaches along its axis after that, mm.
@@ -123,7 +139,7 @@ pub struct HoleCheck {
 }
 
 impl HoleCheck {
-    fn refused(reason: String) -> HoleCheck {
+    fn refused(reason: Text) -> HoleCheck {
         HoleCheck {
             ok: false,
             reason: Some(reason),
@@ -183,11 +199,10 @@ pub fn check_hole(scene: &Scene, holes: &[Hole], index: usize) -> HoleCheck {
         return HoleCheck::refused(problem);
     }
     let Some(cavity) = &scene.cavity else {
-        return HoleCheck::refused(
+        return HoleCheck::refused(text!(
             "There is no cavity yet: every wall of the part is thinner than twice the wall \
              thickness."
-                .into(),
-        );
+        ));
     };
     let dir = hole.axis();
     // From just outside the surface, through it.
@@ -201,11 +216,10 @@ pub fn check_hole(scene: &Scene, holes: &[Hole], index: usize) -> HoleCheck {
         .collect::<Vec<_>>();
     // Entering the cavity: through the back of its surface (it faces out of the cavity solid).
     let Some(enter) = into.iter().position(|&(_, d)| d < 0.0) else {
-        return HoleCheck::refused(
+        return HoleCheck::refused(text!(
             "No cavity lies behind this point: the wall here is solid (thinner than twice the wall \
              thickness) or the hole points past the cavity."
-                .into(),
-        );
+        ));
     };
     let depth = into[enter].0.max(0.0);
     let room = into[enter + 1..]
@@ -220,17 +234,16 @@ pub fn check_hole(scene: &Scene, holes: &[Hole], index: usize) -> HoleCheck {
         .map(|(f, _, d)| (f * length - 1e-3, d))
         .find(|&(s, d)| d > 0.0 && s > 1e-3);
     if out_first.is_some_and(|(s, _)| s < depth) {
-        return HoleCheck::refused(
-            "The hole would come out of the part again before it reaches the cavity.".into(),
-        );
+        return HoleCheck::refused(text!(
+            "The hole would come out of the part again before it reaches the cavity."
+        ));
     }
     // Never past twice the wall and its rounding: a hole that long missed the wall it was placed on.
     let t = scene.settings.thickness;
     if depth > 4.0 * t + hole.diameter + 2.0 * scene.settings.accuracy + 2.0 {
-        return HoleCheck::refused(format!(
-            "The cavity is {} mm in along the hole, much further than the wall thickness: place the \
-             hole where the wall is.",
-            round1(depth)
+        return HoleCheck::refused(text!(
+            "The cavity is {depth} mm in along the hole, much further than the wall thickness: place the hole where the wall is.",
+            depth = round1(depth)
         ));
     }
     let mouth = radius_at(hole, depth, 0.0);
@@ -241,9 +254,9 @@ pub fn check_hole(scene: &Scene, holes: &[Hole], index: usize) -> HoleCheck {
         let gap = exact::length(sub(other.at, hole.at));
         let other_mouth = radius_at(other, depth, 0.0);
         if gap < mouth + other_mouth + 0.2 {
-            return HoleCheck::refused(format!(
-                "It runs into hole {}: move it further away or make it narrower.",
-                j + 1
+            return HoleCheck::refused(text!(
+                "It runs into hole {number}: move it further away or make it narrower.",
+                number = j + 1
             ));
         }
     }
@@ -519,8 +532,8 @@ pub struct Applied {
     /// One per hole cut, when plugs were asked for.
     pub plugs: Vec<Mesh>,
     /// Holes left out, by index, with why.
-    pub skipped: Vec<(usize, String)>,
-    pub warnings: Vec<String>,
+    pub skipped: Vec<(usize, Text)>,
+    pub warnings: Vec<Text>,
 }
 
 /// The cavity for the settings (see `shell::cavity`).
@@ -560,21 +573,26 @@ pub fn apply(
             (true, Some(depth), Some(room)) => good.push((holes[i], depth, room)),
             _ => applied.skipped.push((
                 i,
-                check.reason.unwrap_or_else(|| "It was not checked.".into()),
+                check.reason.unwrap_or_else(|| text!("It was not checked.")),
             )),
         }
     }
     control.check()?;
-    control.stage("Hollowing the part");
-    let hollow = super::concat(&[part, &super::shell::turned(cavity.clone())])
-        .map_err(|reason| RepairError::Failed(format!("Could not hollow the part: {reason}.")))?;
+    control.stage(msg!("Hollowing the part"));
+    let hollow =
+        super::concat(&[part, &super::shell::turned(cavity.clone())]).map_err(|reason| {
+            RepairError::Failed(text!(
+                "Could not hollow the part: {reason}.",
+                reason = reason
+            ))
+        })?;
     if good.is_empty() {
         applied.mesh = hollow;
         control.progress(1.0);
         return Ok(applied);
     }
     let solid = Solid::new(&hollow);
-    control.stage("Cutting the drain holes");
+    control.stage(msg!("Cutting the drain holes"));
     let share = if plugs.is_some() { 0.6 } else { 1.0 };
     let tools = |turn: f64| -> Vec<Mesh> {
         good.iter()
@@ -591,15 +609,15 @@ pub fn apply(
     )? {
         Ok(mesh) => mesh,
         Err(why) => {
-            return Err(RepairError::Failed(format!(
-                "The drain holes could not be cut cleanly (the result was {why}). Move them a \
-                 little or change their size."
+            return Err(RepairError::Failed(text!(
+                "The drain holes could not be cut cleanly (the result was {why}). Move them a little or change their size.",
+                why = why
             )));
         }
     };
     applied.mesh = cut_mesh;
     if let Some(clearance) = plugs {
-        control.stage("Making the plugs");
+        control.stage(msg!("Making the plugs"));
         let n = good.len().max(1) as f64;
         for (k, (h, depth, room)) in good.iter().enumerate() {
             let span = (1.0 - share) / n;
@@ -615,15 +633,8 @@ pub fn apply(
             )?;
             match made {
                 Ok(plug) if plug.triangle_count() > 0 => applied.plugs.push(plug),
-                Ok(_) => applied.warnings.push(format!(
-                    "Hole {} is too narrow for a plug with a clearance of {} mm, so it has none.",
-                    k + 1,
-                    round1(clearance)
-                )),
-                Err(why) => applied.warnings.push(format!(
-                    "No plug was made for hole {}: it came out {why}.",
-                    k + 1
-                )),
+                Ok(_) => applied.warnings.push(text!("Hole {number} is too narrow for a plug with a clearance of {clearance} mm, so it has none.", number = k + 1, clearance = round1(clearance))),
+                Err(why) => applied.warnings.push(text!("No plug was made for hole {number}: it came out {why}.", number = k + 1, why = why)),
             }
         }
     }

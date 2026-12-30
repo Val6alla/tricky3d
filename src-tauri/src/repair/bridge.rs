@@ -2,6 +2,7 @@
 //! with one triangle when the edges meet at a corner. The window lights the open edges up and
 //! sends the two that were clicked (src/repair/bridge.ts).
 
+use crate::{msg, text};
 use rayon::prelude::*;
 
 use super::edit::triangles;
@@ -18,13 +19,19 @@ pub struct BridgePick {
     pub second: [u32; 2],
 }
 
-const SAME_EDGE: &str = "That is the same edge twice. Pick two different open edges.";
-const AGAINST: &str = "The two edges run the same way, so a strip between them would be twisted. Pick two edges that face each other. If these do, one side is turned round: run Fix flipped triangles first.";
-const THERE: &str = "There is a triangle between these two edges already.";
-const NO_WIDTH: &str = "The two edges touch or lie on one line, so a triangle between them would have no area. Stitch triangles joins edges that touch.";
-const ON_SURFACE: &str = "The strip would lie on the surface that is there already: there is no gap between these edges.";
+const SAME_EDGE: &str = msg!("That is the same edge twice. Pick two different open edges.");
+const AGAINST: &str = msg!(
+    "The two edges run the same way, so a strip between them would be twisted. Pick two edges that face each other. If these do, one side is turned round: run Fix flipped triangles first."
+);
+const THERE: &str = msg!("There is a triangle between these two edges already.");
+const NO_WIDTH: &str = msg!(
+    "The two edges touch or lie on one line, so a triangle between them would have no area. Stitch triangles joins edges that touch."
+);
+const ON_SURFACE: &str = msg!(
+    "The strip would lie on the surface that is there already: there is no gap between these edges."
+);
 const THIRD: &str =
-    "The strip would run along an edge that has two triangles already, and give it a third.";
+    msg!("The strip would run along an edge that has two triangles already, and give it a third.");
 
 /// Joins the picked edges. The strip is added only when the edges face each other across a gap;
 /// otherwise nothing changes and the message says why. Fails when a picked edge is not open.
@@ -41,7 +48,9 @@ pub fn run(mesh: &Mesh, pick: &BridgePick, control: &mut Control) -> RepairResul
             .copied()
             .find(|s| (s.a, s.b) == (u, v) || (s.a, s.b) == (v, u))
             .ok_or_else(|| {
-                RepairError::Failed("One of the two edges is not open any more. Pick again.".into())
+                RepairError::Failed(text!(
+                    "One of the two edges is not open any more. Pick again."
+                ))
             })
     };
     let (e, f) = (side(pick.first)?, side(pick.second)?);
@@ -53,7 +62,10 @@ pub fn run(mesh: &Mesh, pick: &BridgePick, control: &mut Control) -> RepairResul
             let mut out = mesh.clone();
             out.indices.extend(added.iter().flatten());
             control.progress(1.0);
-            let message = format!("Joined the two edges with {}.", triangles(added.len()));
+            let message = text!(
+                "Joined the two edges with {triangles}.",
+                triangles = triangles(added.len())
+            );
             Ok(appended(mesh, out, message))
         }
     }

@@ -11,6 +11,8 @@
 //!
 //! Points on a hole's border or a non-manifold edge stay where they are.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use rayon::prelude::*;
 use serde::Deserialize;
 
@@ -38,15 +40,18 @@ pub struct SmoothSettings {
 pub const MAX_ITERATIONS: u32 = 200;
 
 impl SmoothSettings {
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<Text> {
         if !(self.strength.is_finite() && self.strength > 0.0 && self.strength <= 1.0) {
-            return Some("Enter a strength greater than 0 and at most 1.".into());
+            return Some(text!("Enter a strength greater than 0 and at most 1."));
         }
         if !(1..=MAX_ITERATIONS).contains(&self.iterations) {
-            return Some(format!("Enter between 1 and {MAX_ITERATIONS} iterations."));
+            return Some(text!(
+                "Enter between 1 and {max_iterations} iterations.",
+                max_iterations = MAX_ITERATIONS
+            ));
         }
         if !(self.edge_angle.is_finite() && (0.0..=180.0).contains(&self.edge_angle)) {
-            return Some("Enter an edge angle between 0° and 180°.".into());
+            return Some(text!("Enter an edge angle between 0° and 180°."));
         }
         None
     }
@@ -77,9 +82,9 @@ pub fn smooth(
     let n = mesh.triangle_count();
     let chosen = s.selected_only.then(|| mask(selection, n));
     if chosen.as_ref().is_some_and(|c| !c.contains(&true)) {
-        return Err(RepairError::Failed(
-            "Select the triangles to smooth first, or switch off Selected triangles only.".into(),
-        ));
+        return Err(RepairError::Failed(text!(
+            "Select the triangles to smooth first, or switch off Selected triangles only."
+        )));
     }
     let tries = super::remesh::TRIES;
     let mut held = vec![false; mesh.vertex_count()];
@@ -91,7 +96,7 @@ pub fn smooth(
         if !out.changed || before.crossings > 0 {
             return Ok(out);
         }
-        part.stage("Checking the result");
+        part.stage(msg!("Checking the result"));
         let pairs = crate::repair::tritri::intersecting_pairs(&out.mesh, &mut part.sub(0.9, 1.0))?;
         if pairs.is_empty() {
             return Ok(out);
@@ -105,7 +110,7 @@ pub fn smooth(
         last = Some(out);
     }
     // Still crossing: `modify::run` refuses it with its sentence.
-    Ok(last.unwrap_or_else(|| Modified::unchanged(mesh, "No point could be smoothed.")))
+    Ok(last.unwrap_or_else(|| Modified::unchanged(mesh, msg!("No point could be smoothed."))))
 }
 
 fn smooth_once(
@@ -115,7 +120,7 @@ fn smooth_once(
     held: &[bool],
     control: &mut Control,
 ) -> RepairResult<Modified> {
-    control.stage("Smoothing");
+    control.stage(msg!("Smoothing"));
     let mut freedom = freedoms(mesh, chosen, s);
     for (f, &h) in freedom.iter_mut().zip(held) {
         if h {
@@ -168,11 +173,10 @@ fn smooth_once(
         if closed && volume0.abs() > 0.0 {
             restore_volume(&mut work, &freedom, volume0);
         } else {
-            warnings.push(
+            warnings.push(text!(
                 "The part is not closed, so its volume could not be kept; it was smoothed all \
                  the same."
-                    .into(),
-            );
+            ));
         }
     }
     control.progress(1.0);
@@ -185,17 +189,19 @@ fn smooth_once(
         .filter(|(a, b)| a != b)
         .count();
     if moved == 0 {
-        return Ok(Modified::unchanged(mesh, "No point could be smoothed."));
+        return Ok(Modified::unchanged(
+            mesh,
+            msg!("No point could be smoothed."),
+        ));
     }
     let mut out = Modified::moved(
         Mesh {
             positions,
             indices: mesh.indices.clone(),
         },
-        format!(
-            "Smoothed {} {}.",
-            fmt_count(moved as u64),
-            if moved == 1 { "point" } else { "points" }
+        text!(
+            "Smoothed {n} point." | "Smoothed {n} points.",
+            n = fmt_count(moved as u64)
         ),
     );
     out.warnings = warnings;

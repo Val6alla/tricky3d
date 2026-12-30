@@ -291,7 +291,7 @@ fn cut_meta(normal: [f64; 3], offset: f64, cap: bool, gap: f64) -> Map<String, V
     meta
 }
 
-fn cut_job(bundle: Bundle) -> Result<Vec<u8>, String> {
+fn cut_job(bundle: Bundle) -> Result<Vec<u8>, tricky3d_lib::texts::Text> {
     jobs::cut_meshes(bundle, &RepairJobs::default(), &mut |_| {})
 }
 

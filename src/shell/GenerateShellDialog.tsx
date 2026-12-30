@@ -144,7 +144,7 @@ export function ShellWarnings({ made, warnings, onClose }: { made: number; warni
 
 function Running({ progress }: { progress: ShellProgress | null }) {
   const percent = Math.round(Math.min(1, Math.max(0, progress?.fraction ?? 0)) * 100);
-  const step = progress?.stage ?? t("Starting");
+  const step = progress?.stage ? t(progress.stage) : t("Starting");
   const where = progress && progress.parts > 1 ? t("Part {part} of {parts}: ", { part: progress.part + 1, parts: progress.parts }) : "";
   return (
     <div className="shell-running" role="status">

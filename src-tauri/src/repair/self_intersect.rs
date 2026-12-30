@@ -12,14 +12,18 @@ use super::tritri::intersecting_pairs;
 use super::{Control, Origin, Outcome, RepairResult};
 use crate::mesh::{Mesh, fmt_count};
 use crate::ops::compact;
+use crate::{msg, text};
 
 /// Highlights the intersecting triangles and changes nothing.
 pub fn detect(mesh: &Mesh, selection: &[u32], control: &mut Control) -> RepairResult<Outcome> {
     let found = intersecting(mesh, selection, control)?;
     let message = if found.is_empty() {
-        NONE_FOUND.to_string()
+        NONE_FOUND.into()
     } else {
-        format!("Found {}.", triangles(found.len()))
+        text!(
+            "Found {n} self-intersecting triangle." | "Found {n} self-intersecting triangles.",
+            n = fmt_count(found.len() as u64)
+        )
     };
     let mut out = Outcome::unchanged(mesh, message);
     out.highlight = Some(found);
@@ -66,14 +70,22 @@ pub fn split_off(mesh: &Mesh, selection: &[u32], control: &mut Control) -> Repai
     if out == *mesh {
         return Ok(Outcome::unchanged(
             mesh,
-            format!("{} already split off.", triangles_are(found.len())),
+            text!(
+                "The {n} self-intersecting triangle is already split off."
+                    | "The {n} self-intersecting triangles are already split off.",
+                n = fmt_count(found.len() as u64)
+            ),
         ));
     }
     Ok(Outcome {
         mesh: out,
         changed: true,
         origin: Origin::Map(origin),
-        message: format!("Split off {}.", triangles(found.len())),
+        message: text!(
+            "Split off {n} self-intersecting triangle."
+                | "Split off {n} self-intersecting triangles.",
+            n = fmt_count(found.len() as u64)
+        ),
         warnings: Vec::new(),
         highlight: None,
         select: None,
@@ -97,7 +109,10 @@ pub fn remove(mesh: &Mesh, selection: &[u32], control: &mut Control) -> RepairRe
         mesh: out,
         changed: true,
         origin: Origin::Map(kept),
-        message: format!("Removed {}.", triangles(found.len())),
+        message: text!(
+            "Removed {n} self-intersecting triangle." | "Removed {n} self-intersecting triangles.",
+            n = fmt_count(found.len() as u64)
+        ),
         warnings: Vec::new(),
         highlight: None,
         select: None,
@@ -105,7 +120,7 @@ pub fn remove(mesh: &Mesh, selection: &[u32], control: &mut Control) -> RepairRe
     })
 }
 
-const NONE_FOUND: &str = "No self-intersections found.";
+const NONE_FOUND: &str = msg!("No self-intersections found.");
 
 /// Both triangles of every intersecting pair, or with a selection of every pair with a selected
 /// triangle. Sorted.
@@ -133,17 +148,6 @@ fn intersecting(mesh: &Mesh, selection: &[u32], control: &mut Control) -> Repair
         }
     }
     Ok((0..count as u32).filter(|&t| hit[t as usize]).collect())
-}
-
-/// "1 self-intersecting triangle", "1,204 self-intersecting triangles".
-fn triangles(n: usize) -> String {
-    let unit = if n == 1 { "triangle" } else { "triangles" };
-    format!("{} self-intersecting {unit}", fmt_count(n as u64))
-}
-
-/// "The 1 self-intersecting triangle is", "The 12 self-intersecting triangles are".
-fn triangles_are(n: usize) -> String {
-    format!("The {} {}", triangles(n), if n == 1 { "is" } else { "are" })
 }
 
 #[cfg(test)]

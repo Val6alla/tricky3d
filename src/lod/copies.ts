@@ -2,7 +2,8 @@
 // background (src-tauri/src/ops/lighten.rs), with Cancel in the status bar; until a copy is there, and wherever the
 // part itself counts (clicks, measures, tools, exports), it is the full mesh. A copy belongs to its mesh object, and
 // meshes are never changed, so an edit leaves the old copy behind.
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isTauri } from "@tauri-apps/api/core";
+import { invoke } from "../rust";
 import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { decodeBundle, encodeBundle } from "../io/bundle";

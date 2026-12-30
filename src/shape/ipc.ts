@@ -1,5 +1,5 @@
 // Typed wrapper for the shape_run command (src-tauri/src/jobs/solids.rs). Rust does all the geometry.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../rust";
 import { listen } from "@tauri-apps/api/event";
 import { encodeBundle } from "../io/bundle";
 import { analyzed, opResult, partMeshes, type AnalyzedMesh, type PartMesh } from "../io/ipc";

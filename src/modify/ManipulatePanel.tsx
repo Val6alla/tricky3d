@@ -330,7 +330,7 @@ export function ManipulatePanel() {
         </div>
         {busy && (
           <p className="rpanel-muted" role="status">
-            {busy.stage ?? busy.label}…
+            {t(busy.stage ?? busy.label)}…
           </p>
         )}
         {preview && <p className="md-message">{t(preview.message)}</p>}

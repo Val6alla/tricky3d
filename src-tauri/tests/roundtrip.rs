@@ -161,7 +161,7 @@ fn two_writes_to_one_file_at_once_each_leave_a_whole_file() {
     let meshes = [torus(200, 100, 30.0, 10.0), torus(150, 90, 20.0, 5.0)];
     for round in 0..8 {
         let barrier = std::sync::Barrier::new(2);
-        let results: Vec<Result<(), String>> = std::thread::scope(|s| {
+        let results: Vec<Result<(), tricky3d_lib::texts::Text>> = std::thread::scope(|s| {
             let writers: Vec<_> = meshes
                 .iter()
                 .map(|mesh| {

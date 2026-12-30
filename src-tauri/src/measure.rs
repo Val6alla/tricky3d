@@ -8,6 +8,8 @@
 //! first. A circle or sphere goes through the matrix as the points that define it, so it stays
 //! exact under any rotation and uniform scale.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::f64::consts::PI;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -169,7 +171,7 @@ fn basis(n: V3) -> (V3, V3) {
 }
 
 /// A feature carried through `m` (part-local to world, or from one part's frame to another's).
-pub fn transform(f: &Feature, m: &Matrix) -> Result<Feature, String> {
+pub fn transform(f: &Feature, m: &Matrix) -> Result<Feature, Text> {
     let p = |v: V3| transform_point(m, v);
     Ok(match *f {
         Feature::Point { p: v } => Feature::Point { p: p(v) },
@@ -216,13 +218,15 @@ pub fn transform(f: &Feature, m: &Matrix) -> Result<Feature, String> {
 // Fits
 
 /// The circle through three points.
-pub fn circle_through([a, b, c]: [V3; 3]) -> Result<Feature, String> {
+pub fn circle_through([a, b, c]: [V3; 3]) -> Result<Feature, Text> {
     let (ab, ac) = (sub(b, a), sub(c, a));
     let n = cross(ab, ac);
     let nn = dot(n, n);
     let size = length(ab).max(length(ac));
     if nn <= (1e-12 * size * size).powi(2) || !nn.is_finite() {
-        return Err("The three points lie on one line, so no circle passes through them.".into());
+        return Err(text!(
+            "The three points lie on one line, so no circle passes through them."
+        ));
     }
     // Circumcentre: a + (|ac|² (n × ab) + |ab|² (ac × n)) / (2 |n|²).
     let offset = scale(
@@ -241,7 +245,7 @@ pub fn circle_through([a, b, c]: [V3; 3]) -> Result<Feature, String> {
 }
 
 /// The sphere through four points.
-pub fn sphere_through([a, b, c, d]: [V3; 4]) -> Result<Feature, String> {
+pub fn sphere_through([a, b, c, d]: [V3; 4]) -> Result<Feature, Text> {
     // |x − a|² = |x − p|² for p = b, c, d: three linear equations 2 (p − a)·x = |p|² − |a|².
     let rows = [b, c, d].map(|p| (scale(sub(p, a), 2.0), dot(p, p) - dot(a, a)));
     let [r0, r1, r2] = rows.map(|r| r.0);
@@ -251,7 +255,9 @@ pub fn sphere_through([a, b, c, d]: [V3; 4]) -> Result<Feature, String> {
         .map(|p| distance(*p, a))
         .fold(0.0, f64::max);
     if det.abs() <= 1e-12 * size.powi(3) || !det.is_finite() {
-        return Err("The four points lie in one plane, so no sphere passes through them.".into());
+        return Err(text!(
+            "The four points lie in one plane, so no sphere passes through them."
+        ));
     }
     let inv = [cross(r1, r2), cross(r2, r0), cross(r0, r1)];
     let rhs = rows.map(|r| r.1);
@@ -470,11 +476,11 @@ impl MeshIndex {
         ]
     }
 
-    fn check_triangle(&self, t: u32) -> Result<(), String> {
+    fn check_triangle(&self, t: u32) -> Result<(), Text> {
         if (t as usize) < self.normals.len() {
             Ok(())
         } else {
-            Err("The click did not land on the part's surface.".into())
+            Err(text!("The click did not land on the part's surface."))
         }
     }
 
@@ -569,7 +575,7 @@ pub struct Click<'a> {
 }
 
 /// The point a click picks, snapped as asked.
-pub fn snap_point(index: &MeshIndex, click: &Click) -> Result<V3, String> {
+pub fn snap_point(index: &MeshIndex, click: &Click) -> Result<V3, Text> {
     let t = click.triangle;
     index.check_triangle(t)?;
     let hit = click.hit;
@@ -623,13 +629,15 @@ pub fn snap_point(index: &MeshIndex, click: &Click) -> Result<V3, String> {
                 .clip
                 .iter()
                 .min_by(|a, b| plane_distance(a, hit).total_cmp(&plane_distance(b, hit)))
-                .ok_or("Turn on a clip plane to snap to where it cuts the part.")?;
+                .ok_or(msg!(
+                    "Turn on a clip plane to snap to where it cuts the part."
+                ))?;
             let found = if click.snap == Snap::ClipLine {
                 clip_line_point(index, t, hit, plane)
             } else {
                 clip_corner_point(index, t, hit, plane)
             };
-            found.ok_or_else(|| "Click closer to where the clip plane cuts the part.".into())
+            found.ok_or_else(|| text!("Click closer to where the clip plane cuts the part."))
         }
     }
 }
@@ -688,7 +696,7 @@ fn clip_corner_point(index: &MeshIndex, t: u32, hit: V3, plane: &ClipPlane) -> O
 
 /// The straight edge a click picks: the real edge nearest the click (or the nearest side of the
 /// clicked triangle), carried on along edges that keep its direction.
-pub fn pick_edge(index: &MeshIndex, triangle: u32, hit: V3) -> Result<Feature, String> {
+pub fn pick_edge(index: &MeshIndex, triangle: u32, hit: V3) -> Result<Feature, Text> {
     index.check_triangle(triangle)?;
     let start = match index.nearest_feature_edge(triangle, hit) {
         Some((e, _)) => e,
@@ -704,11 +712,16 @@ pub fn pick_edge(index: &MeshIndex, triangle: u32, hit: V3) -> Result<Feature, S
                     };
                     d(x).total_cmp(&d(y))
                 })
-                .ok_or_else(|| format!("The triangle {corners:?} has no edges."))?
+                .ok_or_else(|| {
+                    text!(
+                        "The triangle {corners} has no edges.",
+                        corners = format!("{corners:?}")
+                    )
+                })?
         }
     };
     let [u, v] = index.edges.ends(start);
-    let dir = unit(sub(index.point(v), index.point(u))).ok_or("That edge has no length.")?;
+    let dir = unit(sub(index.point(v), index.point(u))).ok_or(msg!("That edge has no length."))?;
     let cos = STRAIGHT_ANGLE.to_radians().cos();
     // Walks from `from` away from `back` while a real edge carries on in direction `d`.
     let walk = |mut from: u32, mut back: u32, d: V3| {
@@ -748,10 +761,10 @@ pub fn pick_edge(index: &MeshIndex, triangle: u32, hit: V3) -> Result<Feature, S
 
 /// The circle a click on a round edge picks: the chain of real edges through the one nearest the
 /// click, followed round its gentlest turns, trimmed to the part that lies on one circle.
-pub fn pick_circle(index: &MeshIndex, triangle: u32, hit: V3) -> Result<Feature, String> {
+pub fn pick_circle(index: &MeshIndex, triangle: u32, hit: V3) -> Result<Feature, Text> {
     index.check_triangle(triangle)?;
     const NONE_HERE: &str =
-        "No round edge found here. Click on or next to the rim of a hole or a round edge.";
+        msg!("No round edge found here. Click on or next to the rim of a hole or a round edge.");
     let (start, _) = index.nearest_feature_edge(triangle, hit).ok_or(NONE_HERE)?;
     let [u, v] = index.edges.ends(start);
     let turn_cos = 60f64.to_radians().cos();
@@ -837,11 +850,11 @@ pub fn pick_circle(index: &MeshIndex, triangle: u32, hit: V3) -> Result<Feature,
 /// A flat surface a click picks: the triangles joined to the clicked one whose normals stay within
 /// SURFACE_ANGLE of it, as a plane through their centre with their mean normal, and its outline
 /// (x, y, z, x, y, z per border segment; empty for an outline too long to draw).
-pub fn pick_surface(index: &MeshIndex, triangle: u32) -> Result<(Feature, Vec<f64>), String> {
+pub fn pick_surface(index: &MeshIndex, triangle: u32) -> Result<(Feature, Vec<f64>), Text> {
     index.check_triangle(triangle)?;
     let seed = index.normals[triangle as usize];
     if seed == [0.0; 3] {
-        return Err("That triangle has no area; click another one.".into());
+        return Err(text!("That triangle has no area; click another one."));
     }
     let cos = SURFACE_ANGLE.to_radians().cos();
     let count = index.normals.len();
@@ -875,7 +888,7 @@ pub fn pick_surface(index: &MeshIndex, triangle: u32) -> Result<(Feature, Vec<f6
             }
         }
     }
-    let normal = unit(normal).ok_or("That surface has no area; click another one.")?;
+    let normal = unit(normal).ok_or(msg!("That surface has no area; click another one."))?;
     let centre = scale(centre, 1.0 / area_sum.max(1e-300));
     let outline = if border.len() <= 20_000 {
         border
@@ -896,11 +909,11 @@ pub fn pick_surface(index: &MeshIndex, triangle: u32) -> Result<(Feature, Vec<f6
 
 /// A wall's thickness at a click: from the point straight in, against the clicked triangle's
 /// outward normal, to where the ray first leaves the material.
-pub fn pick_wall(index: &MeshIndex, triangle: u32, hit: V3) -> Result<Feature, String> {
+pub fn pick_wall(index: &MeshIndex, triangle: u32, hit: V3) -> Result<Feature, Text> {
     index.check_triangle(triangle)?;
     let n = index.normals[triangle as usize];
     if n == [0.0; 3] {
-        return Err("That triangle has no area; click another one.".into());
+        return Err(text!("That triangle has no area; click another one."));
     }
     let reach = 2.0 * index.diagonal;
     let end = sub(hit, scale(n, reach));
@@ -918,7 +931,9 @@ pub fn pick_wall(index: &MeshIndex, triangle: u32, hit: V3) -> Result<Feature, S
             best = Some(s);
         }
     });
-    let s = best.ok_or("No wall found behind that point: the part is open there.")?;
+    let s = best.ok_or(msg!(
+        "No wall found behind that point: the part is open there."
+    ))?;
     Ok(Feature::Wall {
         from: hit,
         to: sub(hit, scale(n, s)),
@@ -949,11 +964,7 @@ pub(crate) fn ray_triangle(o: V3, d: V3, a: V3, b: V3, c: V3) -> Option<f64> {
 }
 
 /// The feature a click picks, in the clicked part's frame; with a surface's outline.
-pub fn pick(
-    index: &MeshIndex,
-    kind: PickKind,
-    click: &Click,
-) -> Result<(Feature, Vec<f64>), String> {
+pub fn pick(index: &MeshIndex, kind: PickKind, click: &Click) -> Result<(Feature, Vec<f64>), Text> {
     let one = |f: Feature| (f, Vec::new());
     match kind {
         PickKind::Point => snap_point(index, click).map(|p| one(Feature::Point { p })),
@@ -1014,7 +1025,7 @@ pub struct Evaluation {
     /// The features in world space, for drawing.
     pub features: Vec<Feature>,
     /// Said under the value: "The edges are not parallel; this is the shortest distance between them."
-    pub note: Option<String>,
+    pub note: Option<Text>,
 }
 
 fn anchor_of(f: &Feature) -> V3 {
@@ -1093,7 +1104,7 @@ fn circle_to_circle(c1: (V3, V3, f64), c2: (V3, V3, f64)) -> [V3; 2] {
 }
 
 /// The nearest points of two features, and a note when the answer needs one.
-fn closest(a: &Feature, b: &Feature) -> Result<([V3; 2], Option<String>), String> {
+fn closest(a: &Feature, b: &Feature) -> Result<([V3; 2], Option<Text>), Text> {
     use Feature::*;
     if let (
         Circle {
@@ -1113,7 +1124,7 @@ fn closest(a: &Feature, b: &Feature) -> Result<([V3; 2], Option<String>), String
     if let (Some(p), Some(q)) = (as_point(a), as_point(b)) {
         return Ok(([p, q], None));
     }
-    let swap = |r: Result<([V3; 2], Option<String>), String>| r.map(|([x, y], n)| ([y, x], n));
+    let swap = |r: Result<([V3; 2], Option<Text>), Text>| r.map(|([x, y], n)| ([y, x], n));
     match (a, b) {
         (_, Edge { a: e1, b: e2 }) if as_point(a).is_some() => {
             let p = as_point(a).unwrap();
@@ -1126,8 +1137,8 @@ fn closest(a: &Feature, b: &Feature) -> Result<([V3; 2], Option<String>), String
         }
         (Surface { .. }, _) if as_point(b).is_some() => swap(closest(b, a)),
         (Edge { a: a1, b: b1 }, Edge { a: a2, b: b2 }) => {
-            let d1 = unit(sub(*b1, *a1)).ok_or("An edge has no length.")?;
-            let d2 = unit(sub(*b2, *a2)).ok_or("An edge has no length.")?;
+            let d1 = unit(sub(*b1, *a1)).ok_or(msg!("An edge has no length."))?;
+            let d2 = unit(sub(*b2, *a2)).ok_or(msg!("An edge has no length."))?;
             let n = cross(d1, d2);
             if length(n) <= PARALLEL_ANGLE.to_radians().sin() {
                 return Ok(([*a1, on_line(*a1, *a2, *b2)], None));
@@ -1140,10 +1151,12 @@ fn closest(a: &Feature, b: &Feature) -> Result<([V3; 2], Option<String>), String
             let t = (e_ - b_ * d_) / denom;
             Ok((
                 [add(*a1, scale(d1, s)), add(*a2, scale(d2, t))],
-                Some("The edges are not parallel; this is the shortest distance between the lines through them.".into()),
+                Some(text!(
+                    "The edges are not parallel; this is the shortest distance between the lines through them."
+                )),
             ))
         }
-        _ => Err("These two cannot be measured against each other.".into()),
+        _ => Err(text!("These two cannot be measured against each other.")),
     }
 }
 
@@ -1174,12 +1187,12 @@ fn result(kind: &'static str, value: f64, anchor: V3, features: Vec<Feature>) ->
 }
 
 /// What `op` measures on `features` (part-local), taken to world space by `matrix`.
-pub fn evaluate(op: Op, features: &[Feature], matrix: &Matrix) -> Result<Evaluation, String> {
+pub fn evaluate(op: Op, features: &[Feature], matrix: &Matrix) -> Result<Evaluation, Text> {
     let world: Vec<Feature> = features
         .iter()
         .map(|f| transform(f, matrix))
         .collect::<Result<_, _>>()?;
-    let wrong = || -> String { "The measurement's features do not fit its kind.".into() };
+    let wrong = || -> Text { text!("The measurement's features do not fit its kind.") };
     match (op, world.as_slice()) {
         (Op::Distance | Op::CentreDistance, [a, b]) => {
             let ([p, q], note) = if op == Op::CentreDistance {
@@ -1282,8 +1295,8 @@ pub fn evaluate(op: Op, features: &[Feature], matrix: &Matrix) -> Result<Evaluat
                 as_point(b).ok_or_else(wrong)?,
                 as_point(c).ok_or_else(wrong)?,
             );
-            let u = unit(sub(p, q)).ok_or("The first two points are the same.")?;
-            let w = unit(sub(r, q)).ok_or("The last two points are the same.")?;
+            let u = unit(sub(p, q)).ok_or(msg!("The first two points are the same."))?;
+            let w = unit(sub(r, q)).ok_or(msg!("The last two points are the same."))?;
             let mut out = result("angle", degrees(dot(u, w)), q, world.clone());
             out.apex = Some(q);
             out.arms = Some([u, w]);

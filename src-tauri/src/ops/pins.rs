@@ -6,6 +6,8 @@
 //! (`Fit::clear`, exact, since pin and hole are prisms). Where none fits, it is left out and the
 //! result says so. `groove` has a ridge and a groove instead.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::sync::atomic::Ordering;
 
 use rayon::prelude::*;
@@ -43,20 +45,20 @@ pub struct PinSettings {
 const MOST_PINS: usize = 200;
 
 impl PinSettings {
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<Text> {
         let within = |x: f64, lo: f64, hi: f64| x.is_finite() && (lo..=hi).contains(&x);
         let text = if self.count.is_some_and(|n| !(1..=MOST_PINS).contains(&n)) {
-            format!("Enter from 1 to {MOST_PINS} pins.")
+            text!("Enter from 1 to {most_pins} pins.", most_pins = MOST_PINS)
         } else if self.count.is_none() && !within(self.spacing, 1.0, 10_000.0) {
-            "Enter a pin spacing from 1 to 10000 mm.".into()
+            text!("Enter a pin spacing from 1 to 10000 mm.")
         } else if !within(self.diameter, 0.5, 100.0) {
-            "Enter a pin diameter from 0.5 to 100 mm.".into()
+            text!("Enter a pin diameter from 0.5 to 100 mm.")
         } else if !within(self.length, 0.5, 200.0) {
-            "Enter a pin length from 0.5 to 200 mm.".into()
+            text!("Enter a pin length from 0.5 to 200 mm.")
         } else if !within(self.clearance, 0.0, 5.0) {
-            "Enter a clearance from 0 to 5 mm.".into()
+            text!("Enter a clearance from 0 to 5 mm.")
         } else if !within(self.wall, 0.2, 100.0) {
-            "Enter a least wall from 0.2 to 100 mm.".into()
+            text!("Enter a least wall from 0.2 to 100 mm.")
         } else {
             return None;
         };
@@ -338,9 +340,9 @@ fn places(fit: &Fit, plane: &Plane, control: &Control) -> RepairResult<(Vec<P3>,
     let Some(count) = s.count else {
         let step = s.spacing.max(apart);
         if (size[0] / step + 1.0) * (size[1] / step + 1.0) > 40_000.0 {
-            return Err(RepairError::Failed(
-                "The spacing makes too many pins for this part. Enter a wider one.".into(),
-            ));
+            return Err(RepairError::Failed(text!(
+                "The spacing makes too many pins for this part. Enter a wider one."
+            )));
         }
         let (mut good, bad) = sorted(grid(step), s.wall)?;
         // Then along the walls, where the grid put none.
@@ -351,9 +353,10 @@ fn places(fit: &Fit, plane: &Plane, control: &Control) -> RepairResult<(Vec<P3>,
             }
         }
         if good.len() > MOST_PINS {
-            return Err(RepairError::Failed(format!(
-                "The spacing makes {} pins in one part, more than {MOST_PINS}. Enter a wider one.",
-                good.len()
+            return Err(RepairError::Failed(text!(
+                "The spacing makes {n} pins in one part, more than {most}. Enter a wider one.",
+                n = good.len(),
+                most = MOST_PINS
             )));
         }
         let left_out = bad
@@ -434,9 +437,9 @@ pub fn cut(
         v,
         axis,
     };
-    control.stage("Finding room for the pins");
+    control.stage(msg!("Finding room for the pins"));
     let (spots, left_out) = places(&fit, plane, control)?;
-    control.stage("Making the pins");
+    control.stage(msg!("Making the pins"));
     // Pins and holes turn together, or their flat sides would not face each other.
     let tools = |attempt: usize, hole: bool| -> Option<Vec<Mesh>> {
         let outline = settings.outline(hole, attempt as f64 * 0.0484);
@@ -457,8 +460,8 @@ pub fn cut(
         spots.len(),
         tools,
         [
-            "The pins could not be joined cleanly",
-            "Move the plane a little or change the pins' size.",
+            msg!("The pins could not be joined cleanly"),
+            msg!("Move the plane a little or change the pins' size."),
         ],
         control,
     )?;
@@ -471,7 +474,7 @@ fn halves_of(
     plane: &Plane,
     control: &mut Control,
 ) -> RepairResult<Option<(Mesh, Mesh)>> {
-    control.stage("Cutting the part");
+    control.stage(msg!("Cutting the part"));
     let halves = cut_with(part, plane, true, &mut control.sub(0.0, 0.1))?;
     Ok(halves.below.zip(halves.above))
 }
@@ -504,7 +507,7 @@ fn fasten(
         (&out.below, &out.above)
     };
     let solids = [Solid::new(pinned), Solid::new(holed)];
-    let mut last = String::new();
+    let mut last = Text::default();
     let mut around = crate::repair::bvh::EMPTY;
     for attempt in 0..3 {
         let from = 0.3 + 0.23 * attempt as f64;

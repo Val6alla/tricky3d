@@ -6,6 +6,8 @@
 //! stay as they are and never have to be untangled.
 //! Tools should not have faces lying in the part's own: callers place them so.
 
+use crate::texts::{self, Text};
+use crate::{msg, text};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -348,7 +350,7 @@ pub(crate) fn cut(
     keep: Keep,
     whole: bool,
     control: &mut Control,
-) -> RepairResult<Result<Cut, String>> {
+) -> RepairResult<Result<Cut, Text>> {
     let near = near_tools(part_solid, tools);
     let patch: Vec<u32> = (0..part.triangle_count() as u32)
         .filter(|&t| near[t as usize])
@@ -402,8 +404,9 @@ pub(crate) fn cut(
     )? {
         Ok(arr) => arr,
         Err(why) => {
-            return Ok(Err(format!(
-                "the cut could not be worked out exactly ({why})"
+            return Ok(Err(text!(
+                "the cut could not be worked out exactly ({why})",
+                why = why
             )));
         }
     };
@@ -685,16 +688,16 @@ impl Cut {
     }
 
     /// What is wrong with it, "" when nothing is, and the new crossings.
-    fn faults(&self, control: &mut Control) -> RepairResult<(String, Vec<(u32, u32)>)> {
+    fn faults(&self, control: &mut Control) -> RepairResult<(Text, Vec<(u32, u32)>)> {
         let status = status::analyze(&self.mesh, &mut control.sub(0.0, 0.3))?.status;
         let pairs = self.new_crossings(&mut control.sub(0.3, 1.0))?;
         let what = [
-            (!status.closed).then_some("not closed"),
-            (!status.oriented).then_some("not oriented"),
-            (!pairs.is_empty()).then_some("with crossing triangles"),
+            (!status.closed).then_some(msg!("not closed")),
+            (!status.oriented).then_some(msg!("not oriented")),
+            (!pairs.is_empty()).then_some(CROSSING),
         ];
-        let what: Vec<&str> = what.into_iter().flatten().collect();
-        Ok((what.join(" and "), pairs))
+        let what = what.into_iter().flatten().map(Text::from).collect();
+        Ok((texts::join(what, texts::and), pairs))
     }
 
     /// Where two layers of the part lie on each other, the tools' surface has the points of both along
@@ -1075,7 +1078,7 @@ pub(crate) fn try_cut(
     keep: Keep,
     whole: bool,
     control: &mut Control,
-) -> RepairResult<Result<Mesh, String>> {
+) -> RepairResult<Result<Mesh, Text>> {
     let bodies = part_solid.bodies(part);
     if bodies.is_empty() {
         return try_body(part, part_solid, tools, keep, whole, control);
@@ -1128,7 +1131,7 @@ fn grow_together(
     met: &[Vec<usize>],
     whole: bool,
     control: &mut Control,
-) -> RepairResult<Result<Mesh, String>> {
+) -> RepairResult<Result<Mesh, Text>> {
     // Tools with the bodies they grow together with; a body is in one group at most.
     let mut groups: Vec<(Vec<usize>, Vec<usize>)> = Vec::new();
     for t in 0..tools.len() {
@@ -1218,6 +1221,8 @@ fn crosses_itself(
     Ok(!tritri::intersecting_pairs(&near, control)?.is_empty())
 }
 
+const CROSSING: &str = msg!("with crossing triangles");
+
 /// One cut, checked: closed, oriented and free of new crossings, or what is wrong with it.
 fn try_body(
     part: &Mesh,
@@ -1226,7 +1231,7 @@ fn try_body(
     keep: Keep,
     whole: bool,
     control: &mut Control,
-) -> RepairResult<Result<Mesh, String>> {
+) -> RepairResult<Result<Mesh, Text>> {
     let mut made = match cut(
         part,
         part_solid,
@@ -1243,19 +1248,18 @@ fn try_body(
         return Ok(Ok(made.mesh));
     }
     let (mut what, mut pairs) = made.faults(&mut control.sub(0.7, 0.75))?;
-    if what == "with crossing triangles" {
+    if what == CROSSING {
         made.redraw_folds();
         (what, pairs) = made.faults(&mut control.sub(0.75, 0.8))?;
     }
     // Such a crossing comes from rounding alone and is no deeper than that. In a part that crosses itself
     // there anyway it does no harm, and mending would move points of the part.
     if what.is_empty()
-        || what == "with crossing triangles"
-            && crosses_itself(part, part_solid, tools, &mut control.sub(0.8, 0.8))?
+        || what == CROSSING && crosses_itself(part, part_solid, tools, &mut control.sub(0.8, 0.8))?
     {
         return Ok(Ok(made.mesh));
     }
-    if what != "with crossing triangles" {
+    if what != CROSSING {
         return Ok(Err(what));
     }
     let mut mended = mend_rounding(&made, &pairs, &mut control.sub(0.8, 0.9))?;
@@ -1277,8 +1281,8 @@ pub(crate) fn sound_cut(
     keep: Keep,
     whole: bool,
     control: &mut Control,
-) -> RepairResult<Result<Mesh, String>> {
-    let mut last = String::new();
+) -> RepairResult<Result<Mesh, Text>> {
+    let mut last = Text::default();
     for attempt in 0..3 {
         let span = 1.0 / 3.0;
         let mut part_control = control.sub(attempt as f64 * span, (attempt + 1) as f64 * span);
@@ -1339,11 +1343,16 @@ pub(crate) fn refusal(
         }
     }
     Ok(RepairError::Failed(if own.is_empty() {
-        format!("{what} (the result was {why}). {advice}")
+        text!(
+            "{what} (the result was {why}). {advice}",
+            what = what,
+            why = why,
+            advice = advice
+        )
     } else {
-        format!(
-            "{what}, since the part's own surface crosses itself there. Run Extended repair on the \
-             part first, then try again."
+        text!(
+            "{what}, since the part's own surface crosses itself there. Run Extended repair on the part first, then try again.",
+            what = what
         )
     }))
 }

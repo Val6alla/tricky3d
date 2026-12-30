@@ -5,6 +5,7 @@
 use super::exact::{collinear, dot, normal, vertex};
 use super::{Control, Origin, Outcome, RepairError, RepairResult};
 use crate::mesh::{Mesh, fmt_count};
+use crate::{msg, text};
 
 /// One vertex and where it goes (world space, mm).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,22 +30,22 @@ pub fn move_node(mesh: &Mesh, step: &NodeMove, control: &mut Control) -> RepairR
         .map(|(t, _)| t as u32)
         .collect();
     if (v as usize) >= mesh.vertex_count() || around.is_empty() {
-        return Err(RepairError::Failed(
-            "The point to move is not part of the working copy any more.".into(),
-        ));
+        return Err(RepairError::Failed(text!(
+            "The point to move is not part of the working copy any more."
+        )));
     }
     if !step
         .to
         .iter()
         .all(|x| x.is_finite() && x.abs() < f32::MAX as f64)
     {
-        return Err(RepairError::Failed(
-            "The point cannot go there: its position is not a number.".into(),
-        ));
+        return Err(RepairError::Failed(text!(
+            "The point cannot go there: its position is not a number."
+        )));
     }
     let to = step.to.map(|x| x as f32);
     if to == mesh.vertex(v) {
-        return Ok(Outcome::unchanged(mesh, "The point did not move."));
+        return Ok(Outcome::unchanged(mesh, msg!("The point did not move.")));
     }
     let mut out = mesh.clone();
     out.positions[v as usize * 3..v as usize * 3 + 3].copy_from_slice(&to);
@@ -67,25 +68,18 @@ pub fn move_node(mesh: &Mesh, step: &NodeMove, control: &mut Control) -> RepairR
     }
     control.progress(1.0);
     let mut warnings = Vec::new();
-    let triangles = |n: u64| {
-        if n == 1 {
-            "1 triangle".to_string()
-        } else {
-            format!("{} triangles", fmt_count(n))
-        }
-    };
     if turned > 0 {
-        let verb = if turned == 1 { "faces" } else { "face" };
-        warnings.push(format!(
-            "{} round the point now {verb} the other way.",
-            triangles(turned)
+        warnings.push(text!(
+            "{n} triangle round the point now faces the other way."
+                | "{n} triangles round the point now face the other way.",
+            n = fmt_count(turned)
         ));
     }
     if flat > 0 {
-        let verb = if flat == 1 { "has" } else { "have" };
-        warnings.push(format!(
-            "{} round the point {verb} no area now.",
-            triangles(flat)
+        warnings.push(text!(
+            "{n} triangle round the point has no area now."
+                | "{n} triangles round the point have no area now.",
+            n = fmt_count(flat)
         ));
     }
     let [x, y, z] = to;
@@ -93,7 +87,12 @@ pub fn move_node(mesh: &Mesh, step: &NodeMove, control: &mut Control) -> RepairR
         mesh: out,
         changed: true,
         origin: Origin::Same,
-        message: format!("Moved the point to {x:.4}, {y:.4}, {z:.4}."),
+        message: text!(
+            "Moved the point to {x}, {y}, {z}.",
+            x = format!("{x:.4}"),
+            y = format!("{y:.4}"),
+            z = format!("{z:.4}")
+        ),
         warnings,
         concerns: Vec::new(),
         highlight: None,

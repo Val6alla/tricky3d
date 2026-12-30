@@ -1,9 +1,11 @@
 //! Invert negative shells: turn every closed shell whose signed volume is negative. Ignores the
 //! selection.
 
-use super::tiny_shells::{measure_shells, plural};
+use super::tiny_shells::measure_shells;
 use super::{Control, Origin, Outcome, RepairResult};
 use crate::mesh::Mesh;
+use crate::mesh::fmt_count;
+use crate::{msg, text};
 
 /// Turns every triangle of each closed shell (triangles joined through shared vertices whose edges
 /// all have exactly two sides) with negative volume. Open shells have no volume to go by, and a
@@ -19,7 +21,10 @@ pub fn run(mesh: &Mesh, selection: &[u32], control: &mut Control) -> RepairResul
     let negative: Vec<bool> = shells.iter().map(|s| s.closed && s.volume < 0.0).collect();
     let count = negative.iter().filter(|&&n| n).count();
     if count == 0 {
-        return Ok(Outcome::unchanged(mesh, "No negative shells to invert."));
+        return Ok(Outcome::unchanged(
+            mesh,
+            msg!("No negative shells to invert."),
+        ));
     }
     let mut out = mesh.clone();
     let mut turned = 0;
@@ -34,10 +39,10 @@ pub fn run(mesh: &Mesh, selection: &[u32], control: &mut Control) -> RepairResul
         mesh: out,
         changed: true,
         origin: Origin::Same,
-        message: format!(
-            "Inverted {} ({}).",
-            plural(count, "shell", "shells"),
-            plural(turned, "triangle", "triangles")
+        message: text!(
+            "Inverted {n} shell ({triangles})." | "Inverted {n} shells ({triangles}).",
+            n = fmt_count(count as u64),
+            triangles = super::edit::triangles(turned)
         ),
         warnings: Vec::new(),
         highlight: None,

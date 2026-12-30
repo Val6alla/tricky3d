@@ -10,6 +10,8 @@ use super::edit::{NOTHING_SELECTED, selected_mask, triangles};
 use super::topology::{Edges, NONE, side_ends};
 use super::{Control, Origin, Outcome, RepairResult};
 use crate::mesh::{Mesh, fmt_count};
+use crate::texts::Text;
+use crate::{msg, text};
 
 /// Triangles between cancel checks.
 const CHECK_EVERY: usize = 1 << 16;
@@ -34,10 +36,13 @@ pub fn subdivide(mesh: &Mesh, selection: &[u32], control: &mut Control) -> Repai
         }
     }
     let Some(out) = split_edges(mesh, &edges, &split, control)? else {
-        return Ok(Outcome::unchanged(mesh, "No triangles to subdivide."));
+        return Ok(Outcome::unchanged(mesh, msg!("No triangles to subdivide.")));
     };
     let added = out.mesh.triangle_count() - mesh.triangle_count();
-    Ok(cleared(out, format!("Added {}.", triangles(added))))
+    Ok(cleared(
+        out,
+        text!("Added {triangles}.", triangles = triangles(added)),
+    ))
 }
 
 /// Puts a point at the centre of each selected triangle and joins it to the three corners. The
@@ -76,10 +81,12 @@ pub fn add_point(mesh: &Mesh, selection: &[u32], control: &mut Control) -> Repai
         mesh: Mesh { positions, indices },
         origin,
     };
-    let unit = if count == 1 { "point" } else { "points" };
     Ok(cleared(
         out,
-        format!("Added {} {unit}.", fmt_count(count as u64)),
+        text!(
+            "Added {n} point." | "Added {n} points.",
+            n = fmt_count(count as u64)
+        ),
     ))
 }
 
@@ -90,7 +97,7 @@ pub(crate) struct Split {
 }
 
 /// The edit's outcome, with nothing selected afterwards.
-fn cleared(out: Split, message: String) -> Outcome {
+fn cleared(out: Split, message: Text) -> Outcome {
     Outcome {
         mesh: out.mesh,
         changed: true,

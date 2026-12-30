@@ -19,6 +19,8 @@ export interface Message {
   /** The text for a count of one, when it differs; the count is the value `n`. */
   one?: string;
   values?: Values;
+  /** Stands inside a sentence, without its capital (`mid`). */
+  mid?: boolean;
 }
 
 /** The languages, each by its own name. One shows in Settings once its file is in src/locales. */
@@ -178,7 +180,8 @@ export function tn(one: string, other: string, n: number, values: Values = {}): 
 export function tm(message: Message | string): string {
   if (typeof message === "string") return t(message);
   const values = message.values ?? {};
-  return message.one === undefined ? t(message.text, values) : tn(message.one, message.text, countOf(values.n), values);
+  const text = message.one === undefined ? t(message.text, values) : tn(message.one, message.text, countOf(values.n), values);
+  return message.mid ? mid(text) : text;
 }
 
 /** A name that stands inside a sentence, without its capital: "merge parts". German keeps the capitals of its nouns. */

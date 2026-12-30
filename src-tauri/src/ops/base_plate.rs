@@ -2,6 +2,8 @@
 //! them. The parts stay where they are and the plate goes under their lowest point, unless they are to be raised so
 //! the plate stands where they stood.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use serde::Deserialize;
 
 use super::solid::{Keep, Solid, box_round, prism, refusal, round, sound_cut};
@@ -37,12 +39,12 @@ pub struct BasePlateSettings {
 const SINK: f64 = 0.2;
 
 impl BasePlateSettings {
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<Text> {
         let within = |x: f64, lo: f64, hi: f64| x.is_finite() && (lo..=hi).contains(&x);
         if !within(self.thickness, 0.2, 100.0) {
-            Some("Enter a thickness from 0.2 to 100 mm.".into())
+            Some(text!("Enter a thickness from 0.2 to 100 mm."))
         } else if !within(self.margin, 0.1, 500.0) {
-            Some("Enter a margin from 0.1 to 500 mm.".into())
+            Some(text!("Enter a margin from 0.1 to 500 mm."))
         } else {
             None
         }
@@ -125,8 +127,8 @@ pub fn plate(part: &Mesh, s: &BasePlateSettings, control: &mut Control) -> Repai
     if let Some(problem) = s.problem() {
         return Err(RepairError::Failed(problem));
     }
-    let failed = |why: &str| RepairError::Failed(why.into());
-    let floor = f64::from(bounds(part).ok_or_else(|| failed("It is empty."))?[0][2]);
+    let failed = |why: &'static str| RepairError::Failed(why.into());
+    let floor = f64::from(bounds(part).ok_or_else(|| failed(msg!("It is empty.")))?[0][2]);
     let outline = outline(part, s);
     let make = |top: f64| {
         prism(
@@ -147,15 +149,15 @@ pub fn plate(part: &Mesh, s: &BasePlateSettings, control: &mut Control) -> Repai
                 return Err(refusal(
                     part,
                     &box_round(&make(floor + 2.0 * SINK)),
-                    "The plate could not be joined cleanly",
+                    msg!("The plate could not be joined cleanly"),
                     &why,
-                    "Change its thickness or margin a little.",
+                    msg!("Change its thickness or margin a little."),
                     control,
                 )?);
             }
         }
     } else {
-        make(floor).ok_or_else(|| failed("It is too thin to stand on a plate."))?
+        make(floor).ok_or_else(|| failed(msg!("It is too thin to stand on a plate.")))?
     };
     if s.raise {
         translate(&mut made, [0.0, 0.0, s.thickness]);

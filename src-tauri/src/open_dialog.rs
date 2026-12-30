@@ -12,6 +12,7 @@
 #[cfg(target_os = "macos")]
 mod macos;
 
+use crate::texts::Text;
 use std::path::{Path, PathBuf};
 
 use tauri::Window;
@@ -115,7 +116,7 @@ pub fn pick(
     title: &str,
     filters: Vec<Filter>,
     multiple: bool,
-) -> Result<Vec<PathBuf>, String> {
+) -> Result<Vec<PathBuf>, Text> {
     #[cfg(target_os = "macos")]
     return macos::pick(window, title, filters, multiple);
     #[cfg(not(target_os = "macos"))]

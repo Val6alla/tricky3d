@@ -4,6 +4,8 @@
 //! runs below normal priority on at most all cores but one (src/workers.rs). The file commands
 //! first check the path against src/grants.rs.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -38,18 +40,18 @@ pub struct ImportProgress {
 }
 
 async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
+    work: impl FnOnce() -> Result<T, Text> + Send + 'static,
+) -> Result<T, Text> {
     tauri::async_runtime::spawn_blocking(work)
         .await
-        .map_err(|e| format!("The background task stopped unexpectedly ({e})."))?
+        .map_err(|e| text!("The background task stopped unexpectedly ({e}).", e = e))?
 }
 
 /// A job that reads or changes meshes: on a thread of its own below normal priority, with its
 /// parallel loops on the worker pool (src/workers.rs).
 async fn heavy<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
+    work: impl FnOnce() -> Result<T, Text> + Send + 'static,
+) -> Result<T, Text> {
     blocking(move || workers::run(work)).await
 }
 
@@ -64,8 +66,13 @@ fn progress_to(channel: Channel<ImportProgress>) -> Progress<'static> {
 }
 
 /// A raw-body request (`invoke(cmd, ArrayBuffer)`) decoded as a bundle.
-fn bundle_of(request: &Request<'_>, action: &str) -> Result<Bundle, String> {
-    let wrong_form = || format!("Could not {action}: the mesh data arrived in the wrong form.");
+fn bundle_of(request: &Request<'_>, failed: &'static str) -> Result<Bundle, Text> {
+    let wrong_form = || {
+        text!(
+            "{failed}: the mesh data arrived in the wrong form.",
+            failed = Text::from(failed)
+        )
+    };
     let fallback;
     let bytes: &[u8] = match request.body() {
         InvokeBody::Raw(bytes) => bytes,
@@ -81,7 +88,13 @@ fn bundle_of(request: &Request<'_>, action: &str) -> Result<Bundle, String> {
         }
         InvokeBody::Json(_) => return Err(wrong_form()),
     };
-    bundle::decode(bytes).map_err(|reason| format!("Could not {action}: {reason}."))
+    bundle::decode(bytes).map_err(|reason| {
+        text!(
+            "{failed}: {reason}.",
+            failed = Text::from(failed),
+            reason = reason
+        )
+    })
 }
 
 /// The bundle's target path, for the grant check. A missing or blank path passes here and fails in
@@ -99,7 +112,7 @@ pub async fn import_mesh(
     merge: bool,
     units: Option<f64>,
     on_progress: Channel<ImportProgress>,
-) -> Result<Response, String> {
+) -> Result<Response, Text> {
     let file = PathBuf::from(&path);
     grants.check_read(&file)?;
     let options = crate::formats::ImportOptions { merge, units };
@@ -117,7 +130,7 @@ pub async fn open_project(
     grants: State<'_, Grants>,
     path: String,
     on_progress: Channel<ImportProgress>,
-) -> Result<Response, String> {
+) -> Result<Response, Text> {
     let file = PathBuf::from(&path);
     grants.check_read(&file)?;
     let (bytes, sources) = heavy(move || {
@@ -137,7 +150,7 @@ pub async fn open_project(
 /// so the menu read next has it. The list is a convenience: a failure to keep it is logged, never
 /// shown.
 async fn remember_recent(app: &AppHandle, file: &Path, kind: recent::Kind) {
-    let Ok(dir) = config_dir(app, "Could not keep the recent files") else {
+    let Ok(dir) = config_dir(app, msg!("Could not keep the recent files")) else {
         return;
     };
     let file = file.to_path_buf();
@@ -148,8 +161,8 @@ async fn remember_recent(app: &AppHandle, file: &Path, kind: recent::Kind) {
 
 /// File › Recent files: the list, newest first, without files that are gone.
 #[tauri::command]
-pub async fn recent_list(app: AppHandle) -> Result<Vec<recent::Entry>, String> {
-    let dir = config_dir(&app, "Could not read the recent files")?;
+pub async fn recent_list(app: AppHandle) -> Result<Vec<recent::Entry>, Text> {
+    let dir = config_dir(&app, msg!("Could not read the recent files"))?;
     blocking(move || Ok(recent::list(&dir))).await
 }
 
@@ -160,14 +173,14 @@ pub async fn recent_open(
     app: AppHandle,
     grants: State<'_, Grants>,
     path: String,
-) -> Result<recent::Kind, String> {
-    let dir = config_dir(&app, "Could not read the recent files")?;
+) -> Result<recent::Kind, Text> {
+    let dir = config_dir(&app, msg!("Could not read the recent files"))?;
     let file = PathBuf::from(&path);
     let entry = blocking(move || Ok(recent::find(&dir, &file))).await?;
     let Some(entry) = entry else {
-        return Err(format!(
-            "\"{}\" is no longer there, so it was taken off the recent files.",
-            crate::formats::display_name(Path::new(&path))
+        return Err(text!(
+            "\"{name}\" is no longer there, so it was taken off the recent files.",
+            name = crate::formats::display_name(Path::new(&path))
         ));
     };
     match entry.kind {
@@ -181,8 +194,8 @@ pub async fn recent_open(
 pub async fn export_mesh(
     grants: State<'_, Grants>,
     request: Request<'_>,
-) -> Result<Vec<String>, String> {
-    let bundle = bundle_of(&request, "export")?;
+) -> Result<Vec<String>, Text> {
+    let bundle = bundle_of(&request, msg!("Could not export"))?;
     if let Some(path) = target_path(&bundle.meta) {
         let extension = bundle
             .meta
@@ -190,7 +203,7 @@ pub async fn export_mesh(
             .and_then(Value::as_str)
             .and_then(ExportFormat::parse)
             .map_or("", ExportFormat::extension);
-        grants.check_write(path, extension, "write")?;
+        grants.check_write(path, extension, msg!("Could not write"))?;
     }
     heavy(move || jobs::export_mesh(bundle)).await
 }
@@ -201,8 +214,8 @@ pub async fn export_each(
     window: Window,
     grants: State<'_, Grants>,
     request: Request<'_>,
-) -> Result<jobs::EachResult, String> {
-    let bundle = bundle_of(&request, "export")?;
+) -> Result<jobs::EachResult, Text> {
+    let bundle = bundle_of(&request, msg!("Could not export"))?;
     if let Some(path) = target_path(&bundle.meta) {
         grants.check_each(path)?;
     }
@@ -222,11 +235,11 @@ pub async fn save_project(
     app: AppHandle,
     grants: State<'_, Grants>,
     request: Request<'_>,
-) -> Result<(), String> {
-    let bundle = bundle_of(&request, "save the project")?;
+) -> Result<(), Text> {
+    let bundle = bundle_of(&request, msg!("Could not save the project"))?;
     let path = target_path(&bundle.meta).map(Path::to_path_buf);
     if let Some(path) = &path {
-        grants.check_write(path, "3mf", "save")?;
+        grants.check_write(path, "3mf", msg!("Could not save"))?;
     }
     heavy(move || jobs::save_project(bundle)).await?;
     if let Some(path) = &path {
@@ -248,15 +261,15 @@ fn autosave_session(state: &AutosaveState) -> std::sync::MutexGuard<'_, Option<a
 /// Writes the open project as the next autosave, into the app's data folder, and keeps the newest
 /// three. The bundle is a project's (src/io/files.ts projectMesh) without a path.
 #[tauri::command]
-pub async fn autosave_write(app: AppHandle, request: Request<'_>) -> Result<(), String> {
-    let bundle = bundle_of(&request, "save the project automatically")?;
+pub async fn autosave_write(app: AppHandle, request: Request<'_>) -> Result<(), Text> {
+    let bundle = bundle_of(&request, msg!("Could not save the project automatically"))?;
     let state = app.state::<AutosaveState>();
     let path = {
         let mut session = autosave_session(&state);
         let Some(session) = session.as_mut() else {
-            return Err(
-                "Could not save the project automatically: its folder cannot be used.".into(),
-            );
+            return Err(text!(
+                "Could not save the project automatically: its folder cannot be used."
+            ));
         };
         session.next_file()
     };
@@ -281,11 +294,11 @@ pub async fn autosave_restore(
     state: State<'_, AutosaveState>,
     id: String,
     on_progress: Channel<ImportProgress>,
-) -> Result<Response, String> {
+) -> Result<Response, Text> {
     let file = autosave_session(&state)
         .as_ref()
         .and_then(|s| s.file(&id))
-        .ok_or_else(|| "Could not restore the project: its autosave is gone.".to_string())?;
+        .ok_or_else(|| text!("Could not restore the project: its autosave is gone."))?;
     let bytes = heavy(move || {
         jobs::open_project_with_sources(&file, &mut progress_to(on_progress)).map(|(b, _)| b)
     })
@@ -302,8 +315,8 @@ pub fn autosave_dismiss(state: State<'_, AutosaveState>) {
 }
 
 #[tauri::command]
-pub async fn mesh_stats(request: Request<'_>) -> Result<Vec<MeshStats>, String> {
-    let bundle = bundle_of(&request, "measure the part")?;
+pub async fn mesh_stats(request: Request<'_>) -> Result<Vec<MeshStats>, Text> {
+    let bundle = bundle_of(&request, msg!("Could not measure the part"))?;
     heavy(move || jobs::mesh_stats(bundle)).await
 }
 
@@ -312,30 +325,30 @@ pub async fn mesh_stats(request: Request<'_>) -> Result<Vec<MeshStats>, String> 
 
 /// Where a part's loose pieces are in its mesh now (src/loose/pieces.ts).
 #[tauri::command]
-pub async fn find_pieces(request: Request<'_>) -> Result<Vec<Option<shape::Loose>>, String> {
-    let bundle = bundle_of(&request, "check the loose pieces")?;
+pub async fn find_pieces(request: Request<'_>) -> Result<Vec<Option<shape::Loose>>, Text> {
+    let bundle = bundle_of(&request, msg!("Could not check the loose pieces"))?;
     heavy(move || jobs::find_pieces(bundle)).await
 }
 
 #[tauri::command]
-pub async fn split_shells(request: Request<'_>) -> Result<Response, String> {
-    let bundle = bundle_of(&request, "split the part")?;
+pub async fn split_shells(request: Request<'_>) -> Result<Response, Text> {
+    let bundle = bundle_of(&request, msg!("Could not split the part"))?;
     heavy(move || jobs::split_shells(bundle))
         .await
         .map(Response::new)
 }
 
 #[tauri::command]
-pub async fn merge_meshes(request: Request<'_>) -> Result<Response, String> {
-    let bundle = bundle_of(&request, "merge the parts")?;
+pub async fn merge_meshes(request: Request<'_>) -> Result<Response, Text> {
+    let bundle = bundle_of(&request, msg!("Could not merge the parts"))?;
     heavy(move || jobs::merge_meshes(bundle))
         .await
         .map(Response::new)
 }
 
 #[tauri::command]
-pub async fn cut_meshes(window: Window, request: Request<'_>) -> Result<Response, String> {
-    let bundle = bundle_of(&request, "cut the part")?;
+pub async fn cut_meshes(window: Window, request: Request<'_>) -> Result<Response, Text> {
+    let bundle = bundle_of(&request, msg!("Could not cut the part"))?;
     heavy(move || {
         let registry = window.state::<RepairJobs>();
         jobs::cut_meshes(bundle, &registry, &mut |progress| {
@@ -347,8 +360,8 @@ pub async fn cut_meshes(window: Window, request: Request<'_>) -> Result<Response
 }
 
 #[tauri::command]
-pub async fn analyze_meshes(request: Request<'_>) -> Result<Response, String> {
-    let bundle = bundle_of(&request, "measure the part")?;
+pub async fn analyze_meshes(request: Request<'_>) -> Result<Response, Text> {
+    let bundle = bundle_of(&request, msg!("Could not measure the part"))?;
     heavy(move || jobs::analyze_meshes(bundle))
         .await
         .map(Response::new)
@@ -389,7 +402,7 @@ pub async fn pick_files(
     window: Window,
     title: String,
     multiple: bool,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, Text> {
     // The dialog shows on the main thread and is waited for here.
     blocking(move || {
         let picked = open_dialog::pick(&window, &title, open_dialog::mesh_filters(), multiple)?;
@@ -408,7 +421,7 @@ pub async fn pick_files(
 /// import pick up as an Open pick. A 3MF picked here opens as a project and may be written once it
 /// has (Grants::allow_project); any other mesh file may only be read, as the part of a new project.
 #[tauri::command]
-pub async fn pick_open_file(window: Window) -> Result<Option<String>, String> {
+pub async fn pick_open_file(window: Window) -> Result<Option<String>, Text> {
     blocking(move || {
         let Some(path) =
             open_dialog::pick(&window, "Open", open_dialog::mesh_filters(), false)?.pop()
@@ -468,7 +481,7 @@ pub async fn pick_save_file(
     default_path: Option<String>,
     fallback_folder: Option<String>,
     filters: Vec<FileFilter>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, Text> {
     let mut dialog = file_dialog(&window, title, &filters);
     let (folder, name) = save_start(&grants, default_path, fallback_folder);
     if let Some(folder) = folder {
@@ -510,7 +523,7 @@ pub async fn pick_export_file(
     fallback_folder: Option<String>,
     format: String,
     each: bool,
-) -> Result<Option<ExportPick>, String> {
+) -> Result<Option<ExportPick>, Text> {
     let (folder, name) = save_start(&grants, default_path, fallback_folder);
     let request = save_dialog::export_request(title, folder, name, &format);
     // One file per part writes files named after the parts, not the file picked, and the window asks
@@ -548,8 +561,8 @@ pub fn repair_catalog() -> Catalog {
 }
 
 #[tauri::command]
-pub async fn repair_run(window: Window, request: Request<'_>) -> Result<Response, String> {
-    let bundle = bundle_of(&request, "run the repair")?;
+pub async fn repair_run(window: Window, request: Request<'_>) -> Result<Response, Text> {
+    let bundle = bundle_of(&request, msg!("Could not run the repair"))?;
     heavy(move || {
         let registry = window.state::<RepairJobs>();
         jobs::repair_run(bundle, &registry, &mut |progress| {
@@ -568,30 +581,30 @@ pub fn repair_cancel(registry: State<'_, RepairJobs>, job: u64) {
 }
 
 #[tauri::command]
-pub async fn repair_check(request: Request<'_>) -> Result<Vec<RepairCheck>, String> {
-    let bundle = bundle_of(&request, "check the part")?;
+pub async fn repair_check(request: Request<'_>) -> Result<Vec<RepairCheck>, Text> {
+    let bundle = bundle_of(&request, msg!("Could not check the part"))?;
     heavy(move || jobs::repair_check(bundle)).await
 }
 
 #[tauri::command]
-pub async fn repair_shells(request: Request<'_>) -> Result<Response, String> {
-    let bundle = bundle_of(&request, "list the shells")?;
+pub async fn repair_shells(request: Request<'_>) -> Result<Response, Text> {
+    let bundle = bundle_of(&request, msg!("Could not list the shells"))?;
     heavy(move || jobs::repair_shells(bundle))
         .await
         .map(Response::new)
 }
 
 #[tauri::command]
-pub async fn repair_open_edges(request: Request<'_>) -> Result<Response, String> {
-    let bundle = bundle_of(&request, "list the open edges")?;
+pub async fn repair_open_edges(request: Request<'_>) -> Result<Response, Text> {
+    let bundle = bundle_of(&request, msg!("Could not list the open edges"))?;
     heavy(move || jobs::repair_open_edges(bundle))
         .await
         .map(Response::new)
 }
 
 #[tauri::command]
-pub async fn repair_cut_path(window: Window, request: Request<'_>) -> Result<Response, String> {
-    let bundle = bundle_of(&request, "show the cut line")?;
+pub async fn repair_cut_path(window: Window, request: Request<'_>) -> Result<Response, Text> {
+    let bundle = bundle_of(&request, msg!("Could not show the cut line"))?;
     heavy(move || jobs::repair_cut_path(bundle, &window.state::<CutCache>()))
         .await
         .map(Response::new)
@@ -613,8 +626,8 @@ pub fn library_catalog() -> Vec<crate::library::Item> {
 }
 
 #[tauri::command]
-pub async fn library_build(window: Window, request: Request<'_>) -> Result<Response, String> {
-    let bundle = bundle_of(&request, "make the part")?;
+pub async fn library_build(window: Window, request: Request<'_>) -> Result<Response, Text> {
+    let bundle = bundle_of(&request, msg!("Could not make the part"))?;
     heavy(move || {
         let registry = window.state::<RepairJobs>();
         jobs::library_build(bundle, &registry, &mut |progress| {
@@ -633,7 +646,7 @@ const MAX_PICTURE_BYTES: u64 = 64 << 20;
 /// bytes for the window to decode; empty when the dialog is cancelled. The path never reaches the
 /// window, so nothing is granted.
 #[tauri::command]
-pub async fn library_pick_image(window: Window) -> Result<Response, String> {
+pub async fn library_pick_image(window: Window) -> Result<Response, Text> {
     blocking(move || {
         let Some(path) = open_dialog::pick(
             &window,
@@ -645,12 +658,18 @@ pub async fn library_pick_image(window: Window) -> Result<Response, String> {
             return Ok(Response::new(Vec::new()));
         };
         let name = crate::formats::display_name(&path);
-        let fail = |reason: String| format!("Could not read \"{name}\": {reason}.");
+        let fail = |reason: Text| {
+            text!(
+                "Could not read \"{name}\": {reason}.",
+                name = name,
+                reason = reason
+            )
+        };
         let size = std::fs::metadata(&path)
             .map_err(|e| fail(crate::formats::read_error(&e)))?
             .len();
         if size > MAX_PICTURE_BYTES {
-            return Err(fail("the picture is larger than 64 MB".into()));
+            return Err(fail(text!("the picture is larger than 64 MB")));
         }
         let bytes = std::fs::read(&path).map_err(|e| fail(crate::formats::read_error(&e)))?;
         let mut out = Vec::with_capacity(4 + name.len() + bytes.len());
@@ -667,7 +686,7 @@ pub async fn library_pick_image(window: Window) -> Result<Response, String> {
 
 /// The fonts a label may use: the bundled one first, then those installed on this computer.
 #[tauri::command]
-pub async fn label_fonts(window: Window) -> Result<Vec<crate::label::FontInfo>, String> {
+pub async fn label_fonts(window: Window) -> Result<Vec<crate::label::FontInfo>, Text> {
     blocking(move || {
         Ok(window
             .state::<jobs::Fonts>()
@@ -680,8 +699,8 @@ pub async fn label_fonts(window: Window) -> Result<Vec<crate::label::FontInfo>, 
 pub async fn label_shape(
     window: Window,
     request: Request<'_>,
-) -> Result<crate::label::ShapeReply, String> {
-    let bundle = bundle_of(&request, "draw the label")?;
+) -> Result<crate::label::ShapeReply, Text> {
+    let bundle = bundle_of(&request, msg!("Could not draw the label"))?;
     heavy(move || jobs::label_shape(bundle, &window.state::<jobs::Fonts>())).await
 }
 
@@ -690,14 +709,14 @@ pub async fn label_shape(
 pub async fn label_fit(
     window: Window,
     request: Request<'_>,
-) -> Result<crate::label::fit::Fit, String> {
-    let bundle = bundle_of(&request, "size the label")?;
+) -> Result<crate::label::fit::Fit, Text> {
+    let bundle = bundle_of(&request, msg!("Could not size the label"))?;
     heavy(move || jobs::label_fit(bundle, &window.state::<jobs::Fonts>())).await
 }
 
 #[tauri::command]
-pub async fn label_apply(window: Window, request: Request<'_>) -> Result<Response, String> {
-    let bundle = bundle_of(&request, "add the labels")?;
+pub async fn label_apply(window: Window, request: Request<'_>) -> Result<Response, Text> {
+    let bundle = bundle_of(&request, msg!("Could not add the labels"))?;
     heavy(move || {
         let registry = window.state::<RepairJobs>();
         jobs::label_apply(
@@ -723,7 +742,7 @@ pub struct CsvFile {
 /// The open dialog for a list label's CSV file, read here; null when it is cancelled. The path
 /// never reaches the window, so nothing is granted.
 #[tauri::command]
-pub async fn label_pick_csv(window: Window) -> Result<Option<CsvFile>, String> {
+pub async fn label_pick_csv(window: Window) -> Result<Option<CsvFile>, Text> {
     blocking(move || {
         let Some(path) =
             open_dialog::pick(&window, "Choose a list", open_dialog::csv_filters(), false)?.pop()
@@ -742,17 +761,14 @@ pub async fn label_pick_csv(window: Window) -> Result<Option<CsvFile>, String> {
 // Measure mode (src/measure/ipc.ts).
 
 #[tauri::command]
-pub async fn measure_pick(window: Window, request: Request<'_>) -> Result<jobs::PickReply, String> {
-    let bundle = bundle_of(&request, "measure there")?;
+pub async fn measure_pick(window: Window, request: Request<'_>) -> Result<jobs::PickReply, Text> {
+    let bundle = bundle_of(&request, msg!("Could not measure there"))?;
     heavy(move || jobs::measure_pick(bundle, &window.state::<MeasureCache>())).await
 }
 
 /// A few numbers, so it runs right here.
 #[tauri::command]
-pub fn measure_fit(
-    kind: String,
-    points: Vec<measure::Feature>,
-) -> Result<measure::Feature, String> {
+pub fn measure_fit(kind: String, points: Vec<measure::Feature>) -> Result<measure::Feature, Text> {
     jobs::measure_fit(&kind, &points)
 }
 
@@ -762,10 +778,10 @@ pub fn measure_evaluate(
     op: measure::Op,
     features: Vec<measure::Feature>,
     matrix: Vec<f64>,
-) -> Result<measure::Evaluation, String> {
+) -> Result<measure::Evaluation, Text> {
     let matrix: crate::mesh::Matrix = matrix
         .try_into()
-        .map_err(|_| "Could not measure: the part's matrix is not 16 numbers.".to_string())?;
+        .map_err(|_| text!("Could not measure: the part's matrix is not 16 numbers."))?;
     measure::evaluate(op, &features, &matrix)
 }
 
@@ -782,8 +798,8 @@ pub fn measure_reset(cache: State<'_, MeasureCache>) {
 pub async fn platform_stats(
     window: Window,
     request: Request<'_>,
-) -> Result<jobs::StatsReply, String> {
-    let bundle = bundle_of(&request, "work out the platform statistics")?;
+) -> Result<jobs::StatsReply, Text> {
+    let bundle = bundle_of(&request, msg!("Could not work out the platform statistics"))?;
     heavy(move || {
         let registry = window.state::<RepairJobs>();
         jobs::platform_stats(bundle, &registry, &mut |progress| {
@@ -797,8 +813,8 @@ pub async fn platform_stats(
 // Generate shell (src/shell/ipc.ts).
 
 #[tauri::command]
-pub async fn shell_generate(window: Window, request: Request<'_>) -> Result<Response, String> {
-    let bundle = bundle_of(&request, "generate the shell")?;
+pub async fn shell_generate(window: Window, request: Request<'_>) -> Result<Response, Text> {
+    let bundle = bundle_of(&request, msg!("Could not generate the shell"))?;
     heavy(move || {
         let registry = window.state::<RepairJobs>();
         jobs::shell_generate(bundle, &registry, &mut |progress| {
@@ -813,8 +829,8 @@ pub async fn shell_generate(window: Window, request: Request<'_>) -> Result<Resp
 // Arrange: Align, Duplicate, Lay flat, Rotate to smallest box, Orient, Pack (src/arrange/ipc.ts).
 
 #[tauri::command]
-pub async fn arrange(window: Window, request: Request<'_>) -> Result<Response, String> {
-    let bundle = bundle_of(&request, "arrange the parts")?;
+pub async fn arrange(window: Window, request: Request<'_>) -> Result<Response, Text> {
+    let bundle = bundle_of(&request, msg!("Could not arrange the parts"))?;
     heavy(move || {
         let registry = window.state::<RepairJobs>();
         jobs::arrange(bundle, &registry, &mut |progress| {
@@ -835,8 +851,8 @@ pub fn arrange_finish(registry: State<'_, RepairJobs>, job: u64) {
 // Modify's mesh tools (src/modify/ipc.ts).
 
 #[tauri::command]
-pub async fn modify_run(window: Window, request: Request<'_>) -> Result<Response, String> {
-    let bundle = bundle_of(&request, "run the mesh tool")?;
+pub async fn modify_run(window: Window, request: Request<'_>) -> Result<Response, Text> {
+    let bundle = bundle_of(&request, msg!("Could not run the mesh tool"))?;
     heavy(move || {
         let registry = window.state::<RepairJobs>();
         jobs::modify_run(bundle, &registry, &mut |progress| {
@@ -851,8 +867,8 @@ pub async fn modify_run(window: Window, request: Request<'_>) -> Result<Response
 // Hollow (src/hollow/ipc.ts).
 
 #[tauri::command]
-pub async fn hollow_preview(window: Window, request: Request<'_>) -> Result<Response, String> {
-    let bundle = bundle_of(&request, "hollow the part")?;
+pub async fn hollow_preview(window: Window, request: Request<'_>) -> Result<Response, Text> {
+    let bundle = bundle_of(&request, msg!("Could not hollow the part"))?;
     heavy(move || {
         let registry = window.state::<RepairJobs>();
         let cache = window.state::<jobs::HollowCache>();
@@ -865,16 +881,16 @@ pub async fn hollow_preview(window: Window, request: Request<'_>) -> Result<Resp
 }
 
 #[tauri::command]
-pub async fn hollow_holes(window: Window, request: Request<'_>) -> Result<Response, String> {
-    let bundle = bundle_of(&request, "place the holes")?;
+pub async fn hollow_holes(window: Window, request: Request<'_>) -> Result<Response, Text> {
+    let bundle = bundle_of(&request, msg!("Could not place the holes"))?;
     heavy(move || jobs::hollow_holes(bundle, &window.state::<jobs::HollowCache>()))
         .await
         .map(Response::new)
 }
 
 #[tauri::command]
-pub async fn hollow_apply(window: Window, request: Request<'_>) -> Result<Response, String> {
-    let bundle = bundle_of(&request, "hollow the part")?;
+pub async fn hollow_apply(window: Window, request: Request<'_>) -> Result<Response, Text> {
+    let bundle = bundle_of(&request, msg!("Could not hollow the part"))?;
     heavy(move || {
         let registry = window.state::<RepairJobs>();
         let cache = window.state::<jobs::HollowCache>();
@@ -896,8 +912,8 @@ pub fn hollow_close(cache: State<'_, jobs::HollowCache>) {
 // Cuts with pins and free cuts (src/shape/ipc.ts).
 
 #[tauri::command]
-pub async fn shape_run(window: Window, request: Request<'_>) -> Result<Response, String> {
-    let bundle = bundle_of(&request, "run the tool")?;
+pub async fn shape_run(window: Window, request: Request<'_>) -> Result<Response, Text> {
+    let bundle = bundle_of(&request, msg!("Could not run the tool"))?;
     heavy(move || {
         let registry = window.state::<RepairJobs>();
         jobs::shape_run(bundle, &registry, &mut |progress| {
@@ -912,8 +928,8 @@ pub async fn shape_run(window: Window, request: Request<'_>) -> Result<Response,
 // The lighter copy a part is drawn with (src/lod/copies.ts).
 
 #[tauri::command]
-pub async fn lighten(window: Window, request: Request<'_>) -> Result<Response, String> {
-    let bundle = bundle_of(&request, "make the lighter copy")?;
+pub async fn lighten(window: Window, request: Request<'_>) -> Result<Response, Text> {
+    let bundle = bundle_of(&request, msg!("Could not make the lighter copy"))?;
     heavy(move || {
         let registry = window.state::<RepairJobs>();
         jobs::lighten(bundle, &registry, &mut |progress| {
@@ -928,8 +944,8 @@ pub async fn lighten(window: Window, request: Request<'_>) -> Result<Response, S
 // Part analyses (src/analysis/ipc.ts).
 
 #[tauri::command]
-pub async fn analyze_part(window: Window, request: Request<'_>) -> Result<Response, String> {
-    let bundle = bundle_of(&request, "analyze the part")?;
+pub async fn analyze_part(window: Window, request: Request<'_>) -> Result<Response, Text> {
+    let bundle = bundle_of(&request, msg!("Could not analyze the part"))?;
     heavy(move || {
         let registry = window.state::<RepairJobs>();
         jobs::analyze_part(bundle, &registry, &mut |progress| {
@@ -941,17 +957,14 @@ pub async fn analyze_part(window: Window, request: Request<'_>) -> Result<Respon
 }
 
 #[tauri::command]
-pub async fn packing_presets_load(app: AppHandle) -> Result<Map<String, Value>, String> {
-    let dir = config_dir(&app, "Could not read your packing presets")?;
+pub async fn packing_presets_load(app: AppHandle) -> Result<Map<String, Value>, Text> {
+    let dir = config_dir(&app, msg!("Could not read your packing presets"))?;
     blocking(move || jobs::load_presets(&dir)).await
 }
 
 #[tauri::command]
-pub async fn packing_presets_save(
-    app: AppHandle,
-    presets: Map<String, Value>,
-) -> Result<(), String> {
-    let dir = config_dir(&app, "Could not save your packing presets")?;
+pub async fn packing_presets_save(app: AppHandle, presets: Map<String, Value>) -> Result<(), Text> {
+    let dir = config_dir(&app, msg!("Could not save your packing presets"))?;
     blocking(move || jobs::save_presets(&dir, &presets)).await
 }
 
@@ -960,10 +973,13 @@ pub async fn packing_presets_save(
 pub async fn settings_presets_load(
     app: AppHandle,
     group: String,
-) -> Result<Map<String, Value>, String> {
+) -> Result<Map<String, Value>, Text> {
     let (file, what) =
-        jobs::preset_file(&group).ok_or_else(|| "Could not read the presets.".to_string())?;
-    let dir = config_dir(&app, &format!("Could not read your {what}"))?;
+        jobs::preset_file(&group).ok_or_else(|| text!("Could not read the presets."))?;
+    let dir = config_dir(
+        &app,
+        &text!("Could not read your {what}", what = Text::from(what)),
+    )?;
     blocking(move || jobs::load_preset_file(&dir, file, what)).await
 }
 
@@ -972,10 +988,13 @@ pub async fn settings_presets_save(
     app: AppHandle,
     group: String,
     presets: Map<String, Value>,
-) -> Result<(), String> {
+) -> Result<(), Text> {
     let (file, what) =
-        jobs::preset_file(&group).ok_or_else(|| "Could not save the presets.".to_string())?;
-    let dir = config_dir(&app, &format!("Could not save your {what}"))?;
+        jobs::preset_file(&group).ok_or_else(|| text!("Could not save the presets."))?;
+    let dir = config_dir(
+        &app,
+        &text!("Could not save your {what}", what = Text::from(what)),
+    )?;
     blocking(move || jobs::save_preset_file(&dir, file, what, &presets)).await
 }
 
@@ -991,9 +1010,9 @@ pub async fn export_text(
     grants: State<'_, Grants>,
     path: String,
     text: String,
-) -> Result<(), String> {
+) -> Result<(), Text> {
     let path = PathBuf::from(path);
-    grants.check_write(&path, "csv", "write")?;
+    grants.check_write(&path, "csv", msg!("Could not write"))?;
     blocking(move || jobs::export_text(&path, &text)).await
 }
 
@@ -1003,12 +1022,16 @@ pub async fn export_report(
     grants: State<'_, Grants>,
     path: String,
     report: Report,
-) -> Result<(), String> {
+) -> Result<(), Text> {
     let path = PathBuf::from(path);
     let page = path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("html"));
-    grants.check_write(&path, if page { "html" } else { "pdf" }, "write")?;
+    grants.check_write(
+        &path,
+        if page { "html" } else { "pdf" },
+        msg!("Could not write"),
+    )?;
     heavy(move || {
         let bytes = if page {
             report::html(&report)?.into_bytes()
@@ -1026,34 +1049,38 @@ pub async fn export_picture(
     grants: State<'_, Grants>,
     path: String,
     png: String,
-) -> Result<(), String> {
+) -> Result<(), Text> {
     let path = PathBuf::from(path);
-    grants.check_write(&path, "png", "write")?;
+    grants.check_write(&path, "png", msg!("Could not write"))?;
     heavy(move || jobs::export_bytes(&path, &report::png(&png)?)).await
 }
 
 /// The app's config folder, which holds the user's repair scripts. `action` starts the message.
-fn config_dir(app: &AppHandle, action: &str) -> Result<PathBuf, String> {
-    app.path()
-        .app_config_dir()
-        .map_err(|e| format!("{action}: the settings folder cannot be found ({e})."))
+fn config_dir(app: &AppHandle, action: &str) -> Result<PathBuf, Text> {
+    app.path().app_config_dir().map_err(|e| {
+        text!(
+            "{failed}: the settings folder cannot be found ({e}).",
+            failed = action,
+            e = e
+        )
+    })
 }
 
 #[tauri::command]
-pub async fn repair_scripts_load(app: AppHandle) -> Result<Option<StoredScripts>, String> {
-    let dir = config_dir(&app, "Could not read your repair scripts")?;
+pub async fn repair_scripts_load(app: AppHandle) -> Result<Option<StoredScripts>, Text> {
+    let dir = config_dir(&app, msg!("Could not read your repair scripts"))?;
     blocking(move || jobs::load_scripts(&dir)).await
 }
 
 #[tauri::command]
-pub async fn repair_scripts_save(app: AppHandle, data: StoredScripts) -> Result<(), String> {
-    let dir = config_dir(&app, "Could not save your repair scripts")?;
+pub async fn repair_scripts_save(app: AppHandle, data: StoredScripts) -> Result<(), Text> {
+    let dir = config_dir(&app, msg!("Could not save your repair scripts"))?;
     blocking(move || jobs::save_scripts(&dir, &data)).await
 }
 
 /// The open dialog for a script file; the file is read here. Null when the dialog is cancelled.
 #[tauri::command]
-pub async fn repair_script_import(window: Window) -> Result<Option<Imported>, String> {
+pub async fn repair_script_import(window: Window) -> Result<Option<Imported>, Text> {
     blocking(move || {
         let filters = open_dialog::script_filters();
         let Some(path) = open_dialog::pick(&window, "Import repair script", filters, false)?.pop()
@@ -1067,7 +1094,7 @@ pub async fn repair_script_import(window: Window) -> Result<Option<Imported>, St
 
 /// The save dialog for exporting `script`, which is written here. False when it is cancelled.
 #[tauri::command]
-pub async fn repair_script_export(window: Window, script: Script) -> Result<bool, String> {
+pub async fn repair_script_export(window: Window, script: Script) -> Result<bool, Text> {
     let dialog = window
         .dialog()
         .file()
@@ -1161,6 +1188,8 @@ mod tests {
         grants.check_read(Path::new(&arg)).unwrap();
         jobs::open_project(Path::new(&arg), &mut Progress::silent()).unwrap();
         grants.adopt_project(Path::new(&arg));
-        grants.check_write(Path::new(&arg), "3mf", "save").unwrap();
+        grants
+            .check_write(Path::new(&arg), "3mf", "Could not save")
+            .unwrap();
     }
 }

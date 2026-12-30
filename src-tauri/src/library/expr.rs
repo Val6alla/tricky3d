@@ -1,6 +1,8 @@
 //! The formula of Function surface: z = f(x, y) as the user types it. Numbers, x and y (mm), r (the
 //! distance from the middle), pi and e; + - * / ^ (power, right to left) and unary minus;
 //! parentheses; and the functions below. Parsed once into a tree, then evaluated per grid point.
+use crate::text;
+use crate::texts::Text;
 
 /// A parsed formula.
 #[derive(Clone, Debug, PartialEq)]
@@ -89,9 +91,11 @@ struct Parser<'a> {
 }
 
 /// Parses a formula, or says (in a sentence) what is wrong and where.
-pub(crate) fn parse(text: &str) -> Result<Expr, String> {
+pub(crate) fn parse(text: &str) -> Result<Expr, Text> {
     if !text.is_ascii() {
-        return Err("The formula may only use letters, digits and + - * / ^ ( ) , .".into());
+        return Err(text!(
+            "The formula may only use letters, digits and + - * / ^ ( ) , ."
+        ));
     }
     let mut p = Parser {
         text: text.as_bytes(),
@@ -99,7 +103,7 @@ pub(crate) fn parse(text: &str) -> Result<Expr, String> {
     };
     p.skip();
     if p.pos == p.text.len() {
-        return Err("Type a formula for z, such as sin(x / 5) * 3.".into());
+        return Err(text!("Type a formula for z, such as sin(x / 5) * 3."));
     }
     let e = p.sum()?;
     p.skip();
@@ -121,18 +125,18 @@ impl Parser<'_> {
         self.text.get(self.pos).copied()
     }
 
-    fn unexpected(&self) -> String {
+    fn unexpected(&self) -> Text {
         match self.text.get(self.pos) {
-            Some(&c) => format!(
-                "The formula has \"{}\" where it cannot go (character {}).",
-                c as char,
-                self.pos + 1
+            Some(&c) => text!(
+                "The formula has \"{sign}\" where it cannot go (character {number}).",
+                sign = c as char,
+                number = self.pos + 1
             ),
-            None => "The formula ends too early.".into(),
+            None => text!("The formula ends too early."),
         }
     }
 
-    fn expect(&mut self, c: u8) -> Result<(), String> {
+    fn expect(&mut self, c: u8) -> Result<(), Text> {
         if self.peek() == Some(c) {
             self.pos += 1;
             Ok(())
@@ -141,7 +145,7 @@ impl Parser<'_> {
         }
     }
 
-    fn sum(&mut self) -> Result<Expr, String> {
+    fn sum(&mut self) -> Result<Expr, Text> {
         let mut left = self.product()?;
         loop {
             let op = match self.peek() {
@@ -155,7 +159,7 @@ impl Parser<'_> {
         }
     }
 
-    fn product(&mut self) -> Result<Expr, String> {
+    fn product(&mut self) -> Result<Expr, Text> {
         let mut left = self.unary()?;
         loop {
             let op = match self.peek() {
@@ -169,7 +173,7 @@ impl Parser<'_> {
         }
     }
 
-    fn unary(&mut self) -> Result<Expr, String> {
+    fn unary(&mut self) -> Result<Expr, Text> {
         match self.peek() {
             Some(b'-') => {
                 self.pos += 1;
@@ -183,7 +187,7 @@ impl Parser<'_> {
         }
     }
 
-    fn power(&mut self) -> Result<Expr, String> {
+    fn power(&mut self) -> Result<Expr, Text> {
         let base = self.atom()?;
         if self.peek() == Some(b'^') {
             self.pos += 1;
@@ -193,7 +197,7 @@ impl Parser<'_> {
         Ok(base)
     }
 
-    fn atom(&mut self) -> Result<Expr, String> {
+    fn atom(&mut self) -> Result<Expr, Text> {
         match self.peek() {
             Some(c) if c.is_ascii_digit() || c == b'.' => self.number(),
             Some(c) if c.is_ascii_alphabetic() => self.name(),
@@ -207,7 +211,7 @@ impl Parser<'_> {
         }
     }
 
-    fn number(&mut self) -> Result<Expr, String> {
+    fn number(&mut self) -> Result<Expr, Text> {
         let start = self.pos;
         while self.pos < self.text.len()
             && (self.text[self.pos].is_ascii_digit() || self.text[self.pos] == b'.')
@@ -230,12 +234,16 @@ impl Parser<'_> {
             }
         }
         let word = std::str::from_utf8(&self.text[start..self.pos]).unwrap_or("");
-        word.parse::<f64>()
-            .map(Expr::Number)
-            .map_err(|_| format!("\"{word}\" is not a number (character {}).", start + 1))
+        word.parse::<f64>().map(Expr::Number).map_err(|_| {
+            text!(
+                "\"{word}\" is not a number (character {number}).",
+                word = word,
+                number = start + 1
+            )
+        })
     }
 
-    fn name(&mut self) -> Result<Expr, String> {
+    fn name(&mut self) -> Result<Expr, Text> {
         let start = self.pos;
         while self.pos < self.text.len() && self.text[self.pos].is_ascii_alphanumeric() {
             self.pos += 1;
@@ -252,9 +260,10 @@ impl Parser<'_> {
             _ => {}
         }
         let Some(&(_, func, arity)) = FUNCS.iter().find(|f| f.0 == word) else {
-            return Err(format!(
-                "The formula does not know \"{word}\". Use x, y, r, pi, e and {}.",
-                function_names()
+            return Err(text!(
+                "The formula does not know \"{word}\". Use x, y, r, pi, e and {names}.",
+                word = word,
+                names = function_names()
             ));
         };
         self.expect(b'(')?;
@@ -265,10 +274,11 @@ impl Parser<'_> {
         }
         self.expect(b')')?;
         if args.len() != arity {
-            return Err(format!(
-                "{word} takes {arity} value{}, not {}.",
-                if arity == 1 { "" } else { "s" },
-                args.len()
+            return Err(text!(
+                "{word} takes {n} value, not {given}." | "{word} takes {n} values, not {given}.",
+                word = word,
+                n = arity,
+                given = args.len()
             ));
         }
         Ok(Expr::Call(func, args))

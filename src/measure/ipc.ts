@@ -1,6 +1,6 @@
 // Typed wrappers for Measure mode's Rust commands (src-tauri/src/commands.rs measure_*). Rust does all the geometry;
 // the window sends the click and the part's mesh, once per mesh: Rust keeps a few under a number (MeasureCache).
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../rust";
 import { encodeBundle } from "../io/bundle";
 import type { PlaneSpec } from "../clip";
 import { MESH_NEEDED } from "../repair/ipc";

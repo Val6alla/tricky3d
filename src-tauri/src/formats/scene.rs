@@ -13,6 +13,8 @@
 //! node round it. Shapes with no name anywhere are an object each.
 
 use super::paint::{NO_PICTURE, Paint};
+use crate::text;
+use crate::texts::Text;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -197,7 +199,7 @@ struct Skipped {
 pub(crate) fn collect(
     roots: &[Rc<Node>],
     scale: f64,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Text>,
     pictures: &mut Vec<String>,
 ) -> Vec<SceneObject> {
     let mut pieces = Vec::new();
@@ -208,27 +210,26 @@ pub(crate) fn collect(
     }
     *pictures = std::mem::take(&mut skipped.pictures);
     if !skipped.kinds.is_empty() {
-        warnings.push(format!(
-            "Some shapes were left out: tricky3D does not read {} nodes.",
-            list(&skipped.kinds)
+        warnings.push(text!(
+            "Some shapes were left out: tricky3D does not read {kinds} nodes.",
+            kinds = list(&skipped.kinds)
         ));
     }
     if skipped.inline > 0 {
-        warnings.push(format!(
-            "{} other {} the file refers to (Inline) {} not opened.",
-            skipped.inline,
-            if skipped.inline == 1 { "file" } else { "files" },
-            if skipped.inline == 1 { "was" } else { "were" }
+        warnings.push(text!(
+            "{n} other file the file refers to (Inline) was not opened."
+                | "{n} other files the file refers to (Inline) were not opened.",
+            n = skipped.inline
         ));
     }
     group(pieces)
 }
 
-fn list(kinds: &[String]) -> String {
+fn list(kinds: &[String]) -> Text {
     match kinds {
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
-        [] => String::new(),
+        [one] => one.clone().into(),
+        [rest @ .., last] => text!("{list} or {last}", list = rest.join(", "), last = last),
+        [] => Text::default(),
     }
 }
 

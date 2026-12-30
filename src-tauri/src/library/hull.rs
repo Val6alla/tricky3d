@@ -3,6 +3,7 @@
 //! face ends up facing the wrong way and no point is left outside; points on the hull's faces that
 //! are not corners are left out.
 
+use crate::text;
 use std::collections::HashMap;
 
 use super::build::{Builder, P};
@@ -46,9 +47,9 @@ pub(crate) fn convex_hull(points: &[[f32; 3]], control: &mut Control) -> RepairR
         }
     }
     let flat = || {
-        RepairError::Failed(
-            "The selection is flat (all in one plane), so its hull has no volume.".into(),
-        )
+        RepairError::Failed(text!(
+            "The selection is flat (all in one plane), so its hull has no volume."
+        ))
     };
     if pts.len() < 4 {
         return Err(flat());

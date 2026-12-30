@@ -59,7 +59,7 @@ function Progress({ fraction, stage, what }: { fraction: number; stage: string |
   return (
     <div className="hw-progress" role="status">
       <p className="rpanel-muted">
-        {stage ?? what}… {percent} %
+        {stage ? t(stage) : what}… {percent} %
       </p>
       <div className="shell-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
         <div className="shell-progress-fill" style={{ width: `${percent}%` }} />

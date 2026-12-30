@@ -13,6 +13,7 @@
  * "u32"] entries. Mesh arrays never go through JSON. JS typed arrays use the platform byte order,
  * which is little-endian on every platform tricky3D targets.
  */
+import { readTexts } from "../rust";
 
 /** [byteOffset from the start of the buffer, element count]. */
 export type BlobRef = [number, number];
@@ -128,7 +129,7 @@ export function decodeBundle<Meta, Info>(buffer: ArrayBuffer): { meta: Meta; mes
   if (buffer.byteLength < 4) throw new Error("Mesh data is truncated.");
   const headerLength = new DataView(buffer).getUint32(0, true);
   if (4 + headerLength > buffer.byteLength) throw new Error("Mesh data header is truncated.");
-  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, headerLength))) as { meshes?: RawMesh[] };
+  const header = readTexts(JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, headerLength)))) as { meshes?: RawMesh[] };
   const { meshes: raw = [], ...meta } = header;
 
   const view = <T>(ref: BlobRef, Kind: { new (b: ArrayBuffer, o: number, n: number): T; BYTES_PER_ELEMENT: number }): T => {

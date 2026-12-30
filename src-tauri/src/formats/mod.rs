@@ -16,6 +16,8 @@ pub mod vrml;
 pub mod x3d;
 pub(crate) mod xml;
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -147,7 +149,7 @@ pub struct Loaded {
     pub object_count: usize,
     /// True when the file has several objects that `merge` would join.
     pub splittable: bool,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Text>,
     /// Millimetres per unit, when the file names its unit (3MF and AMF always do: millimetres
     /// unless they say otherwise; X3D with a UNIT statement). The reader has applied it.
     pub unit: Option<f64>,
@@ -184,7 +186,7 @@ pub struct Imported {
     pub format: ImportFormat,
     pub object_count: usize,
     pub splittable: bool,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Text>,
     pub parts: Vec<ImportedPart>,
     /// Millimetres per unit the numbers were read in: the one asked for, else the file's own (None
     /// when it names none and was read as millimetres).
@@ -192,10 +194,10 @@ pub struct Imported {
 }
 
 pub const SUPPORTED: &str =
-    "tricky3D opens STL, OBJ, PLY, 3MF, AMF, OFF, VRML, X3D, 3DS and GTS files";
+    msg!("tricky3D opens STL, OBJ, PLY, 3MF, AMF, OFF, VRML, X3D, 3DS and GTS files");
 
 /// Reads a mesh file into welded, named parts. `merge` joins the file's objects into one part.
-pub fn import_file(path: &Path, merge: bool, progress: &mut Progress) -> Result<Imported, String> {
+pub fn import_file(path: &Path, merge: bool, progress: &mut Progress) -> Result<Imported, Text> {
     import_with(path, &ImportOptions { merge, units: None }, progress)
 }
 
@@ -204,12 +206,22 @@ pub fn import_with(
     path: &Path,
     options: &ImportOptions,
     progress: &mut Progress,
-) -> Result<Imported, String> {
+) -> Result<Imported, Text> {
     let file = display_name(path);
     let Some(format) = ImportFormat::from_path(path) else {
-        return Err(format!("Could not open \"{file}\": {SUPPORTED}."));
+        return Err(text!(
+            "Could not open \"{file}\": {supported}.",
+            file = file,
+            supported = Text::from(SUPPORTED)
+        ));
     };
-    let fail = |reason: String| format!("Could not read \"{file}\": {reason}.");
+    let fail = |reason: Text| {
+        text!(
+            "Could not read \"{file}\": {reason}.",
+            file = file,
+            reason = reason
+        )
+    };
     let loaded = read_format(path, format, options.merge, progress).map_err(fail)?;
     let Loaded {
         objects,
@@ -224,7 +236,7 @@ pub fn import_with(
         .filter(|o| !o.mesh.indices.is_empty())
         .collect();
     if objects.is_empty() {
-        return Err(fail("it has no triangles".into()));
+        return Err(fail(text!("it has no triangles")));
     }
     let pictures = place_pictures(
         objects.iter_mut().map(|o| &mut o.paint),
@@ -279,7 +291,7 @@ pub(crate) fn place_pictures<'a>(
     objects: impl Iterator<Item = &'a mut Option<Paint>>,
     found: Vec<Found>,
     folder: Option<&Path>,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Text>,
 ) -> Vec<Picture> {
     if found.is_empty() {
         return Vec::new();
@@ -309,7 +321,7 @@ pub(crate) fn place_pictures<'a>(
 
 /// The objects as one: each placed by its matrix, side by side in one mesh (not welded together,
 /// so objects that touch stay separate shells), with a colour per triangle when they had colours.
-fn merged(objects: Vec<Object>) -> Result<Object, String> {
+fn merged(objects: Vec<Object>) -> Result<Object, Text> {
     let baked: Vec<Mesh> = objects
         .iter()
         .map(|o| match &o.matrix {
@@ -384,7 +396,7 @@ fn read_format(
     format: ImportFormat,
     merge: bool,
     progress: &mut Progress,
-) -> Result<Loaded, String> {
+) -> Result<Loaded, Text> {
     match format {
         // Binary STL streams from the file, so a 250 MB file is not held in memory twice.
         ImportFormat::Stl => stl::read_path(path, progress),
@@ -445,14 +457,14 @@ pub fn file_stem(path: &Path) -> String {
 }
 
 /// Reads a whole file, reporting the read stage.
-pub fn read_all(path: &Path, progress: &mut Progress) -> Result<Vec<u8>, String> {
+pub fn read_all(path: &Path, progress: &mut Progress) -> Result<Vec<u8>, Text> {
     let mut file = File::open(path).map_err(|e| read_error(&e))?;
     let size = file.metadata().map_err(|e| read_error(&e))?.len();
-    let size = usize::try_from(size).map_err(|_| "the file is too large".to_string())?;
+    let size = usize::try_from(size).map_err(|_| text!("the file is too large"))?;
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(size)
-        .map_err(|_| "there is not enough memory to read it".to_string())?;
+        .map_err(|_| text!("there is not enough memory to read it"))?;
     const CHUNK: usize = 8 << 20;
     let mut chunk = vec![0u8; CHUNK.min(size.max(1))];
     loop {
@@ -468,26 +480,26 @@ pub fn read_all(path: &Path, progress: &mut Progress) -> Result<Vec<u8>, String>
 }
 
 /// The reason part of a read error message.
-pub fn read_error(e: &io::Error) -> String {
+pub fn read_error(e: &io::Error) -> Text {
     match e.kind() {
-        io::ErrorKind::NotFound => "the file does not exist any more".into(),
-        io::ErrorKind::PermissionDenied => "tricky3D is not allowed to read it".into(),
-        io::ErrorKind::UnexpectedEof => "the file ends early".into(),
-        io::ErrorKind::OutOfMemory => "there is not enough memory to read it".into(),
-        _ => format!("the system reported an error ({e})"),
+        io::ErrorKind::NotFound => text!("the file does not exist any more"),
+        io::ErrorKind::PermissionDenied => text!("tricky3D is not allowed to read it"),
+        io::ErrorKind::UnexpectedEof => text!("the file ends early"),
+        io::ErrorKind::OutOfMemory => text!("there is not enough memory to read it"),
+        _ => text!("the system reported an error ({e})", e = e),
     }
 }
 
 /// The reason part of a write error message.
-pub fn write_error(e: &io::Error) -> String {
+pub fn write_error(e: &io::Error) -> Text {
     match e.kind() {
-        io::ErrorKind::NotFound => "the folder does not exist".into(),
+        io::ErrorKind::NotFound => text!("the folder does not exist"),
         io::ErrorKind::PermissionDenied => {
-            "tricky3D is not allowed to write there, or the file is open in another program".into()
+            text!("tricky3D is not allowed to write there, or the file is open in another program")
         }
-        io::ErrorKind::StorageFull => "the disk is full".into(),
-        io::ErrorKind::OutOfMemory => "there is not enough memory".into(),
-        _ => format!("the system reported an error ({e})"),
+        io::ErrorKind::StorageFull => text!("the disk is full"),
+        io::ErrorKind::OutOfMemory => text!("there is not enough memory"),
+        _ => text!("the system reported an error ({e})", e = e),
     }
 }
 
@@ -670,7 +682,7 @@ pub fn write_export<W: Write + Seek>(
 }
 
 /// Exports to `path` with a message naming the file on failure.
-pub fn export_file(path: &Path, format: ExportFormat, parts: &[NamedMesh]) -> Result<(), String> {
+pub fn export_file(path: &Path, format: ExportFormat, parts: &[NamedMesh]) -> Result<(), Text> {
     export_painted(path, format, parts, &[], &[])
 }
 
@@ -697,22 +709,28 @@ pub fn export_painted(
     parts: &[NamedMesh],
     looks: &[Option<Look>],
     pictures: &[Picture],
-) -> Result<(), String> {
+) -> Result<(), Text> {
     let file = display_name(path);
-    let fail = |reason: String| format!("Could not write \"{file}\": {reason}.");
+    let fail = |reason: Text| {
+        text!(
+            "Could not write \"{file}\": {reason}.",
+            file = file,
+            reason = reason
+        )
+    };
     // Commands take paths from the window; only ever write mesh files, never anything else.
     if !has_extension(path, format.extension()) {
-        return Err(fail(format!(
-            "the file name must end in .{}",
-            format.extension()
+        return Err(fail(text!(
+            "the file name must end in .{extension}",
+            extension = format.extension()
         )));
     }
     let triangles: usize = parts.iter().map(|p| p.mesh.triangle_count()).sum();
     if triangles == 0 {
-        return Err(fail("there are no triangles to export".into()));
+        return Err(fail(text!("there are no triangles to export")));
     }
     if matches!(format, ExportFormat::StlBinary) && triangles > u32::MAX as usize {
-        return Err(fail("binary STL cannot hold this many triangles".into()));
+        return Err(fail(text!("binary STL cannot hold this many triangles")));
     }
     let title = file_stem(path);
     if looks.iter().all(Option::is_none) {
@@ -735,9 +753,10 @@ pub fn export_painted(
             Ok(w)
         })
         .map_err(|e| {
-            format!(
-                "Could not write \"{name}\", which holds the colours: {}.",
-                write_error(&e)
+            text!(
+                "Could not write \"{name}\", which holds the colours: {reason}.",
+                name = name,
+                reason = write_error(&e)
             )
         })?;
     }

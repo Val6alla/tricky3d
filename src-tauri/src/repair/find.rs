@@ -3,6 +3,7 @@
 //! and select the same triangles. Neither changes the mesh; each replaces the selection when it
 //! finds something and leaves it alone when not.
 
+use crate::{msg, text};
 use std::f64::consts::PI;
 
 use super::defaults::{DEGENERATE, effective_degenerate_tolerance};
@@ -49,13 +50,18 @@ pub fn problem_triangles(mesh: &Mesh, control: &mut Control) -> RepairResult<Out
     control.progress(1.0);
     let found: Vec<u32> = (0..count as u32).filter(|&t| mark[t as usize]).collect();
     if found.is_empty() {
-        return Ok(Outcome::unchanged(mesh, "No problem triangles found."));
+        return Ok(Outcome::unchanged(
+            mesh,
+            msg!("No problem triangles found."),
+        ));
     }
     let n = found.len();
-    let unit = if n == 1 { "triangle" } else { "triangles" };
     let mut out = Outcome::unchanged(
         mesh,
-        format!("Selected {} problem {unit}.", fmt_count(n as u64)),
+        text!(
+            "Selected {n} problem triangle." | "Selected {n} problem triangles.",
+            n = fmt_count(n as u64)
+        ),
     );
     out.select = Some(found);
     Ok(out)
@@ -78,13 +84,15 @@ pub fn overlaps(mesh: &Mesh, control: &mut Control) -> RepairResult<Outcome> {
         .filter(|&t| mark[t as usize])
         .collect();
     let mut out = if found.is_empty() {
-        Outcome::unchanged(mesh, "No overlapping triangles found.")
+        Outcome::unchanged(mesh, msg!("No overlapping triangles found."))
     } else {
         let n = found.len();
-        let unit = if n == 1 { "triangle" } else { "triangles" };
         let mut out = Outcome::unchanged(
             mesh,
-            format!("Found {} overlapping {unit}.", fmt_count(n as u64)),
+            text!(
+                "Found {n} overlapping triangle." | "Found {n} overlapping triangles.",
+                n = fmt_count(n as u64)
+            ),
         );
         out.select = Some(found);
         out

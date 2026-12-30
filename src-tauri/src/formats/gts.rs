@@ -7,6 +7,8 @@
 //!
 //! Export writes every part into one surface, each edge once.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::collections::HashMap;
 use std::io::{self, Write};
 
@@ -14,12 +16,12 @@ use super::{Loaded, NamedMesh};
 use crate::mesh::{fmt_count, weld_indexed};
 use crate::progress::{Progress, Stage};
 
-pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
+pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, Text> {
     let text = String::from_utf8_lossy(bytes);
     let mut lines = text
         .lines()
         .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'));
-    let not_gts = || "it is not a GTS file (its first line is not three counts)".to_string();
+    let not_gts = || text!("it is not a GTS file (its first line is not three counts)");
     let header = lines.next().ok_or_else(not_gts)?;
     let counts: Vec<usize> = header
         .split_whitespace()
@@ -31,22 +33,25 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
         return Err(not_gts());
     };
     let total = (np + ne + nf).max(1);
-    let ends_early = |what: &str, expected: usize, found: usize| {
-        format!(
-            "the file ends early (expected {} {what}, found {})",
-            fmt_count(expected as u64),
-            fmt_count(found as u64)
+    let ends_early = |what: &'static str, expected: usize, found: usize| {
+        text!(
+            "the file ends early (expected {expected} {what}, found {found})",
+            expected = fmt_count(expected as u64),
+            what = Text::from(what),
+            found = fmt_count(found as u64)
         )
     };
     let mut positions: Vec<f32> = Vec::with_capacity(3 * np.min(bytes.len() / 6));
     for i in 0..np {
         let bad = || {
-            format!(
-                "its GTS data is not valid at point {}",
-                fmt_count(i as u64 + 1)
+            text!(
+                "its GTS data is not valid at point {number}",
+                number = fmt_count(i as u64 + 1)
             )
         };
-        let line = lines.next().ok_or_else(|| ends_early("points", np, i))?;
+        let line = lines
+            .next()
+            .ok_or_else(|| ends_early(msg!("points"), np, i))?;
         let p: Vec<f32> = line
             .split_whitespace()
             .take(3)
@@ -64,12 +69,14 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
     let mut edges: Vec<[u32; 2]> = Vec::with_capacity(ne.min(bytes.len() / 4));
     for i in 0..ne {
         let bad = || {
-            format!(
-                "its GTS data is not valid at edge {}",
-                fmt_count(i as u64 + 1)
+            text!(
+                "its GTS data is not valid at edge {number}",
+                number = fmt_count(i as u64 + 1)
             )
         };
-        let line = lines.next().ok_or_else(|| ends_early("edges", ne, i))?;
+        let line = lines
+            .next()
+            .ok_or_else(|| ends_early(msg!("edges"), ne, i))?;
         let v: Vec<usize> = line
             .split_whitespace()
             .take(2)
@@ -87,12 +94,14 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
     let mut skipped = 0usize;
     for i in 0..nf {
         let bad = || {
-            format!(
-                "its GTS data is not valid at triangle {}",
-                fmt_count(i as u64 + 1)
+            text!(
+                "its GTS data is not valid at triangle {number}",
+                number = fmt_count(i as u64 + 1)
             )
         };
-        let line = lines.next().ok_or_else(|| ends_early("triangles", nf, i))?;
+        let line = lines
+            .next()
+            .ok_or_else(|| ends_early(msg!("triangles"), nf, i))?;
         let e: Vec<usize> = line
             .split_whitespace()
             .take(3)
@@ -117,9 +126,9 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
     progress.report(Stage::Weld, 1.0);
     let mut loaded = Loaded::single(mesh);
     if skipped > 0 {
-        loaded.warnings.push(format!(
-            "{} triangles whose first two edges do not meet were left out.",
-            fmt_count(skipped as u64)
+        loaded.warnings.push(text!(
+            "{n} triangles whose first two edges do not meet were left out.",
+            n = fmt_count(skipped as u64)
         ));
     }
     Ok(loaded)

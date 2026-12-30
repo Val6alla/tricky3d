@@ -2,11 +2,13 @@
 //! Wrap part surface keep cavities, because a hollowed print needs them; this is the one action that
 //! fills them, so only when the user picks it. Ignores the selection.
 
-use super::tiny_shells::{measure_shells, plural};
+use super::tiny_shells::measure_shells;
 use super::topology::keep_triangles;
 use super::winding::nesting_windings;
 use super::{Control, Origin, Outcome, RepairResult};
 use crate::mesh::Mesh;
+use crate::mesh::fmt_count;
+use crate::{msg, text};
 
 /// Deletes every closed shell that encloses negative volume inside a closed shell facing outward,
 /// and whatever lies loose inside it. An inside-out shell on its own is no cavity and stays.
@@ -28,7 +30,7 @@ pub fn run(mesh: &Mesh, selection: &[u32], control: &mut Control) -> RepairResul
         .collect();
     let count = cavity.iter().sum::<i32>() as usize;
     if count == 0 {
-        return Ok(Outcome::unchanged(mesh, "No cavities to fill."));
+        return Ok(Outcome::unchanged(mesh, msg!("No cavities to fill.")));
     }
     let inside = nesting_windings(mesh, &shells, &cavity, &mut control.sub(0.7, 1.0))?;
     let keep: Vec<bool> = shell_of
@@ -44,9 +46,10 @@ pub fn run(mesh: &Mesh, selection: &[u32], control: &mut Control) -> RepairResul
         mesh: out,
         changed: true,
         origin: Origin::Map(kept),
-        message: format!(
-            "Filled {} ({volume:.1} mm³).",
-            plural(count, "cavity", "cavities")
+        message: text!(
+            "Filled {n} cavity ({volume} mm³)." | "Filled {n} cavities ({volume} mm³).",
+            n = fmt_count(count as u64),
+            volume = format!("{volume:.1}")
         ),
         warnings: Vec::new(),
         highlight: None,

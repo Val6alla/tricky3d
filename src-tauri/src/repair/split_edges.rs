@@ -7,10 +7,11 @@
 //! order and every corner keeps its position; only the vertex a corner uses changes, the new
 //! vertices being copies appended after the existing ones.
 
+use crate::mesh::fmt_count;
+use crate::{msg, text};
 use std::cmp::Ordering;
 
 use super::exact::{P3, collinear, dominant_axis, orient2d, orient3d, project, vertex};
-use super::tiny_shells::plural;
 use super::topology::{Edges, NONE, is_consistent, side_ends};
 use super::{Concern, Control, Origin, Outcome, RepairError, RepairResult};
 use crate::mesh::Mesh;
@@ -63,7 +64,10 @@ pub fn split_non_oriented(
     }
     drop(edges);
     if cut.is_empty() {
-        return Ok(Outcome::unchanged(mesh, "No non-oriented edges to split."));
+        return Ok(Outcome::unchanged(
+            mesh,
+            msg!("No non-oriented edges to split."),
+        ));
     }
     control.progress(0.4);
     let (vertex_of, copies) = split_fans(mesh, &glue, Some(&ends), control)?;
@@ -75,17 +79,13 @@ pub fn split_non_oriented(
     let stuck = cut.len() - split;
     let mut warnings = Vec::new();
     if stuck > 0 {
-        warnings.push(format!(
-            "{} could not be split, because {} triangles are joined through other edges round both ends.",
-            plural(stuck, "non-oriented edge", "non-oriented edges"),
-            if stuck == 1 { "its" } else { "their" }
-        ));
+        warnings.push(text!("{n} non-oriented edge could not be split, because its triangles are joined through other edges round both ends." | "{n} non-oriented edges could not be split, because their triangles are joined through other edges round both ends.", n = fmt_count(stuck as u64)));
     }
     let concerns: Vec<(usize, Concern)> = (0..warnings.len())
         .map(|i| (i, Concern::Misoriented))
         .collect();
     if split == 0 {
-        let mut out = Outcome::unchanged(mesh, "No non-oriented edges could be split.");
+        let mut out = Outcome::unchanged(mesh, msg!("No non-oriented edges could be split."));
         out.warnings = warnings;
         out.concerns = concerns;
         return Ok(out);
@@ -96,9 +96,9 @@ pub fn split_non_oriented(
         mesh: out,
         changed: true,
         origin: Origin::Same,
-        message: format!(
-            "Split {}.",
-            plural(split, "non-oriented edge", "non-oriented edges")
+        message: text!(
+            "Split {n} non-oriented edge." | "Split {n} non-oriented edges.",
+            n = fmt_count(split as u64)
         ),
         warnings,
         highlight: None,
@@ -134,7 +134,10 @@ pub fn split_non_manifold(
     let (_, vertex_of, copies) = pair_everywhere(mesh, &edges, &many, None, control)?;
     control.progress(0.9);
     if copies.is_empty() {
-        return Ok(Outcome::unchanged(mesh, "No non-manifold edges to split."));
+        return Ok(Outcome::unchanged(
+            mesh,
+            msg!("No non-manifold edges to split."),
+        ));
     }
     // Vertices that split although no non-manifold edge ends there: corners where separate fans
     // only touched.
@@ -151,12 +154,22 @@ pub fn split_non_manifold(
             pinched += 1;
         }
     }
-    let edges_text = plural(many.len(), "non-manifold edge", "non-manifold edges");
-    let vertices_text = plural(pinched, "non-manifold vertex", "non-manifold vertices");
+    let edges_text = text!(
+        "{n} non-manifold edge" | "{n} non-manifold edges",
+        n = fmt_count(many.len() as u64)
+    );
+    let vertices_text = text!(
+        "{n} non-manifold vertex" | "{n} non-manifold vertices",
+        n = fmt_count(pinched as u64)
+    );
     let message = match (many.len(), pinched) {
-        (_, 0) => format!("Split {edges_text}."),
-        (0, _) => format!("Split {vertices_text}."),
-        _ => format!("Split {edges_text} and {vertices_text}."),
+        (_, 0) => text!("Split {edges_text}.", edges_text = edges_text),
+        (0, _) => text!("Split {vertices_text}.", vertices_text = vertices_text),
+        _ => text!(
+            "Split {edges_text} and {vertices_text}.",
+            edges_text = edges_text,
+            vertices_text = vertices_text
+        ),
     };
     let out = with_copies(mesh, vertex_of, &copies)?;
     control.progress(1.0);
@@ -573,10 +586,9 @@ fn unglue_crowded(edges: &Edges, many: &[u32], vertex_of: &[u32], glue: &mut [u3
 /// The mesh with every corner moved to its vertex in `vertex_of` and the copies appended.
 fn with_copies(mesh: &Mesh, vertex_of: Vec<u32>, copies: &[u32]) -> RepairResult<Mesh> {
     if mesh.vertex_count() + copies.len() >= NONE as usize {
-        return Err(RepairError::Failed(
+        return Err(RepairError::Failed(text!(
             "Splitting the edges would give the part more vertices than tricky3D can handle."
-                .into(),
-        ));
+        )));
     }
     let mut positions = Vec::with_capacity(mesh.positions.len() + copies.len() * 3);
     positions.extend_from_slice(&mesh.positions);

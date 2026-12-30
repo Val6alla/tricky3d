@@ -2,6 +2,8 @@
 //! through the part or to a depth. What lies inside the outline becomes a part of its own; with a
 //! gap it is that much smaller all round (and at its end), so the printed pieces go together.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use serde::Deserialize;
 
 use super::solid::{Keep, Solid, box_round, prism, refusal, try_cut};
@@ -26,7 +28,7 @@ pub struct FreeCutSettings {
 const MOST_POINTS: usize = 500;
 
 impl FreeCutSettings {
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<Text> {
         let finite = |p: &[f64]| p.iter().all(|x| x.is_finite() && x.abs() < 1e6);
         let sound = finite(&self.at)
             && self.outline.iter().all(|p| finite(p))
@@ -34,24 +36,29 @@ impl FreeCutSettings {
             && (length(self.v) - 1.0).abs() < 1e-6
             && dot(self.u, self.v).abs() < 1e-6;
         if !sound || self.outline.len() < 3 {
-            return Some("Draw an outline to cut along first.".into());
+            return Some(text!("Draw an outline to cut along first."));
         }
         if self.outline.len() > MOST_POINTS {
-            return Some(format!("The outline has more than {MOST_POINTS} points."));
+            return Some(text!(
+                "The outline has more than {most_points} points.",
+                most_points = MOST_POINTS
+            ));
         }
         if self
             .depth
             .is_some_and(|d| !(d.is_finite() && d > self.gap && d <= 10_000.0))
         {
-            return Some("Enter a depth greater than the gap and up to 10000 mm.".into());
+            return Some(text!(
+                "Enter a depth greater than the gap and up to 10000 mm."
+            ));
         }
         if !(self.gap.is_finite() && (0.0..=20.0).contains(&self.gap)) {
-            return Some("Enter a gap from 0 to 20 mm.".into());
+            return Some(text!("Enter a gap from 0 to 20 mm."));
         }
         if crosses_itself(&self.outline) {
-            return Some(
-                "The outline crosses itself. Draw it again without crossing lines.".into(),
-            );
+            return Some(text!(
+                "The outline crosses itself. Draw it again without crossing lines."
+            ));
         }
         None
     }
@@ -237,13 +244,12 @@ pub fn cut(
         outline.reverse();
     }
     let Some(inner) = inset(&outline, gap) else {
-        return Err(RepairError::Failed(
+        return Err(RepairError::Failed(text!(
             "The gap leaves nothing of the piece inside the outline. Enter a smaller gap, or draw a \
              larger or simpler outline."
-                .into(),
-        ));
+        )));
     };
-    control.stage("Cutting along the outline");
+    control.stage(msg!("Cutting along the outline"));
     let solid = Solid::new(part);
     let local: Vec<P3> = solid
         .points
@@ -259,7 +265,7 @@ pub fn cut(
     let before = near - 1.0;
     // A little past the depth or short of it, and to the side, when the drawn place happens to lie
     // in the part's own faces.
-    let mut last = String::new();
+    let mut last = Text::default();
     let mut around = crate::repair::bvh::EMPTY;
     for attempt in 0..4 {
         let nudge = attempt as f64 * 7.3e-4;
@@ -274,7 +280,7 @@ pub fn cut(
             prism(&inner, place, u, v, before, end(gap)),
         );
         let (Some(hole), Some(plug)) = tools else {
-            last = "not filled".into();
+            last = text!("not filled");
             break;
         };
         around = box_round([&hole]);
@@ -306,7 +312,7 @@ pub fn cut(
                 let least = v(&outside).abs().min(v(&inside).abs());
                 let off = (v(&outside) + v(&inside) - whole).abs();
                 if gap == 0.0 && off > 1e-3 * least + 1e-8 * whole.abs() {
-                    last = "not the whole part".into();
+                    last = text!("not the whole part");
                     continue;
                 }
                 control.progress(1.0);
@@ -318,9 +324,9 @@ pub fn cut(
     Err(refusal(
         part,
         &around,
-        "The part could not be cut cleanly along this outline",
+        msg!("The part could not be cut cleanly along this outline"),
         &last,
-        "Move the outline a little and try again.",
+        msg!("Move the outline a little and try again."),
         control,
     )?)
 }
