@@ -150,12 +150,12 @@ describe("label generation", () => {
     const id = addBox();
     s().select([id], "replace");
     openLabelMode("tag");
-    expect(labelKey("Escape")).toBe(false);
+    expect(labelKey(true)).toBe(false);
     labelClick(hit(id));
-    expect(labelKey("Escape")).toBe(true);
+    expect(labelKey(true)).toBe(true);
     expect(l().session!.selected).toBeNull();
     selectLabel(l().session!.labels[0].id);
-    expect(labelKey("Delete")).toBe(true);
+    expect(labelKey(false)).toBe(true);
     expect(l().session!.labels).toHaveLength(0);
     placeKind("list");
     expect(l().session).toMatchObject({ tool: "place", kind: "list" });

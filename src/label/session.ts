@@ -657,16 +657,16 @@ export function cancelApply(): void {
 }
 
 /** A key label generation uses itself: Esc and Delete (or Backspace). True when it did something with it. */
-export function labelKey(key: string): boolean {
+export function labelKey(cancels: boolean): boolean {
   const current = session();
   if (!current) return false;
-  if (key === "Escape") {
+  if (cancels) {
     if (current.tool === "place" && current.labels.length > 0) pickLabelTool("select");
     else if (current.selected) selectLabel(null);
     else return false;
     return true;
   }
-  if ((key === "Delete" || key === "Backspace") && current.selected) {
+  if (current.selected) {
     removeLabel(current.selected);
     return true;
   }

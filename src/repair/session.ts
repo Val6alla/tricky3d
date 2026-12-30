@@ -24,7 +24,7 @@ import { dialogSlotFree, toast, useUi } from "../ui";
 import { clearTriangleBvh } from "../viewport/triPick";
 import { showsColours } from "../texture/paint";
 import { checkFromStatus, primeCheck } from "./badges";
-import { carryColours, coloursOf, startColours } from "./colours";
+import { carryColours, coloursOf, lookOf, startColours } from "./colours";
 import { runSummary, runWarnings, selectionInfoText } from "./format";
 import { redoStep, pushStep, undoStep, type HistoryMove } from "./history";
 import { CANCELLED, cancelRepair, findPieces, runRepair } from "./ipc";
@@ -327,14 +327,16 @@ export function applyRepair(mode: ApplyMode): void {
   const part = store.parts.find((p) => p.id === current.partId);
   // They stay listed under the part in the tree (src/loose), next to those the part had.
   const loose = loosened(current);
+  // The colours went along with the triangles, one per triangle; pictures became colours when repair mode opened.
+  const look = lookOf(mesh, part);
   if (!part) {
-    store.addParts([{ name: current.partName, mesh, loose }], "Repair");
+    store.addParts([{ name: current.partName, mesh, loose, ...look }], "Repair");
     toast(`The original part was removed meanwhile, so "${current.partName}" was added as a new part.`, "warn");
   } else if (mode === "remove") {
     const { name, color, visible, transparent, locked, packing } = part;
-    store.replaceParts([{ remove: [part.id], add: [{ name, mesh, color, visible, transparent, locked, packing, loose, source: part.source }] }], "Repair");
+    store.replaceParts([{ remove: [part.id], add: [{ name, mesh, color, visible, transparent, locked, packing, loose, source: part.source, ...look }] }], "Repair");
   } else {
-    const repaired = { name: `${part.name} (repaired)`, mesh, color: freshColors([part.color], 1)[0], loose, source: part.source };
+    const repaired = { name: `${part.name} (repaired)`, mesh, color: freshColors([part.color], 1)[0], loose, source: part.source, ...look };
     const patch = mode === "compare" ? { ids: [part.id], patch: { transparent: true, visible: true } } : undefined;
     store.replaceParts([{ remove: [], add: [repaired], after: part.id }], "Repair", patch);
   }
@@ -859,6 +861,7 @@ export async function extractSelection(separate: boolean): Promise<void> {
     return;
   }
   const piece = extractTriangles(current.mesh, current.selection);
+  carryColours(current.mesh, piece, maskToIds(current.selection), "#000000");
   if (separate) {
     const result = await run({
       label: "Separate selection as part",
@@ -874,7 +877,7 @@ export async function extractSelection(separate: boolean): Promise<void> {
   const store = useStore.getState();
   const part = store.parts.find((p) => p.id === current.partId);
   const name = `${repairedPartName(current, store.parts)} (extracted)`;
-  store.addParts([{ name, mesh: piece, color: freshColors(part ? [part.color] : [], 1)[0], source: part?.source }], "Extract part");
+  store.addParts([{ name, mesh: piece, color: freshColors(part ? [part.color] : [], 1)[0], source: part?.source, ...lookOf(piece, part) }], "Extract part");
   // The tree keeps pointing at the part being repaired.
   if (part) store.select([part.id]);
   toast(`Added "${name}" with ${formatCount(triangleCount(piece))} ${triangleCount(piece) === 1 ? "triangle" : "triangles"}.`);

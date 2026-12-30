@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeBox, translation } from "./mesh";
-import { GIZMO_TOOLS, isDirty, SELECT_TOOL, shownGizmo, useStore, type GizmoMode } from "./store";
+import { GIZMO_TOOLS, isDirty, loadScrollAction, SELECT_TOOL, shownGizmo, useStore, type GizmoMode } from "./store";
 
 const s = () => useStore.getState();
 const x = (id: string) => s().parts.find((p) => p.id === id)?.matrix[12];
@@ -325,6 +325,22 @@ describe("remembered export options", () => {
     expect((await freshStore()).getState().exportOptions).toEqual({ type: "obj", stl: "ascii", parts: "per-part" });
     store.getState().setExportOptions({ type: "stl", stl: "binary", parts: "per-part" });
     expect((await freshStore()).getState().exportOptions).toEqual({ type: "stl", stl: "binary", parts: "per-part" });
+  });
+});
+
+describe("scrolling on a Mac", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is remembered, and goes by the device when nothing valid is", () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => kept.set(key, value) });
+    expect(loadScrollAction()).toBe("auto");
+    for (const action of ["zoom", "orbit", "auto"] as const) {
+      s().setScrollAction(action);
+      expect([s().scrollAction, loadScrollAction()]).toEqual([action, action]);
+    }
+    kept.set([...kept.keys()][0], "sideways");
+    expect(loadScrollAction()).toBe("auto");
   });
 });
 

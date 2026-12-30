@@ -3,6 +3,7 @@ import { emptyHistory, pushEntry, redoStep, undoStep, type History, type Snapsho
 import { cachedProblemEdges, cachedStats, primeMeshCaches } from "./meshCache";
 import { boundsOf, IDENTITY, makeBox, translation, unionBounds } from "./mesh";
 import { IS_MAC, selectHint } from "./platform";
+import type { ScrollAction } from "./viewport/controls";
 import { EXPORT_TYPES } from "./io/exportTypes";
 import type { ExportType, MeshStats } from "./io/ipc";
 import type { Paint } from "./texture/paint";
@@ -236,6 +237,7 @@ const EXPORT_TYPE_KEY = "tricky3d.exportType";
 const IMPORT_UNITS_KEY = "tricky3d.importUnits";
 const IMPORT_OBJECTS_KEY = "tricky3d.importObjects";
 const AUTOSAVE_KEY = "tricky3d.autosaveMinutes";
+const SCROLL_KEY = "tricky3d.scrollAction";
 // View settings that are remembered, as "1" or "0". Anything else stored (or nothing) means the default.
 const SHOW_PLATFORM_KEY = "tricky3d.showPlatform";
 const ALWAYS_SHOW_GIZMO_KEY = "tricky3d.alwaysShowGizmo";
@@ -290,6 +292,12 @@ export function loadImportOptions(): ImportOptions {
 export function loadAutosaveMinutes(): AutosaveMinutes {
   const stored = Number(loadSetting(AUTOSAVE_KEY) ?? "5");
   return AUTOSAVE_CHOICES.find((m) => m === stored) ?? 5;
+}
+
+/** What scrolling in the 3D view does on a Mac; by the device when nothing is remembered. */
+export function loadScrollAction(): ScrollAction {
+  const stored = loadSetting(SCROLL_KEY);
+  return stored === "zoom" || stored === "orbit" ? stored : "auto";
 }
 
 let plateSeq = 0;
@@ -400,6 +408,8 @@ export interface AppState {
   importOptions: ImportOptions;
   /** File › Autosave: every this many minutes, 0 for off. */
   autosaveMinutes: AutosaveMinutes;
+  /** On a Mac: what scrolling in the 3D view does (src/viewport/controls.ts). */
+  scrollAction: ScrollAction;
   /** Parts last copied, in parts-list order. Empty after New project and before the first copy. */
   clipboard: ClipboardPart[];
   /** How many times the current clipboard has been pasted and not undone. The next paste steps by one more gap. */
@@ -480,6 +490,7 @@ export interface AppState {
   /** Remembers File › Import options, also after a restart. */
   setImportOptions(options: ImportOptions): void;
   setAutosaveMinutes(minutes: AutosaveMinutes): void;
+  setScrollAction(action: ScrollAction): void;
   setLastFolder(folder: string | null): void;
   newProject(): void;
   /** Replaces the scene with an opened project. Clears the undo history; the result counts as saved. */
@@ -557,6 +568,7 @@ export const useStore = create<AppState>()((set, get) => {
     exportOptions: loadExportOptions(),
     importOptions: loadImportOptions(),
     autosaveMinutes: loadAutosaveMinutes(),
+    scrollAction: loadScrollAction(),
     clipboard: [],
     pasteCount: 0,
     lastFolder: null,
@@ -911,6 +923,10 @@ export const useStore = create<AppState>()((set, get) => {
       set({ importOptions: { units: options.units, objects: options.objects } });
     },
 
+    setScrollAction(action) {
+      saveSetting(SCROLL_KEY, action);
+      set({ scrollAction: action });
+    },
     setAutosaveMinutes(minutes) {
       saveSetting(AUTOSAVE_KEY, String(minutes));
       set({ autosaveMinutes: minutes });

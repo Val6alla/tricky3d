@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../viewport/api", () => ({ viewport: {}, registerViewport: vi.fn() }));
 
-import { FEATURES, TABS, effectiveStatus } from "../features";
+import { FEATURES, TABS, effectiveStatus, shortcutOf } from "../features";
 import { groupsFor } from "../ribbon/layout";
 // The layout the app must have: tab and group or menu and submenu, in order, each with [id, name, shortcut].
 import expected from "./layout.expected.json";
@@ -30,7 +30,7 @@ describe("the layout", () => {
     for (const { path, feature } of places) {
       const at = path.join(" > ");
       if (shown[shown.length - 1]?.at !== at) shown.push({ at, entries: [] });
-      shown[shown.length - 1].entries.push([feature.id, feature.label, ...(feature.shortcut ? [feature.shortcut] : [])]);
+      shown[shown.length - 1].entries.push([feature.id, feature.label, ...(shortcutOf(feature) ? [shortcutOf(feature)!] : [])]);
     }
     expect(shown).toEqual(expected);
   });

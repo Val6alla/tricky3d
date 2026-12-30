@@ -378,7 +378,8 @@
   ] },
   { "at": "Repair > Repair", "entries": [
     ["repair.script","Repair script"],
-    ["repair.edit-scripts","Edit repair scripts"]
+    ["repair.edit-scripts","Edit repair scripts"],
+    ["repair.clean-seams","Clean jagged seams…"]
   ] },
   { "at": "Repair > Info", "entries": [
     ["repair.selection-info","Show selection info"],
@@ -762,6 +763,7 @@
     ["view.language","Language"]
   ] },
   { "at": "Help", "entries": [
+    ["help.contents","tricky3D Help"],
     ["file.about","About tricky3D"],
     ["help.system","System information"],
     ["view.find-command","Find a command…","S"],
@@ -1463,6 +1465,7 @@
     ["repair-ctx.grow-band","Grow a band from a hole edge"],
     ["repair-ctx.offset-holes","Offset hole edges…"],
     ["repair-ctx.bridge-gap","Bridge a gap"],
+    ["repair-ctx.clean-seams","Clean jagged seams…"],
     ["repair-ctx.select-criteria","Select damaged triangles"],
     ["repair-ctx.insert-point","Add point"],
     ["repair-ctx.merge-points","Merge duplicate points"],

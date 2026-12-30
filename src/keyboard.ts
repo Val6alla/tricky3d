@@ -9,145 +9,30 @@ import { dropPending } from "./measure/session";
 import { bridgeEscape, isBridging } from "./repair/bridge";
 import { isRepairing } from "./repair/session";
 import type { Axis } from "./matrix";
+import { commandFor, isKeyFor, keyOf, type KeyPress } from "./shortcuts";
 import { useStore, type GizmoMode, type Vec3 } from "./store";
 import { finishScale, nudgeSelection, rotateSelection } from "./transformTools";
 import { useUi } from "./ui";
 import { isLabelOpen, labelKey } from "./label/session";
 import { viewport, type ViewPreset } from "./viewport/api";
 
-type KeyPress = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">;
-
-/**
- * The pressed key in lower case. On a non-Latin layout (Cyrillic, Greek...) a letter key reports
- * its own script, so Ctrl+Z arrives as "я"; the physical key from `code` is used instead.
- */
-export function keyOf(e: Pick<KeyboardEvent, "key" | "code">): string {
-  const key = e.key.toLowerCase();
-  const physical = /^Key([A-Z])$/.exec(e.code);
-  if (physical && /^\p{L}$/u.test(key) && !/^[a-z]$/.test(key)) return physical[1].toLowerCase();
-  return key;
-}
-
-/** Gizmo tools for W / E / R. Move and Rotate share the combined gizmo, so W and E both pick it. */
-const GIZMO_KEYS: Record<string, GizmoMode> = { w: "combined", e: "combined", r: "scale" };
-
-/** With Ctrl (Cmd on macOS). */
-const MOD_KEYS: Record<string, string> = {
-  n: "file.new",
-  o: "file.open",
-  s: "file.save",
-  z: "modify.undo",
-  y: "modify.redo",
-  c: "context.copy",
-  v: "context.paste",
-  a: "home.select-all",
-  i: "home.invert-selection",
-  d: "home.duplicate-count",
-  f: "home.duplicate-fill",
-  x: "home.duplicate-grid",
-  b: "view.highlight-backfaces",
-  e: "view.highlight-edges",
-  p: "view.show-platform",
-  l: "view.show-names",
-  g: "view.highlight-triangles",
-  m: "view.show-textures",
-  h: "view.hide-selected",
-  k: "analyze.collisions",
-  q: "arrange.min-box",
-  t: "modify.manipulate-mesh",
-  arrowdown: "arrange.place-on-platform",
-};
-
-/** Cmd with these belongs to macOS (hide the app, minimize the window, quit), so there they need Control. */
-const MAC_KEEPS = new Set(["h", "m", "q"]);
-
-const MOD_SHIFT_KEYS: Record<string, string> = {
-  z: "modify.redo",
-  g: "view.always-show-gizmo",
-  e: "file.export",
-  p: "view.screenshot",
-  h: "view.show-selected",
-  m: "home.move",
-  r: "home.rotate",
-  s: "home.scale",
-  o: "home.orient",
-};
-
-const PLAIN_KEYS: Record<string, string> = {
-  delete: "context.delete",
-  escape: "escape",
-  f: "home.zoom-selected",
-  f1: "home.zoom-area",
-  f2: "home.rename",
-  f5: "analyze.platform-statistics",
-};
-
-const SHIFT_KEYS: Record<string, string> = { c: "home.display-colour", r: "home.random-colours", n: "view.show-no-build" };
-
-/** Moving the camera, and Find a command: the same while a part is repaired. */
-const VIEW_KEYS: Record<string, string> = { q: "zoom-in", a: "zoom-out", h: "view.iso", s: "view.find-command", " ": "next-view" };
-
-const NUDGE_KEYS: Record<string, Vec3> = {
-  arrowleft: [-1, 0, 0],
-  arrowright: [1, 0, 0],
-  arrowdown: [0, -1, 0],
-  arrowup: [0, 1, 0],
-  pagedown: [0, 0, -1],
-  pageup: [0, 0, 1],
+/** Move and turn by a key: the way along each axis. */
+const NUDGES: Record<string, Vec3> = {
+  "move.-x": [-1, 0, 0],
+  "move.x": [1, 0, 0],
+  "move.-y": [0, -1, 0],
+  "move.y": [0, 1, 0],
+  "move.-z": [0, 0, -1],
+  "move.z": [0, 0, 1],
 };
 
 /**
  * What a key press asks for: a feature id, "escape", "gizmo.<mode>", one of DIRECT's commands, or null when it is not a
- * shortcut. Undo and Redo step through the repair history in repair mode; most plain keys act on the working copy
- * there instead, see repairShortcut.
+ * shortcut (src/shortcuts.ts). While a part is repaired most plain keys act on the working copy, and none moves or
+ * turns the part: it stays where it is.
  */
 export function shortcutFor(e: KeyPress, isMac: boolean, repairing = false): string | null {
-  if (e.altKey) return null;
-  const key = keyOf(e);
-  // Cmd on macOS, Ctrl elsewhere; either is accepted everywhere.
-  if (e.ctrlKey || e.metaKey) {
-    if (e.shiftKey) return MOD_SHIFT_KEYS[key] ?? null;
-    if (isMac && e.metaKey && MAC_KEEPS.has(key)) return null;
-    if (repairing && key === "a") return "repair.select-all";
-    if (repairing && key === "i") return "repair.select-toggle";
-    return MOD_KEYS[key] ?? null;
-  }
-  if (key === " " && e.shiftKey) return "previous-view";
-  if (repairing) return repairShortcut(key, e.shiftKey, isMac);
-  if (key === "x" || key === "y" || key === "z") return `rotate.${e.shiftKey ? "-" : ""}${key}`;
-  if (key in NUDGE_KEYS) return `move.${key}`;
-  if (e.shiftKey) return SHIFT_KEYS[key] ?? null;
-  if (isMac && key === "backspace") return "context.delete";
-  if (key in GIZMO_KEYS) return `gizmo.${GIZMO_KEYS[key]}`;
-  return PLAIN_KEYS[key] ?? VIEW_KEYS[key] ?? null;
-}
-
-const REPAIR_KEYS: Record<string, string> = {
-  delete: "repair.remove-triangles",
-  escape: "repair.select-none",
-  f: "repair.zoom-selected",
-  f1: "home.zoom-area",
-  f5: "repair.select-triangle",
-  f6: "repair.select-surface",
-  f7: "repair.select-shell",
-  f8: "repair.select-none",
-  i: "repair-ctx.hide-triangles",
-  v: "repair-ctx.show-triangles",
-};
-
-/**
- * Repair mode's plain keys: = (or +) and - grow and shrink the triangle selection, Del removes the selected triangles,
- * F5 to F7 pick the Triangle, Surface and Shell tools, Esc or F8 clears the selection, I hides it and V shows
- * everything, F zooms to it (to the part when none is selected). W, E and R pick no gizmo, and no key moves or turns
- * the part: it stays where it is while it is repaired. "+" and "-" are characters that some layouts type with Shift,
- * so Shift is allowed for them and for "=".
- */
-function repairShortcut(key: string, shift: boolean, isMac: boolean): string | null {
-  if (key === "=" || key === "+") return "repair-ctx.expand";
-  if (key === "-") return "repair-ctx.shrink";
-  if (shift) return null;
-  if (isMac && key === "backspace") return "repair.remove-triangles";
-  return REPAIR_KEYS[key] ?? VIEW_KEYS[key] ?? null;
+  return commandFor(e, isMac, repairing);
 }
 
 const ZOOM_STEP = 1.25;
@@ -173,7 +58,7 @@ const DIRECT: Record<string, () => void> = {
   "rotate.-x": rotateKey(0, -90),
   "rotate.-y": rotateKey(1, -90),
   "rotate.-z": rotateKey(2, -90),
-  ...Object.fromEntries(Object.entries(NUDGE_KEYS).map(([key, by]) => [`move.${key}`, () => nudgeSelection(by)])),
+  ...Object.fromEntries(Object.entries(NUDGES).map(([id, by]) => [id, () => nudgeSelection(by)])),
 };
 
 /** Held, these go on; every other shortcut acts once a press, or a held toggle would flip on every repeat. */
@@ -214,9 +99,9 @@ function blockPageMenu(e: MouseEvent) {
  * type-ahead. Buttons take Space and sliders the arrows; every other shortcut keeps working after a click on one.
  */
 function controlKeepsKey(e: KeyboardEvent, action: string): boolean {
-  if (isTextEntry(e.target)) return action !== "file.save" && action !== "file.open";
   const plain = !e.ctrlKey && !e.metaKey;
-  const steps = action.startsWith("move.");
+  if (isTextEntry(e.target)) return (plain && !/^F\d/.test(e.key)) || (action !== "file.save" && action !== "file.open");
+  const steps = /^(Arrow|Page|Home|End)/.test(e.key);
   if (e.target instanceof HTMLSelectElement) return plain && (e.key.length === 1 || steps);
   // Space presses the focused button or ticks the box, and the arrows move a slider.
   if (e.target instanceof HTMLInputElement) return plain && (steps || e.key === " ");
@@ -228,7 +113,7 @@ function onKeyDown(e: KeyboardEvent) {
   // in the capture phase before any control sees them, so for those the mark says nothing and ours still run.
   if ((e.defaultPrevented && !isBrowserShortcut(e)) || e.isComposing) return;
   // Dialogs and open menus (the context menu included) handle their own keys (Esc closes them).
-  if (useUi.getState().dialog !== null || isMenuOpen()) return;
+  if (useUi.getState().dialog !== null || useUi.getState().help !== null || isMenuOpen()) return;
 
   // Esc first goes back from a loose piece on show, and leaves everything else as it is.
   if (e.key === "Escape" && !isTextEntry(e.target) && shownLoose()) {
@@ -243,22 +128,20 @@ function onKeyDown(e: KeyboardEvent) {
     if (!useOutline.getState().done) clearOutline();
     return;
   }
-  if (e.key === "Enter" && !isTextEntry(e.target) && finishPolygon()) {
-    e.preventDefault();
-    return;
-  }
   if (e.key === "Escape" && dropPending()) {
     e.preventDefault();
     return;
   }
   // Label generation: Esc leaves Place label, then drops the selection; Delete removes the selected label.
-  if (isLabelOpen() && !isTextEntry(e.target) && labelKey(e.key)) {
+  const cancels = e.key === "Escape";
+  const removes = isKeyFor("context.delete", e) || (e.key === "Backspace" && commandFor(e, IS_MAC, false) === null);
+  if (isLabelOpen() && !isTextEntry(e.target) && (cancels || removes) && labelKey(cancels)) {
     e.preventDefault();
     return;
   }
   // Hollow: Delete removes the selected hole, Esc drops the selection.
   if (isHollowOpen() && !isTextEntry(e.target)) {
-    if ((e.key === "Delete" || e.key === "Backspace") && deleteSelectedHole()) {
+    if (removes && deleteSelectedHole()) {
       e.preventDefault();
       return;
     }
@@ -276,6 +159,10 @@ function onKeyDown(e: KeyboardEvent) {
   }
   const action = shortcutFor(e, IS_MAC, isRepairing());
   if (!action || controlKeepsKey(e, action)) return;
+  if (action === "finish-outline") {
+    if (finishPolygon()) e.preventDefault();
+    return;
+  }
   if (e.repeat && !REPEATS.test(action)) return;
   const store = useStore.getState();
   if (action === "context.delete" && keptWhileShown()) {

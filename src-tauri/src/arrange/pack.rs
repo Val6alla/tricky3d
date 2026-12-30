@@ -4,6 +4,8 @@
 //!   boxes before it (stacked, or in one layer with "only in 2D").
 //! - **2D Scanline** lays the parts out in one layer on the platform by their real outline,
 //!   turned about Z in steps, each at the first free place scanning row by row.
+//! - **2D True Shape** does the same on a finer grid in many orders and keeps the best
+//!   (`true_shape`).
 //! - **3D Scanline** drops each part, turned about Z in steps and optionally upside down, wherever
 //!   its top ends lowest, onto what is already there.
 //! - **3D Monte Carlo** repeats a seeded random shake: parts in order of priority, each turned as
@@ -21,6 +23,7 @@ use rayon::prelude::*;
 use serde::Deserialize;
 
 use super::orient::{BoxAxes, Turn, min_box};
+use super::true_shape::{self, Watch};
 use super::{Aabb, IDENTITY_ROT, Rot, V3, World, add, apply, compose, rot_z, size, sub};
 use crate::repair::{Control, RepairResult};
 
@@ -73,6 +76,18 @@ pub enum Method {
         /// Cells added round each part's outline: 0, 1 or 2.
         spacing: u32,
         voxel: f64,
+    },
+    #[serde(rename = "true-shape-2d")]
+    TrueShape2d {
+        align: bool,
+        #[serde(rename = "zSteps")]
+        z_steps: u32,
+        wall: f64,
+        /// The least room between parts.
+        distance: f64,
+        /// How long to look for a better packing.
+        seconds: f64,
+        seed: u64,
     },
     Scanline3d {
         performance: u32,
@@ -142,10 +157,24 @@ fn check_settings(method: &Method, platform: V3) -> Result<(), String> {
             ..
         } => {
             (1..=9).contains(&performance)
-                && (1..=18).contains(&z_steps)
+                && (1..=36).contains(&z_steps)
                 && finite(wall, 0.0)
                 && spacing <= 2
                 && finite(voxel, 0.1)
+        }
+        Method::TrueShape2d {
+            z_steps,
+            wall,
+            distance,
+            seconds,
+            ..
+        } => {
+            (1..=36).contains(&z_steps)
+                && finite(wall, 0.0)
+                && finite(distance, 0.0)
+                && distance <= 100.0
+                && finite(seconds, 0.0)
+                && seconds <= 600.0
         }
         Method::Scanline3d {
             performance,
@@ -185,6 +214,8 @@ fn check_settings(method: &Method, platform: V3) -> Result<(), String> {
     let voxel = match *method {
         Method::Scanline2d { voxel, .. } | Method::Scanline3d { voxel, .. } => voxel,
         Method::MonteCarlo { performance, .. } => mc_voxel(performance),
+        // Its first tries are Scanline's on 1 mm cells; its own grids suit the platform.
+        Method::TrueShape2d { .. } => 1.0,
         Method::BoundingBox { .. } => return Ok(()),
     };
     if (platform[0] / voxel) * (platform[1] / voxel) > 16e6 {
@@ -201,6 +232,7 @@ pub fn pack(
     obstacles: &[World],
     platform: V3,
     method: &Method,
+    watch: &Watch,
     control: &mut Control,
 ) -> RepairResult<Result<Outcome, String>> {
     if let Err(e) = check_settings(method, platform) {
@@ -244,38 +276,32 @@ pub fn pack(
             },
             control,
         )?,
-        Method::Scanline2d {
-            performance,
+        Method::Scanline2d { .. } => {
+            ask_scanline(items, &order, obstacles, platform, method, control)?
+        }
+        Method::TrueShape2d {
             align,
             z_steps,
             wall,
-            spacing,
-            voxel,
-        } => {
-            let field = Field::new(platform, voxel, wall, spacing as usize, obstacles);
-            let shapes = |i: usize| {
-                let base = if align {
-                    min_box(&items[i].world, BoxAxes::Z).map_or(IDENTITY_ROT, |t| t.rotation)
-                } else {
-                    IDENTITY_ROT
-                };
-                z_turns(z_steps)
-                    .map(move |r| compose(&r, &base))
-                    .collect::<Vec<_>>()
-            };
-            pack_columns(
-                items,
-                &order,
-                field,
-                Placing {
-                    mode: Mode::Flat,
-                    stride: stride(performance),
-                    grow: spacing as usize,
-                },
-                &shapes,
-                control,
-            )?
-        }
+            distance,
+            seconds,
+            seed,
+        } => true_shape::search(
+            items,
+            &order,
+            obstacles,
+            platform,
+            true_shape::Settings {
+                align,
+                z_steps,
+                wall,
+                distance,
+                seconds,
+                seed,
+            },
+            watch,
+            control,
+        )?,
         Method::Scanline3d {
             performance,
             voxel,
@@ -340,6 +366,51 @@ pub fn pack(
     Ok(Ok(finish(items, placed, platform)))
 }
 
+/// 2D Scanline alone: each item's place, taken in `order`.
+pub(super) fn ask_scanline(
+    items: &[Item],
+    order: &[usize],
+    obstacles: &[World],
+    platform: V3,
+    method: &Method,
+    control: &mut Control,
+) -> RepairResult<Vec<Option<Turn>>> {
+    let Method::Scanline2d {
+        performance,
+        align,
+        z_steps,
+        wall,
+        spacing,
+        voxel,
+    } = *method
+    else {
+        unreachable!("asked for another method")
+    };
+    let field = Field::new(platform, voxel, wall, spacing as usize, obstacles);
+    let shapes = |i: usize| {
+        let base = if align {
+            min_box(&items[i].world, BoxAxes::Z).map_or(IDENTITY_ROT, |t| t.rotation)
+        } else {
+            IDENTITY_ROT
+        };
+        z_turns(z_steps)
+            .map(move |r| compose(&r, &base))
+            .collect::<Vec<_>>()
+    };
+    pack_columns(
+        items,
+        order,
+        field,
+        Placing {
+            mode: Mode::Flat,
+            stride: stride(performance),
+            grow: spacing as usize,
+        },
+        &shapes,
+        control,
+    )
+}
+
 /// Every item's turn: its packed place, or for the ones that did not fit a place beside the
 /// platform, past its +X side, in a row along X.
 fn finish(items: &[Item], placed: Vec<Option<Turn>>, platform: V3) -> Outcome {
@@ -378,7 +449,7 @@ fn rot_x_half() -> Rot {
 }
 
 /// `n` turns about Z, evenly spaced over a full turn, the first none.
-fn z_turns(n: u32) -> impl Iterator<Item = Rot> {
+pub(super) fn z_turns(n: u32) -> impl Iterator<Item = Rot> {
     let n = n.max(1);
     (0..n).map(move |k| rot_z(std::f64::consts::TAU * f64::from(k) / f64::from(n)))
 }
@@ -576,7 +647,14 @@ impl Shape {
 }
 
 /// Splits a triangle until it is no wider than a cell, handing each piece to `mark`.
-fn split(a: V3, b: V3, c: V3, voxel: f64, depth: u32, mark: &mut impl FnMut(V3, V3, V3)) {
+pub(super) fn split(
+    a: V3,
+    b: V3,
+    c: V3,
+    voxel: f64,
+    depth: u32,
+    mark: &mut impl FnMut(V3, V3, V3),
+) {
     let wide = |k: usize| a[k].max(b[k]).max(c[k]) - a[k].min(b[k]).min(c[k]);
     if depth >= 16 || (wide(0) <= voxel && wide(1) <= voxel) {
         mark(a, b, c);
@@ -633,17 +711,23 @@ fn spread(values: &mut [f64], nx: usize, ny: usize, r: usize, pick: fn(f64, f64)
 /// The platform as columns: for each cell, the top of what stands there (-inf: empty; +inf: not
 /// usable, outside the margin).
 #[derive(Clone)]
-struct Field {
+pub(super) struct Field {
     voxel: f64,
-    nx: usize,
-    ny: usize,
-    top: Vec<f64>,
+    pub(super) nx: usize,
+    pub(super) ny: usize,
+    pub(super) top: Vec<f64>,
 }
 
 impl Field {
     /// The platform's cells, those within `wall` of its sides blocked, with the obstacles' columns
     /// on it (grown by `grow` cells).
-    fn new(platform: V3, voxel: f64, wall: f64, grow: usize, obstacles: &[World]) -> Field {
+    pub(super) fn new(
+        platform: V3,
+        voxel: f64,
+        wall: f64,
+        grow: usize,
+        obstacles: &[World],
+    ) -> Field {
         let nx = (platform[0] / voxel).floor().max(0.0) as usize;
         let ny = (platform[1] / voxel).floor().max(0.0) as usize;
         let mut top = vec![f64::NEG_INFINITY; nx * ny];
@@ -877,7 +961,7 @@ fn mc_voxel(performance: u32) -> f64 {
 }
 
 /// SplitMix64: a small, fast generator; the same seed gives the same numbers on every machine.
-struct Random(u64);
+pub(super) struct Random(pub(super) u64);
 
 impl Random {
     fn next(&mut self) -> u64 {
@@ -888,7 +972,7 @@ impl Random {
         z ^ (z >> 31)
     }
 
-    fn below(&mut self, n: usize) -> usize {
+    pub(super) fn below(&mut self, n: usize) -> usize {
         (self.next() % n as u64) as usize
     }
 }

@@ -10,6 +10,7 @@ import { meshOperationRunning, runMeshOperation, WAIT_MESSAGE } from "../ops/mes
 import { useStore, type Replacement } from "../store";
 import { toast, useUi } from "../ui";
 import { checkFromStatus, primeCheck } from "./badges";
+import { carryColours, coloursOf, lookOf, startColours } from "./colours";
 import { toggleCutMode } from "./cut/session";
 import { runRepair } from "./ipc";
 import { toggleBridge } from "./bridge";
@@ -35,7 +36,8 @@ import { nextJob } from "../jobs";
 
 const DEFAULT_SCRIPT = "builtin.default";
 
-function withRepairSession(fn: () => void | Promise<void>): Promise<void> {
+/** Runs `fn` in the open repair session, or opens one on the selected part first. */
+export function withRepairSession(fn: () => void | Promise<void>): Promise<void> {
   if (!isRepairing() && isBooleanOpen()) {
     toast(CLOSE_BOOLEAN_FIRST);
     return Promise.resolve();
@@ -228,14 +230,18 @@ export async function batchRepair(): Promise<void> {
       return;
     }
     const replacements: Replacement[] = [];
+    let pictured = 0;
     for (const part of targets) {
+      startColours(part.mesh, part);
       const run = await runRepair(part.mesh, script.actions, {
         job: nextJob(),
         label: script.name,
         selection: new Uint32Array(0),
         withStatus: true,
         checkShape: true,
+        ...(coloursOf(part.mesh) && { withOrigin: true }),
       });
+      if (run.changed) carryColours(part.mesh, run.mesh, run.origin ?? null, part.color);
       const shape = run.shape;
       if (shape?.alarming) {
         if (run.changed) keepShape(run.mesh, shape);
@@ -255,6 +261,7 @@ export async function batchRepair(): Promise<void> {
         continue;
       }
       if (run.status) primeCheck(run.mesh, checkFromStatus(run.status));
+      if (part.paint) pictured++;
       replacements.push({
         remove: [part.id],
         add: [
@@ -269,6 +276,7 @@ export async function batchRepair(): Promise<void> {
             packing: part.packing,
             loose: shape?.loose,
             source: part.source,
+            ...lookOf(run.mesh, part),
           },
         ],
       });
@@ -278,5 +286,6 @@ export async function batchRepair(): Promise<void> {
       useStore.getState().replaceParts(replacements, n === 1 ? `Repair ${replacements[0].add[0].name}` : `Repair ${n} parts`);
     }
     toast(n === 0 ? "No parts were repaired." : n === 1 ? "Repaired 1 part." : `Repaired ${n} parts.`);
+    if (pictured > 0) toast(`The pictures of ${pictured === 1 ? "1 part" : `${pictured} parts`} became one colour per triangle. Undo brings them back.`, "warn");
   });
 }

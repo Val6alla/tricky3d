@@ -51,6 +51,7 @@ import { badgeText, cachedCheck, useBadges } from "../repair/badges";
 import { enterRepair, isRepairing } from "../repair/session";
 import { useRepair } from "../repair/store";
 import type { LoosePiece } from "../repair/types";
+import { isKeyFor, shortcutText } from "../shortcuts";
 import { realParts, selectMode, useStore, type Part } from "../store";
 import { toast, useUi } from "../ui";
 
@@ -531,7 +532,7 @@ export function GroupRow({ name, parts, selected, folded, tabbable, onFold, onFo
       aria-expanded={!folded}
       aria-selected={all}
       tabIndex={tabbable ? 0 : -1}
-      title={zones ? "Click to select the no-build zones. Packing keeps clear of them." : "Click to select the group's parts. F2 renames it."}
+      title={zones ? "Click to select the no-build zones. Packing keeps clear of them." : `Click to select the group's parts.${shortcutText("home.rename") ? ` ${shortcutText("home.rename")} renames it.` : ""}`}
       onFocus={onFocus}
       onClick={(e) => {
         closeAnalysisView();
@@ -548,7 +549,7 @@ export function GroupRow({ name, parts, selected, folded, tabbable, onFold, onFo
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           select(ids, selectMode(e));
-        } else if (e.key === "F2") {
+        } else if (isKeyFor("home.rename", e.nativeEvent)) {
           e.preventDefault();
           e.stopPropagation();
           if (!isRepairing() && !zones) useUi.getState().openDialog({ kind: "group", rename: name });
@@ -630,7 +631,7 @@ export function PartRow({ part, position, count, selected, repairing, editing, t
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       select([part.id], selectMode(e));
-    } else if (e.key === "F2") {
+    } else if (isKeyFor("home.rename", e.nativeEvent)) {
       e.preventDefault();
       onStartRename();
     } else if (hasRows && e.key === (folded ? "ArrowRight" : "ArrowLeft")) {
@@ -858,7 +859,7 @@ function LabelRow({ label, selected, tabbable, onFocus }: { label: PlacedLabel; 
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           selectLabel(label.id);
-        } else if (e.key === "Delete") {
+        } else if (isKeyFor("context.delete", e.nativeEvent)) {
           e.preventDefault();
           e.stopPropagation();
           removeLabel(label.id);
@@ -942,7 +943,7 @@ export function LooseRow({ part, piece, index, selected, tabbable, onFocus }: Lo
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           show();
-        } else if (e.key === "Delete") {
+        } else if (isKeyFor("context.delete", e.nativeEvent)) {
           // Not Delete part: the row is what has the focus.
           e.preventDefault();
           e.stopPropagation();
@@ -1005,7 +1006,7 @@ function AnalysisRow({ part, analysis, selected, tabbable, onFocus }: { part: Pa
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           show();
-        } else if (e.key === "Delete") {
+        } else if (isKeyFor("context.delete", e.nativeEvent)) {
           e.preventDefault();
           e.stopPropagation();
           deleteAnalysis(part.id, analysis.id);
@@ -1071,7 +1072,7 @@ export function MeasurementRow({ part, measurement, number, tabbable, onFocus }:
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           pick();
-        } else if (e.key === "Delete") {
+        } else if (isKeyFor("context.delete", e.nativeEvent)) {
           e.preventDefault();
           e.stopPropagation();
           deleteMeasurement(measurement.id);

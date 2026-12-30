@@ -26,6 +26,18 @@
   animation: dlg-in 0.14s ease-out;
 }
 
+.dlg-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding-right: 16px;
+}
+
+.dlg-head .dlg-title {
+  flex: 1;
+  min-width: 0;
+}
+
 .dlg-title {
   margin: 0;
   padding: 14px 16px 4px;
@@ -409,6 +421,7 @@
 /* "Separate cut parts by [5] mm" on one line. */
 .dlg-cut-gap {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -419,7 +432,7 @@
 
 .dlg-cut-gap .dlg-input {
   flex: none;
-  width: 64px;
+  width: 82px;
 }
 
 .dlg-cut-gap .dlg-input:disabled {

@@ -55,10 +55,10 @@ export type Dialog =
   | { kind: "base-plate" }
   | { kind: "select-by-property" }
   | { kind: "display-colour" }
-  | { kind: "settings" }
+  | { kind: "settings"; tab?: "shortcuts" }
   | { kind: "about" }
   | { kind: "formats" }
-  /** Help › Find a command (S). */
+  /** Help › Find a command. */
   | { kind: "find-command" }
   /** Home › Platform statistics. */
   | { kind: "platform-stats" }
@@ -102,6 +102,8 @@ export type Dialog =
   | { kind: "repair-choose-part"; ids: string[] }
   | { kind: "repair-apply" }
   | { kind: "repair-script-picker" }
+  /** Clean jagged seams: its limit (src/repair/seams.ts). */
+  | { kind: "repair-seams" }
   /** A repair run's progress bar and Cancel; closes itself when the run ends. */
   | { kind: "repair-progress" }
   /** The gear button: rename a script (`scriptId`), or name a new one (null). */
@@ -149,6 +151,8 @@ export interface Task {
 interface UiState {
   toasts: ToastItem[];
   dialog: Dialog;
+  /** The Help window's page (src/help/topics.ts), or null. It stands over a dialog, which stays open under it. */
+  help: string | null;
   contextMenu: ContextMenuState | null;
   /** Bumped each time a right-panel section is asked to take focus. */
   focus: { section: PanelSection; nonce: number } | null;
@@ -167,6 +171,8 @@ interface UiState {
   dismissToast(id: number): void;
   openDialog(dialog: Exclude<Dialog, null>): void;
   closeDialog(): void;
+  openHelp(topic: string): void;
+  closeHelp(): void;
   openContextMenu(menu: ContextMenuState): void;
   closeContextMenu(): void;
   focusSection(section: PanelSection): void;
@@ -185,6 +191,7 @@ function cancelPrompt(dialog: Dialog) {
 export const useUi = create<UiState>()((set, get) => ({
   toasts: [],
   dialog: null,
+  help: null,
   contextMenu: null,
   focus: null,
   hoverHint: null,
@@ -206,6 +213,12 @@ export const useUi = create<UiState>()((set, get) => ({
     const current = get().dialog;
     set({ dialog: null });
     cancelPrompt(current);
+  },
+  openHelp(topic) {
+    set({ help: topic, contextMenu: null });
+  },
+  closeHelp() {
+    set({ help: null });
   },
   openContextMenu(menu) {
     set({ contextMenu: menu });

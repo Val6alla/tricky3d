@@ -7,7 +7,7 @@
 set -eu
 
 version=${1:-}
-# Plain numbers only: the Windows .msi installer accepts no other version.
+# Plain numbers only, such as 0.3.0: the release tag and the installers' file names use the same version.
 if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
   echo "Give the version as three numbers, for example: sh $0 0.3.0" >&2
   exit 1

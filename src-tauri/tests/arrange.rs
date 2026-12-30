@@ -211,6 +211,10 @@ fn methods(fast: bool) -> Vec<(&'static str, Value)> {
             "3D Monte Carlo",
             json!({"method": "monte-carlo", "performance": p, "distance": 1.0, "rotation": "z", "wall": 0.0, "floor": 0.0, "ceiling": 0.0, "seed": 1}),
         ),
+        (
+            "2D True Shape",
+            json!({"method": "true-shape-2d", "align": true, "zSteps": 24, "wall": 4.0, "distance": 2.0, "seconds": if fast { 1 } else { 30 }, "seed": 1}),
+        ),
     ]
 }
 
@@ -411,6 +415,37 @@ fn a_pack_cancelled_at_any_point_changes_nothing() {
 }
 
 #[test]
+fn a_true_shape_pack_ends_with_the_best_so_far_when_asked() {
+    let shapes = library_shapes();
+    let parts: Vec<Part> = (shapes.iter().take(8))
+        .map(|(_, m)| (m, trs([0.0; 3], 0.0, 0.0, [1.0; 3]), true))
+        .collect();
+    let settings = json!({"method": "true-shape-2d", "align": true, "zSteps": 24, "wall": 4.0, "distance": 2.0, "seconds": 120, "seed": 1});
+    let jobs = RepairJobs::default();
+    let shown = Cell::new(None);
+    let clock = std::time::Instant::now();
+    let answer = jobs::arrange(
+        request(4, "pack", json!({"pack": settings}), &parts),
+        &jobs,
+        &mut |p| {
+            if let Some(best) = p.best {
+                shown.set(Some(best));
+                jobs.finish(4);
+            }
+        },
+    )
+    .unwrap();
+    assert!(clock.elapsed().as_secs_f64() < 60.0);
+    let best = shown.get().unwrap();
+    assert!(
+        best.left == 0 && best.depth > 0.0 && best.depth <= 1.0,
+        "{best:?}"
+    );
+    let meta = decode(&answer).unwrap().meta;
+    assert_eq!(meta["fits"], json!(vec![true; 8]));
+}
+
+#[test]
 fn monte_carlo_through_the_job_gives_the_same_answer_for_the_same_seed() {
     let shapes = library_shapes();
     let parts: Vec<Part> = shapes
@@ -437,7 +472,7 @@ fn monte_carlo_through_the_job_gives_the_same_answer_for_the_same_seed() {
 /// so its longest side is 20 to 60 mm. Run in release through scripts/corpus/capped.ps1, one
 /// method at a time:
 ///
-///   TRICKY3D_PACK_SET=library|thingi TRICKY3D_PACK_METHOD=0..3 TRICKY3D_PACK_PLATFORM=<mm, 200>
+///   TRICKY3D_PACK_SET=library|thingi TRICKY3D_PACK_METHOD=0..4 TRICKY3D_PACK_PLATFORM=<mm, 200>
 ///   TRICKY3D_THINGI=<folder with geometry_data.csv and Thingi10K/raw_meshes>
 ///   cargo test --release --test arrange pack_report -- --ignored --nocapture
 #[test]

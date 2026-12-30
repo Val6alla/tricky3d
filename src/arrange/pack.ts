@@ -7,16 +7,16 @@ import { parseField, transformTargets } from "../transformTools";
 import { toast, useUi } from "../ui";
 import { arrangeJob, inTheWay, refusedNow } from "./session";
 
-export type PackMethod = "bounding-box" | "scanline2d" | "scanline3d" | "monte-carlo";
+export type PackMethod = "bounding-box" | "scanline2d" | "scanline3d" | "monte-carlo" | "true-shape-2d";
 
-/** The Pack menu's entries in the reference's order; the last three are Soon. */
-export const PACK_METHODS: { value: PackMethod | "gravity" | "true-shape-2d" | "true-shape-3d"; label: string; soon?: boolean }[] = [
+/** The Pack menu's entries in the reference's order; those marked are Soon. */
+export const PACK_METHODS: { value: PackMethod | "gravity" | "true-shape-3d"; label: string; soon?: boolean }[] = [
   { value: "bounding-box", label: "3D packing: Bounding box" },
   { value: "scanline2d", label: "2D packing: Scanline" },
   { value: "scanline3d", label: "3D packing: Scanline" },
   { value: "monte-carlo", label: "3D packing: Monte Carlo" },
   { value: "gravity", label: "3D packing: Gravity", soon: true },
-  { value: "true-shape-2d", label: "2D packing: True Shape", soon: true },
+  { value: "true-shape-2d", label: "2D packing: True Shape" },
   { value: "true-shape-3d", label: "3D packing: True Shape", soon: true },
 ];
 
@@ -31,6 +31,16 @@ export const Z_STEPS: { value: number; label: string }[] = [
   { value: 8, label: "45°" },
   { value: 12, label: "30°" },
   { value: 18, label: "20°" },
+];
+
+/** The smaller steps 2D True Shape has besides. */
+export const FINE_Z_STEPS = [...Z_STEPS, { value: 24, label: "15°" }, { value: 36, label: "10°" }];
+
+/** How long 2D True Shape looks for a better packing, in seconds. */
+export const TIME_LIMITS: { value: number; label: string }[] = [
+  { value: 10, label: "10 seconds" },
+  { value: 30, label: "30 seconds" },
+  { value: 120, label: "2 minutes" },
 ];
 
 /** Every field of every method, as typed. One object, so switching methods keeps what was typed. */
@@ -53,6 +63,8 @@ export interface PackFields {
   height: string;
   rotation: "free" | "z" | "none";
   seed: string;
+  /** 2D True Shape: one of TIME_LIMITS. */
+  seconds: number;
   onlySelected: boolean;
 }
 
@@ -75,6 +87,7 @@ export const DEFAULT_PACK: Record<PackMethod, PackFields> = (() => {
     height: "100",
     rotation: "z",
     seed: "1",
+    seconds: 30,
     onlySelected: false,
   };
   return {
@@ -82,6 +95,8 @@ export const DEFAULT_PACK: Record<PackMethod, PackFields> = (() => {
     scanline2d: { ...base, method: "scanline2d", voxel: "1", wall: "4" },
     scanline3d: { ...base, method: "scanline3d", voxel: "2" },
     "monte-carlo": { ...base, method: "monte-carlo" },
+    // 2 mm is what Scanline's Small leaves on its 1 mm cells.
+    "true-shape-2d": { ...base, method: "true-shape-2d", distance: "2", wall: "4", zSteps: 24 },
   };
 })();
 
@@ -167,6 +182,12 @@ export function checkPack(f: PackFields, platformHeight: number): PackCheck {
         settings: { method: f.method, performance: f.performance, align: f.align, zSteps: f.zSteps, wall, spacing: f.spacing, voxel },
         problem: null,
       };
+    case "true-shape-2d": {
+      const distance = mm(f.distance);
+      if (distance === null || distance > 100) return fail("Enter a minimum part distance from 0 to 100 mm.");
+      const seconds = TIME_LIMITS.some((t) => t.value === f.seconds) ? f.seconds : 30;
+      return { settings: { method: f.method, align: f.align, zSteps: f.zSteps, wall, distance, seconds, seed: 1 }, problem: null };
+    }
     case "scanline3d":
       if (voxel === null || voxel < 1 || voxel > 5) return fail("Pick a voxel size from 1 to 5 mm.");
       return {

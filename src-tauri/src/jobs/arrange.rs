@@ -1,6 +1,7 @@
 //! Arrange (src/arrange/ipc.ts): Align, Duplicate, Lay flat, Rotate to smallest box, Orient and
 //! Pack. One command for all of them; the answer is new matrices, never meshes.
 
+use std::cell::Cell;
 use std::path::Path;
 use std::time::Instant;
 
@@ -13,6 +14,7 @@ use crate::arrange::collide::{self, Body};
 use crate::arrange::duplicate::{self, Duplicate};
 use crate::arrange::orient::{self, BoxAxes, Goal};
 use crate::arrange::pack::{self, Item, Method, Rotation};
+use crate::arrange::true_shape::{Score, Watch};
 use crate::arrange::{Aabb, V3, World, translated, union_all};
 use crate::bundle::{self, Bundle};
 use crate::formats;
@@ -31,6 +33,16 @@ pub struct ArrangeProgress {
     pub job: u64,
     /// 0..1, never decreasing.
     pub fraction: f64,
+    /// The best packing so far, for a search that can be ended with it (2D True Shape).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub best: Option<BestSoFar>,
+}
+
+/// Parts left over, and the share of the platform's depth used, 0..1.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct BestSoFar {
+    pub left: usize,
+    pub depth: f64,
 }
 
 /// Sends progress at most once per PROGRESS_INTERVAL, and the end at once.
@@ -39,6 +51,7 @@ struct Events<'a> {
     emit: &'a mut dyn FnMut(&ArrangeProgress),
     last: Option<Instant>,
     sent: f64,
+    best: &'a Cell<Option<BestSoFar>>,
 }
 
 impl Events<'_> {
@@ -57,6 +70,7 @@ impl Events<'_> {
         (self.emit)(&ArrangeProgress {
             job: self.job,
             fraction,
+            best: self.best.get(),
         });
     }
 }
@@ -89,7 +103,8 @@ fn matrix_json(m: &Matrix) -> Value {
 /// - "pack" {pack: Method}: {matrices, fits: [bool], height, volume, density}, or a failure when
 ///   the packed parts' meshes collide (checked on the meshes, not their boxes).
 ///
-/// Cancel (`repair_cancel` with the job) fails it with CANCELLED.
+/// Cancel (`repair_cancel` with the job) fails it with CANCELLED; `arrange_finish` ends a 2D True
+/// Shape pack with the best so far.
 pub fn arrange(
     bundle: Bundle,
     jobs: &RepairJobs,
@@ -146,11 +161,13 @@ pub fn arrange(
         .collect::<Result<Vec<_>, String>>()?;
     let running = jobs.start(job);
     let cancel = running.cancel_flag();
+    let best = Cell::new(None);
     let mut events = Events {
         job,
         emit,
         last: None,
         sent: 0.0,
+        best: &best,
     };
     let mut control = Control::new(cancel, |f| events.send(f));
     let mut out = Map::new();
@@ -249,7 +266,16 @@ pub fn arrange(
         }
         "pack" => {
             let method: Method = field(&meta, "pack").ok_or_else(damaged)?;
-            pack_parts(&parts, &method, platform, &mut control, &mut out)?;
+            let watch = Watch {
+                finish: running.finish_flag(),
+                best: &|s: Score| {
+                    best.set(Some(BestSoFar {
+                        left: s.left,
+                        depth: s.depth / platform[1],
+                    }))
+                },
+            };
+            pack_parts(&parts, &method, platform, &watch, &mut control, &mut out)?;
         }
         _ => return Err(damaged()),
     }
@@ -268,6 +294,7 @@ fn pack_parts(
     parts: &[Part],
     method: &Method,
     platform: V3,
+    watch: &Watch,
     control: &mut Control,
     out: &mut Map<String, Value>,
 ) -> Result<(), String> {
@@ -293,6 +320,7 @@ fn pack_parts(
         &obstacles,
         platform,
         method,
+        watch,
         &mut control.sub(0.0, 0.85),
     )
     .map_err(run_error)??;

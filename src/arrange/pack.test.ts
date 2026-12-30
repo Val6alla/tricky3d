@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Rust is a stand-in that answers the pack the way the test says; everything else runs as in the app.
-const ipc = vi.hoisted(() => ({ runArrange: vi.fn() }));
+const ipc = vi.hoisted(() => ({ runArrange: vi.fn(), finishArrange: vi.fn() }));
 const repairIpc = vi.hoisted(() => ({ cancelRepair: vi.fn() }));
 vi.mock("./ipc", () => ipc);
 vi.mock("../repair/ipc", async (importOriginal) => ({ ...(await importOriginal<typeof import("../repair/ipc")>()), ...repairIpc }));
@@ -11,7 +11,8 @@ import { CANCELLED } from "../repair/ipc";
 import { useStore } from "../store";
 import { useUi } from "../ui";
 import { checkPack, DEFAULT_PACK, loadPack, packTargets, PACK_KEY, runPack, savePack, withoutPreset, withPreset, type PackFields } from "./pack";
-import { cancelArrange, useArrange } from "./session";
+import { bestText } from "./ArrangeBusy";
+import { cancelArrange, keepBestSoFar, useArrange } from "./session";
 
 const s = () => useStore.getState();
 const labels = () => s().history.past.map((e) => e.label);
@@ -69,6 +70,17 @@ describe("the Pack dialog's fields", () => {
       spacing: 1,
       voxel: 1,
     });
+    expect(checkPack(DEFAULT_PACK["true-shape-2d"], 200).settings).toEqual({
+      method: "true-shape-2d",
+      align: true,
+      zSteps: 24,
+      wall: 4,
+      distance: 2,
+      seconds: 30,
+      seed: 1,
+    });
+    expect(checkPack({ ...DEFAULT_PACK["true-shape-2d"], seconds: 7 }, 200).settings).toMatchObject({ seconds: 30 });
+    expect(checkPack({ ...DEFAULT_PACK["true-shape-2d"], distance: "101" }, 200).problem).toBe("Enter a minimum part distance from 0 to 100 mm.");
     expect(checkPack(DEFAULT_PACK.scanline3d, 200).settings).toMatchObject({ method: "scanline3d", voxel: 2, zSteps: 12, flip: true, ceiling: 0 });
     expect(checkPack(DEFAULT_PACK["monte-carlo"], 200).settings).toMatchObject({ method: "monte-carlo", distance: 1, rotation: "z", seed: 1 });
   });
@@ -192,5 +204,34 @@ describe("Packing settings", () => {
     // Nothing different: no step.
     s().patchEach(new Map([[b, { locked: true }]]), "Packing settings");
     expect(labels()).toEqual(["Add parts", "Packing settings"]);
+  });
+});
+
+describe("2D True Shape while it runs", () => {
+  it("shows the best so far and can be ended with it", async () => {
+    parts();
+    ipc.finishArrange.mockResolvedValue(undefined);
+    let answer: (value: unknown) => void = () => {};
+    ipc.runArrange.mockImplementation((_action, _settings, _parts, _platform, _job, onProgress) => {
+      onProgress(0.1);
+      keepBestSoFar(); // nothing to keep yet
+      expect(ipc.finishArrange).not.toHaveBeenCalled();
+      onProgress(0.2, { left: 1, depth: 0.614 });
+      return new Promise((resolve) => (answer = resolve));
+    });
+    const run = runPack(DEFAULT_PACK["true-shape-2d"]);
+    await vi.waitFor(() => expect(useArrange.getState().busy?.best).toEqual({ left: 1, depth: 0.614 }));
+    keepBestSoFar();
+    keepBestSoFar();
+    expect(ipc.finishArrange).toHaveBeenCalledTimes(1);
+    expect(useArrange.getState().busy).toMatchObject({ finishing: true, cancelling: false });
+    answer({ matrices: [translation(1, 1, 5), translation(20, 1, 5)], fits: [true, true], height: 10, density: 0.1 });
+    expect(await run).toMatchObject({ packed: 2, aside: [] });
+    expect(labels().slice(-1)).toEqual(["Pack"]);
+  });
+
+  it("says how much of the platform it uses", () => {
+    expect(bestText({ left: 0, depth: 0.614 })).toBe("Best so far: 61 % of the platform's depth, every part fits.");
+    expect(bestText({ left: 3, depth: 1 })).toContain("3 parts do not fit.");
   });
 });

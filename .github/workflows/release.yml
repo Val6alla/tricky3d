@@ -137,11 +137,9 @@ jobs:
           - name: Windows x64
             os: windows-latest
             rust-targets: x86_64-pc-windows-msvc
-            args: --bundles nsis,msi
+            args: --bundles nsis
             artifact: tricky3d-windows-x64
-            files: |
-              src-tauri/target/release/bundle/nsis/*.exe
-              src-tauri/target/release/bundle/msi/*.msi
+            files: src-tauri/target/release/bundle/nsis/*.exe
           - name: Linux x64
             # The oldest available Ubuntu, so the AppImage runs on distributions with an older glibc.
             # GitHub retires this image in April 2027; move to ubuntu-24.04 before then.

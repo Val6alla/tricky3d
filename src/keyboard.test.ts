@@ -17,11 +17,12 @@ vi.mock("./repair/ipc", async (importOriginal) => ({ ...(await importOriginal<ty
 vi.mock("./viewport/api", () => ({ viewport: view, registerViewport: vi.fn() }));
 
 import { useBoolean } from "./boolean/store";
-import { featureById, registryProblems } from "./features";
+import { featureById, registryProblems, shortcutOf } from "./features";
 import { isBrowserShortcut, shortcutFor, useKeyboardShortcuts } from "./keyboard";
 import { settlePieces } from "./loose/carry";
 import { useLoose } from "./loose/pieces";
 import { makeBox } from "./mesh";
+import { setOverrides } from "./shortcuts";
 import { enterRepair, isRepairing, runAction, selectTriangles } from "./repair/session";
 import { useRepair } from "./repair/store";
 import type { LoosePiece } from "./repair/types";
@@ -69,7 +70,7 @@ describe("Always show gizmo shortcut", () => {
 
   it("runs a feature that exists, labelled with the same keys", () => {
     expect(registryProblems()).toEqual([]);
-    expect(featureById("view.always-show-gizmo")?.shortcut).toMatch(/^(Ctrl|Cmd)\+Shift\+G$/);
+    expect(shortcutOf(featureById("view.always-show-gizmo")!)).toMatch(/^(Ctrl|Cmd)\+Shift\+G$/);
   });
 });
 
@@ -80,7 +81,7 @@ describe("Export shortcut", () => {
     expect(shortcutFor(press("у", "KeyE", ctrlShift), false)).toBe("file.export");
     expect(shortcutFor(press("E", "KeyE", ctrlShift), false, true)).toBe("file.export");
     expect(shortcutFor(press("e", "KeyE"), false)).toBe("gizmo.combined");
-    expect(featureById("file.export")?.shortcut).toMatch(/^(Ctrl|Cmd)\+Shift\+E$/);
+    expect(shortcutOf(featureById("file.export")!)).toMatch(/^(Ctrl|Cmd)\+Shift\+E$/);
   });
 });
 
@@ -316,6 +317,44 @@ describe("shortcuts on the window", () => {
   });
 });
 
+describe("changed shortcuts on the window", () => {
+  beforeEach(() => {
+    for (const name of ["HTMLElement", "HTMLInputElement", "HTMLTextAreaElement", "HTMLSelectElement"]) vi.stubGlobal(name, class {});
+    vi.stubGlobal("localStorage", undefined);
+    s().newProject();
+    useUi.setState({ dialog: null, toasts: [], contextMenu: null });
+  });
+
+  afterEach(() => {
+    setOverrides({});
+    vi.unstubAllGlobals();
+  });
+
+  it("run the command that has the key now, and never the webview's own reload or print", () => {
+    const send = keyboard();
+    s().addTestCube();
+    const shown = s().view.showPlatform;
+    // F5 goes to Remove, Ctrl+P from Show platform to nothing.
+    setOverrides({ "context.delete": ["f5"], "view.show-platform": [] });
+    expect(send("p", "KeyP", { ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(s().view.showPlatform).toBe(shown);
+    send("Delete", "Delete");
+    expect(s().parts).toHaveLength(1);
+    expect(send("F5", "F5").defaultPrevented).toBe(true);
+    expect(s().parts).toHaveLength(0);
+    // F5 again with nothing to remove: still no reload.
+    expect(send("F5", "F5").defaultPrevented).toBe(true);
+  });
+
+  it("a letter for Save types in a text field, and saves nothing there", () => {
+    const send = keyboard();
+    setOverrides({ "file.save": ["k"] });
+    const input = new (globalThis.HTMLInputElement as new () => { type: string })();
+    input.type = "text";
+    expect(send("k", "KeyK", {}, { target: input as unknown as EventTarget }).defaultPrevented).toBe(false);
+  });
+});
+
 describe("repair mode shortcuts", () => {
   const repairKey = (key: string, code: string, mods: Mods = {}, isMac = false) => shortcutFor(press(key, code, mods), isMac, true);
 
@@ -363,7 +402,7 @@ describe("repair mode shortcuts", () => {
       "repair-ctx.shrink": "-",
       "repair.zoom-selected": "F",
     };
-    for (const [id, key] of Object.entries(labels)) expect([id, featureById(id)?.shortcut]).toEqual([id, key]);
+    for (const [id, key] of Object.entries(labels)) expect([id, shortcutOf(featureById(id)!)]).toEqual([id, key]);
   });
 });
 

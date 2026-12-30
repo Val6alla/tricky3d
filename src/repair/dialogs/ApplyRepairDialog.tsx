@@ -7,7 +7,6 @@ import { Dialog } from "../../dialogs/Dialog";
 import { formatCount } from "../../info";
 import { pieceText } from "../../loose/carry";
 import { useStore } from "../../store";
-import { hasColours } from "../../texture/paint";
 import { badgeText, checkFromStatus } from "../badges";
 import { togglePiece } from "../pieces";
 import { applyRepair, failedChecks, lastCheck, repairedPartName, workingCopyChanged } from "../session";
@@ -80,7 +79,7 @@ export function ApplyRepairDialog({ onClose }: { onClose(): void }) {
       partName={repairedPartName(session, parts)}
       changed={changed}
       {...applySummary(session)}
-      coloured={!!parts.find((p) => p.id === session.partId && hasColours(p))}
+      pictures={!!parts.find((p) => p.id === session.partId && !!p.paint)}
       loose={session.shape?.loose ?? []}
       onClose={onClose}
     />
@@ -96,12 +95,12 @@ export interface ApplyRepairFormProps {
   /** What to look at before applying. */
   warnings: string[];
   loose: readonly LoosePiece[];
-  /** The part has colours or pictures from its file, which the repaired one will not have. */
-  coloured?: boolean;
+  /** The part has pictures from its file; the repaired one keeps them as one colour per triangle. */
+  pictures?: boolean;
   onClose(): void;
 }
 
-export function ApplyRepairForm({ partName, changed, changes, warnings, loose, coloured, onClose }: ApplyRepairFormProps) {
+export function ApplyRepairForm({ partName, changed, changes, warnings, loose, pictures, onClose }: ApplyRepairFormProps) {
   const [mode, setMode] = useState<ApplyMode>("remove");
   const group = useId();
 
@@ -124,7 +123,7 @@ export function ApplyRepairForm({ partName, changed, changes, warnings, loose, c
       ) : (
         <p className="dlg-note">Nothing was changed, so the part stays as it was.</p>
       )}
-      {changed && coloured && <p className="dlg-note">The repaired part will not have the colours and pictures of its file.</p>}
+      {changed && pictures && <p className="dlg-note">The pictures of the part's file become one colour per triangle.</p>}
       {changed && loose.length > 0 && (
         <>
           <ul className="rp-apply-pieces" aria-label="Loose pieces">

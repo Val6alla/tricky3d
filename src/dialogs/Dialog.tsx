@@ -1,4 +1,7 @@
 import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { HelpButton } from "../help/HelpButton";
+import { dialogTopic } from "../help/topics";
+import { useUi } from "../ui";
 import "./dialogs.css";
 
 const FOCUSABLE =
@@ -18,6 +21,8 @@ interface DialogProps {
   closeDisabled?: boolean;
   /** Extra class on the dialog box, e.g. to make it wider. */
   className?: string;
+  /** The help page its ? opens, or null for no ?; without it, the page of the open window (src/help/topics.ts). */
+  help?: string | null;
   /** Extra class on the backdrop, e.g. to dim less and move the box aside so the viewport shows a preview. */
   backdropClassName?: string;
   children: ReactNode;
@@ -53,9 +58,12 @@ export function Dialog({
   closeLabel = "Close",
   closeDisabled = false,
   className,
+  help,
   backdropClassName,
   children,
 }: DialogProps) {
+  const ownTopic = useUi((s) => dialogTopic(s.dialog));
+  const topic = help === undefined ? ownTopic : help;
   const panelRef = useRef<HTMLDivElement>(null);
   const pressedBackdrop = useRef(false);
   const titleId = useId();
@@ -102,9 +110,12 @@ export function Dialog({
       onKeyDown={onKeyDown}
     >
       <div ref={panelRef} className={className ? `dlg ${className}` : "dlg"} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
-        <h2 id={titleId} className="dlg-title">
-          {title}
-        </h2>
+        <div className="dlg-head">
+          <h2 id={titleId} className="dlg-title">
+            {title}
+          </h2>
+          {topic && <HelpButton topic={topic} />}
+        </div>
         <div className="dlg-body">{children}</div>
         <div className="dlg-footer">
           {onOk ? (

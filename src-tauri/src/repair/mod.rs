@@ -29,6 +29,7 @@ pub mod holes;
 pub mod invert;
 pub mod problem_areas;
 pub mod sanitize;
+pub mod seams;
 pub mod self_intersect;
 pub mod shape;
 pub mod split_edges;
@@ -306,6 +307,7 @@ pub enum ActionId {
     CutSurface,
     SelectProblemTriangles,
     FindOverlaps,
+    CleanSeams,
     // Catalog only (Soon).
     PrefixSuffix,
     ReduceTriangles,
@@ -393,6 +395,7 @@ pub enum Action {
     CutSurface(surface_cut::CutLine),
     SelectProblemTriangles,
     FindOverlaps,
+    CleanSeams(seams::SeamParams),
 }
 
 impl Action {
@@ -429,6 +432,7 @@ impl Action {
             Action::CutSurface(_) => ActionId::CutSurface,
             Action::SelectProblemTriangles => ActionId::SelectProblemTriangles,
             Action::FindOverlaps => ActionId::FindOverlaps,
+            Action::CleanSeams(_) => ActionId::CleanSeams,
         }
     }
 }
@@ -475,6 +479,7 @@ pub fn run_action(
         Action::CutSurface(line) => surface_cut::cut(mesh, line, control),
         Action::SelectProblemTriangles => find::problem_triangles(mesh, control),
         Action::FindOverlaps => find::overlaps(mesh, control),
+        Action::CleanSeams(p) => seams::run(mesh, p, control),
     }
 }
 

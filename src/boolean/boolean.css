@@ -106,6 +106,32 @@
   gap: 6px;
 }
 
+/* A narrow panel: the lists go one above the other, with the arrows between them turned to point at them. */
+@container rpanel (max-width: 260px) {
+  .bp-lists {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .bp-list > *,
+  .bp-list.is-tool > *,
+  .bp-arrows {
+    grid-row: auto;
+    grid-column: 1;
+  }
+
+  .bp-items {
+    min-height: 60px;
+  }
+
+  .bp-arrows {
+    flex-direction: row;
+  }
+
+  .bp-arrow svg {
+    transform: rotate(90deg);
+  }
+}
+
 .bp-arrow {
   width: 28px;
   padding: 0;

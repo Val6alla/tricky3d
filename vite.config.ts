@@ -25,11 +25,15 @@ export default defineConfig(() => ({
         // The libraries in files of their own: the webview parses and compiles separate scripts in parallel, and the
         // dialogs and mode panels that load on demand (DialogHost, RightPanel) share them instead of copying them.
         // three.js is split by size too, so no file passes 500 kB.
+        // src/ui.ts, which every window uses, has its own file too. Otherwise the bundler's own helpers join it, and the
+        // libraries need those helpers before it: a circle that left an empty window. scripts/check-chunks.mjs looks for
+        // such circles after each build.
         codeSplitting: {
           groups: [
             { name: "three", test: /[\\/]node_modules[\\/]three[\\/]/, priority: 3, maxSize: 400_000 },
             { name: "react", test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 2 },
             { name: "vendor", test: /[\\/]node_modules[\\/]/, priority: 1 },
+            { name: "ui", test: /[\\/]src[\\/]ui\.ts$/ },
           ],
         },
       },

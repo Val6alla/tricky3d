@@ -399,6 +399,12 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+@container rp (max-width: 215px) {
+  .rp-grid-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .rp-run {
   min-width: 0;
   overflow: hidden;
@@ -671,6 +677,19 @@ button.rp-expand:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* In a narrow panel the names get a line of their own, above their buttons. */
+@container rp (max-width: 251px) {
+  .rp-picker,
+  .rp-add {
+    flex-wrap: wrap;
+  }
+
+  .rp-picker .clip-select,
+  .rp-add-pick {
+    flex: 1 0 100%;
+  }
 }
 
 .rp-problems {

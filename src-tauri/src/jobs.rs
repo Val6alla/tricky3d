@@ -922,18 +922,27 @@ pub struct RepairJobs {
 
 #[derive(Default)]
 struct JobTable {
-    running: HashMap<u64, Arc<AtomicBool>>,
+    running: HashMap<u64, Arc<Flags>>,
     /// Jobs cancelled before they started.
     early: HashSet<u64>,
     /// The highest job number started so far.
     highest: Option<u64>,
 }
 
-/// A registered run: its cancel flag, unregistered when this is dropped (the run ended, however).
+/// What a run can be asked.
+#[derive(Default)]
+struct Flags {
+    /// Stop, and change nothing.
+    cancel: AtomicBool,
+    /// Stop, and answer with the best so far.
+    finish: AtomicBool,
+}
+
+/// A registered run: its flags, unregistered when this is dropped (the run ended, however).
 pub struct RunningJob<'a> {
     jobs: &'a RepairJobs,
     job: u64,
-    cancel: Arc<AtomicBool>,
+    flags: Arc<Flags>,
 }
 
 impl RepairJobs {
@@ -951,24 +960,32 @@ impl RepairJobs {
         let early = table.early.remove(&job);
         // Early cancels of lower numbers belong to runs that never started.
         table.early.retain(|&j| j > job);
-        let cancel = table.running.entry(job).or_default().clone();
+        let flags = table.running.entry(job).or_default().clone();
         if early {
-            cancel.store(true, Ordering::Relaxed);
+            flags.cancel.store(true, Ordering::Relaxed);
         }
         RunningJob {
             jobs: self,
             job,
-            cancel,
+            flags,
         }
     }
 
     /// `repair_cancel`: asks the run `job` to stop. A job that already ended is ignored.
     pub fn cancel(&self, job: u64) {
         let mut table = self.table();
-        if let Some(flag) = table.running.get(&job) {
-            flag.store(true, Ordering::Relaxed);
+        if let Some(flags) = table.running.get(&job) {
+            flags.cancel.store(true, Ordering::Relaxed);
         } else if table.highest.is_none_or(|h| job > h) {
             table.early.insert(job);
+        }
+    }
+
+    /// `arrange_finish`: asks the search `job` to end with the best it has. Only a run that is
+    /// going has any.
+    pub fn finish(&self, job: u64) {
+        if let Some(flags) = self.table().running.get(&job) {
+            flags.finish.store(true, Ordering::Relaxed);
         }
     }
 
@@ -981,7 +998,11 @@ impl RepairJobs {
 
 impl RunningJob<'_> {
     pub fn cancel_flag(&self) -> &AtomicBool {
-        &self.cancel
+        &self.flags.cancel
+    }
+
+    pub fn finish_flag(&self) -> &AtomicBool {
+        &self.flags.finish
     }
 }
 

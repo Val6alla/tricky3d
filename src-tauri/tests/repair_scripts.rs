@@ -462,6 +462,7 @@ fn only_the_home_searches_and_edits_set_the_selection() {
         "cut_surface",
         "select_problem_triangles",
         "find_overlaps",
+        "clean_seams",
     ];
     let damaged = concat(&[
         &open_cube(),
@@ -1018,7 +1019,7 @@ fn repair_shells_lists_rows_and_the_shell_of_each_triangle() {
 #[test]
 fn the_catalog_lists_every_action_and_the_builtin_scripts() {
     let json = serde_json::to_value(jobs::repair_catalog()).unwrap();
-    assert_eq!(json["actions"].as_array().unwrap().len(), 37);
+    assert_eq!(json["actions"].as_array().unwrap().len(), 38);
     let names: Vec<&str> = json["scripts"]
         .as_array()
         .unwrap()

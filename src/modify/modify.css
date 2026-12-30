@@ -10,8 +10,8 @@
   margin: 0;
 }
 
-.md-field .an-number {
-  margin-left: auto;
+.an-slider-row.md-field {
+  grid-template-columns: minmax(0, 1fr) 116px;
 }
 
 .md-calc {
@@ -58,6 +58,23 @@
 
 .md-panel .an-select-row > .dlg-select {
   grid-column: 1 / -1;
+}
+
+/* The narrowest panels: the names go above their fields, which need the room for a value like -1234.567. */
+@container rpanel (max-width: 260px) {
+  .an-slider-row.md-field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .md-panel .an-body {
+    padding-inline: 6px;
+  }
+
+  .md-panel .dlg-select {
+    padding-inline: 2px;
+    font-size: var(--fs-xs);
+  }
 }
 
 .md-panel .arr-presets {

@@ -1,7 +1,7 @@
 import { Box3, BoxGeometry, Mesh, MOUSE, Raycaster, Sphere, Vector2, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { applyView, createCameras, fitView, FOV, PRESETS, rayFromCamera, readView, setAspect, zoomLimits, type ViewCamera } from "./cameras";
-import { attachOptionDragPan, attachWheelNavigation, createControls, isTrackpadScroll } from "./controls";
+import { attachOptionDragPan, attachWheelNavigation, createControls, isTrackpadScroll, type ScrollAction } from "./controls";
 import { worldPerPixel } from "./gizmoMath";
 import { fitClipPlanes } from "./scene";
 
@@ -88,15 +88,31 @@ describe("isTrackpadScroll", () => {
   const scroll = (e: Partial<{ deltaX: number; deltaY: number; deltaMode: number; wheelDeltaX: number; wheelDeltaY: number }>) =>
     isTrackpadScroll({ deltaX: 0, deltaY: 0, deltaMode: 0, ...e });
 
-  it("tells a trackpad's two-finger scroll by its legacy delta of -3 × delta", () => {
-    expect(scroll({ deltaY: 3, wheelDeltaY: -9 })).toBe(true);
-    // The legacy value is rounded to whole units.
+  /** As WebKit on macOS reports a wheel: `lines` is NSEvent.deltaY (16.16 fixed point), the delta 40 × that. */
+  const wheel = (lines: number) => {
+    const fixed = Math.round(lines * 65536) / 65536;
+    return { deltaY: -fixed * 40, wheelDeltaY: Math.trunc(fixed * 120) };
+  };
+
+  it("tells a trackpad's two-finger scroll by its whole points", () => {
+    for (const points of [1, 2, 3, 5, 7, 10, 24, 39, 41, 130]) {
+      expect(scroll({ deltaY: points, wheelDeltaY: -3 * points })).toBe(true);
+      expect(scroll({ deltaY: -points, wheelDeltaY: 3 * points })).toBe(true);
+    }
+    // The legacy value is cut to whole units.
     expect(scroll({ deltaY: 0.5, wheelDeltaY: -1 })).toBe(true);
+    expect(scroll({ deltaX: 3, deltaY: 40, wheelDeltaX: -9, wheelDeltaY: -120 })).toBe(true);
     expect(scroll({ deltaX: -7, wheelDeltaX: 21, wheelDeltaY: 0 })).toBe(true);
   });
 
   it("leaves a mouse wheel's notches to zoom", () => {
-    // WebKit on macOS: a notch is 120 legacy units, whatever the accelerated delta.
+    // WebKit on macOS: the legacy value is -3 × the delta here too.
+    expect(wheel(0.1)).toEqual({ deltaY: -4.000244140625, wheelDeltaY: 12 });
+    for (const lines of [0.1, 0.2, 0.3, 0.7, 0.9, 1, 1.3, 2, 2.6, 3.4, 5, 9.1, 17.7]) {
+      expect(scroll(wheel(lines))).toBe(false);
+      expect(scroll(wheel(-lines))).toBe(false);
+    }
+    // Chromium: a notch is 120 legacy units, whatever the accelerated delta.
     expect(scroll({ deltaY: 4.000244140625, wheelDeltaY: -120 })).toBe(false);
     expect(scroll({ deltaY: -12, wheelDeltaY: 360 })).toBe(false);
     // Lines or pages only come from a wheel.
@@ -131,12 +147,12 @@ function wheelEvent(e: Partial<WheelEvent> & { wheelDeltaX?: number; wheelDeltaY
 describe("attachWheelNavigation", () => {
   const trackpad = { deltaX: -30, deltaY: 12, wheelDeltaX: 90, wheelDeltaY: -36 };
 
-  function navigate(isMac: boolean) {
+  function navigate(isMac: boolean, action?: ScrollAction) {
     const camera = cameras().perspective;
     const { controls } = setUp(camera);
     const { host, fire } = fakeHost();
     let moves = 0;
-    attachWheelNavigation(host, controls, () => moves++, isMac);
+    attachWheelNavigation(host, controls, () => moves++, isMac, undefined, action && (() => action));
     const offset = () => camera.position.clone().sub(controls.target);
     return { controls, fire, offset, moves: () => moves };
   }
@@ -171,6 +187,57 @@ describe("attachWheelNavigation", () => {
     const e = wheelEvent(trackpad);
     windows.fire("wheel", e);
     expect([e.taken, windows.moves()]).toEqual([false, 0]);
+  });
+
+  it("keeps to what a scroll began as", () => {
+    const mac = navigate(true);
+    // A swipe that passes exactly 40 points, then a pause and a wheel notch.
+    mac.fire("wheel", wheelEvent({ deltaY: 3, wheelDeltaY: -9, timeStamp: 1000 }));
+    mac.fire("wheel", wheelEvent({ deltaY: 40, wheelDeltaY: -120, timeStamp: 1016 }));
+    expect(mac.moves()).toBe(2);
+    mac.fire("wheel", wheelEvent({ deltaY: 4.000244140625, wheelDeltaY: -12, timeStamp: 1300 }));
+    expect(mac.moves()).toBe(2);
+  });
+
+  /** Fires `deltas` one frame apart, as WebKit reports them, and says how many turned the view. */
+  function scrolls(deltas: number[], axis: "X" | "Y" = "Y") {
+    const mac = navigate(true);
+    deltas.forEach((d, i) =>
+      mac.fire("wheel", wheelEvent({ [`delta${axis}`]: d, [`wheelDelta${axis}`]: Math.trunc(-3 * d), timeStamp: 1000 + 16 * i })),
+    );
+    return mac.moves();
+  }
+
+  it("turns the view through a trackpad's slow start and its glide after the fingers lift", () => {
+    expect(scrolls([1, 1, 2, 1, 3, 5])).toBe(6);
+    // The glide passes whole lines (120, 80, 40) and dies out point by point.
+    expect(scrolls([18, 64, 120, 80, 40, 21, 9, 3, 1, 1])).toBe(10);
+  });
+
+  it("zooms through a whole spin of a mouse wheel, upright or sideways", () => {
+    const line = (lines: number) => (Math.round(lines * 65536) / 65536) * 40;
+    const spin = [0.1, 0.4, 1, 3.7, 12.2, 17.7, 5, 0.6].map(line);
+    expect(scrolls(spin)).toBe(0);
+    expect(scrolls(spin.map((d) => -d))).toBe(0);
+    expect(scrolls(spin, "X")).toBe(0);
+    const mac = navigate(true);
+    mac.fire("wheel", wheelEvent({ deltaY: 3, deltaMode: 1, timeStamp: 1000 }));
+    expect(mac.moves()).toBe(0);
+  });
+
+  it("does what Settings says when it is not automatic", () => {
+    const notch = { deltaY: 4.000244140625, wheelDeltaY: -12 };
+    const zooms = navigate(true, "zoom");
+    zooms.fire("wheel", wheelEvent(trackpad));
+    zooms.fire("wheel", wheelEvent(notch));
+    expect(zooms.moves()).toBe(0);
+    const orbits = navigate(true, "orbit");
+    orbits.fire("wheel", wheelEvent(trackpad));
+    orbits.fire("wheel", wheelEvent(notch));
+    expect(orbits.moves()).toBe(2);
+    // Pinching still zooms.
+    orbits.fire("wheel", wheelEvent({ ...trackpad, ctrlKey: true }));
+    expect(orbits.moves()).toBe(2);
   });
 
   it("pans on Shift + scroll everywhere", () => {
