@@ -84,6 +84,12 @@ jobs:
 
       - run: npm ci
 
+      # The files are the same everywhere, so one platform checks them. Needs npm ci: the script reads
+      # the source with TypeScript.
+      - name: Check the language files
+        if: runner.os == 'Linux'
+        run: node scripts/locales.mjs
+
       # Also needed by the Rust build, which embeds dist/.
       - name: Build the frontend
         run: npm run build
@@ -156,6 +162,3 @@ jobs:
 
       - name: Check THIRD_PARTY.md and the npm licenses
         run: node scripts/third-party.mjs --check
-
-      - name: Check the language files
-        run: node scripts/locales.mjs
