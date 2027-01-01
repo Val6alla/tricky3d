@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { parseNumber } from "../numbers";
 import { useStore } from "../store";
 import { Dialog } from "./Dialog";
+import { t } from "../texts";
 
 const AXES = ["X", "Y", "Z"] as const;
 /** Matches the inputs' max; a bigger platform would draw an unreasonably dense grid. */
@@ -20,7 +21,7 @@ export function PlatformDialog({ onClose }: { onClose(): void }) {
   function ok() {
     const [x, y, z] = values.map((v) => parseNumber(v) ?? NaN);
     if (![x, y, z].every((v) => Number.isFinite(v) && v > 0 && v <= MAX_MM)) {
-      setError(`Enter a size greater than 0 and up to ${MAX_MM} mm for X, Y and Z.`);
+      setError(t("Enter a size greater than 0 and up to {max} mm for X, Y and Z.", { max: MAX_MM }));
       return;
     }
     useStore.getState().setPlatform([x, y, z]);
@@ -28,7 +29,7 @@ export function PlatformDialog({ onClose }: { onClose(): void }) {
   }
 
   return (
-    <Dialog title="Platform size" onClose={onClose} onOk={ok}>
+    <Dialog title={t("Platform size")} onClose={onClose} onOk={ok}>
       <div className="dlg-grid-3">
         {AXES.map((axis, i) => (
           <label key={axis} className="dlg-field">

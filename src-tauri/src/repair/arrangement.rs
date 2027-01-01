@@ -30,6 +30,7 @@
 //! Coordinates must be of ordinary size (as for `exact`): products of up to about twenty coordinate
 //! differences must neither overflow nor underflow f64, which holds for any model in millimetres.
 
+use crate::msg;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering as Atomic};
@@ -852,7 +853,7 @@ pub fn dir_sign(input: &Input, d: &E3, p: &Pt, q: &Pt) -> i32 {
 /// The axis to look at triangle t along: the one its normal points along most (exact).
 fn plane_axis(input: &Input, t: u32) -> Result<usize, Failure> {
     let [a, b, c] = input.corners(t);
-    exact::dominant_axis(a, b, c).ok_or("a triangle has no area")
+    exact::dominant_axis(a, b, c).ok_or(msg!("a triangle has no area"))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1811,7 +1812,7 @@ fn segment_chain(
     let up = match cmp_coord(input, &pe[0], &pe[1], k) {
         Ordering::Less => true,
         Ordering::Greater => false,
-        Ordering::Equal => return Err("the ends of a crossing segment coincide"),
+        Ordering::Equal => return Err(msg!("the ends of a crossing segment coincide")),
     };
     let dir = |o: Ordering| if up { o } else { o.reverse() };
     let mut items: Vec<(Key, Pt)> = keys.iter().map(|&key| (key, table.key_pt(key))).collect();
@@ -1826,7 +1827,7 @@ fn segment_chain(
                 merges.push((last_key, key));
                 continue;
             }
-            Ordering::Greater => return Err("a point found on a segment lies outside it"),
+            Ordering::Greater => return Err(msg!("a point found on a segment lies outside it")),
         }
         match dir(cmp_coord(input, &pt, &pe[1], k)) {
             Ordering::Less => {}
@@ -1834,7 +1835,7 @@ fn segment_chain(
                 merges.push((ends[1], key));
                 continue;
             }
-            Ordering::Greater => return Err("a point found on a segment lies outside it"),
+            Ordering::Greater => return Err(msg!("a point found on a segment lies outside it")),
         }
         chain.push(key);
         (last, last_key) = (pt, key);
@@ -2209,7 +2210,7 @@ impl<'a> Cdt<'a> {
     fn fix(&mut self, a: u32, b: u32) -> Result<(), Failure> {
         let (t, i) = self
             .find_edge(a, b)
-            .ok_or("a constraint did not become an edge")?;
+            .ok_or(msg!("a constraint did not become an edge"))?;
         self.fixed[t as usize] |= 1 << i;
         let n = self.nbr[t as usize][i];
         if n != NONE
@@ -2245,12 +2246,12 @@ impl<'a> Cdt<'a> {
                         &self.pts[b as usize],
                     )
                 {
-                    return Err("a point lies on a constraint");
+                    return Err(msg!("a point lies on a constraint"));
                 }
             }
         }
         // The segment leaves each triangle through edge x → y, x to its right and y to its left.
-        let (mut t, mut i, mut x, mut y) = exit.ok_or("a constraint leaves its unit")?;
+        let (mut t, mut i, mut x, mut y) = exit.ok_or(msg!("a constraint leaves its unit"))?;
         let mut out = Strip {
             triangles: vec![t],
             left: vec![y],
@@ -2258,21 +2259,21 @@ impl<'a> Cdt<'a> {
         };
         loop {
             if self.bit(t, i) == 1 {
-                return Err("two constraints cross");
+                return Err(msg!("two constraints cross"));
             }
             let n = self.nbr[t as usize][i];
             if n == NONE {
-                return Err("a constraint leaves its unit");
+                return Err(msg!("a constraint leaves its unit"));
             }
             // n runs y → x → z.
-            let j = self.edge_index(n, y, x).ok_or("broken neighbours")?;
+            let j = self.edge_index(n, y, x).ok_or(msg!("broken neighbours"))?;
             let z = self.tri[n as usize][(j + 2) % 3];
             out.triangles.push(n);
             if z == b {
                 return Ok(out);
             }
             match self.orient(a, b, z) {
-                0 => return Err("a point lies on a constraint"),
+                0 => return Err(msg!("a point lies on a constraint")),
                 o if o > 0 => {
                     y = z;
                     out.left.push(z);
@@ -2286,7 +2287,7 @@ impl<'a> Cdt<'a> {
             }
             t = n;
             if out.triangles.len() > self.tri.len() {
-                return Err("a constraint walk did not end");
+                return Err(msg!("a constraint walk did not end"));
             }
         }
     }
@@ -2309,7 +2310,7 @@ impl<'a> Cdt<'a> {
         self.fill_side(b, strip.left.iter().rev().copied(), a, &mut faces)?;
         self.fill_side(a, strip.right.iter().copied(), b, &mut faces)?;
         if faces.len() != strip.triangles.len() {
-            return Err("a constraint could not be recovered");
+            return Err(msg!("a constraint could not be recovered"));
         }
         // What lies across each side of the strip, and whether the side is a constraint: (from, to,
         // triangle beyond, bit). The strip's own triangles stand for the inside.
@@ -2348,7 +2349,7 @@ impl<'a> Cdt<'a> {
                         }
                         s.2
                     }
-                    _ => return Err("broken neighbours"),
+                    _ => return Err(msg!("broken neighbours")),
                 };
                 match old {
                     Some(s) => bits |= s.3 << i,
@@ -2388,7 +2389,7 @@ impl<'a> Cdt<'a> {
         if open.len() == 2 {
             Ok(())
         } else {
-            Err("a constraint could not be recovered")
+            Err(msg!("a constraint could not be recovered"))
         }
     }
 
@@ -2472,7 +2473,9 @@ impl<'a> Cdt<'a> {
                     }
                 }
                 match &sets[m as usize] {
-                    Some(s) if *s != there => return Err("the coverage of a unit does not add up"),
+                    Some(s) if *s != there => {
+                        return Err(msg!("the coverage of a unit does not add up"));
+                    }
                     Some(_) => {}
                     None => {
                         sets[m as usize] = Some(there);

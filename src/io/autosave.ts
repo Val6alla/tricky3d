@@ -8,6 +8,7 @@ import { allPlates, isDirty, useStore, type AppState, type Part, type Plate, typ
 import { toast } from "../ui";
 import { errorMessage, loadRecovered, projectOut } from "./files";
 import { autosaveProject, autosaveRecovery, dismissAutosave, openAutosave, type Recovery } from "./ipc";
+import { t } from "../texts";
 
 /** What the last autosave held, by identity: the store replaces parts and platform on every change. */
 export interface Autosaved {
@@ -27,8 +28,8 @@ export function recoveryQuestion(r: Recovery, now = new Date()): string {
   const at = new Date(r.savedAt);
   const sameDay = at.toDateString() === now.toDateString();
   const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const when = sameDay ? `at ${time}` : `on ${at.toLocaleDateString()} at ${time}`;
-  return `tricky3D did not close properly last time. Restore the project it saved automatically ${when}?`;
+  if (sameDay) return t("tricky3D did not close properly last time. Restore the project it saved automatically at {time}?", { time });
+  return t("tricky3D did not close properly last time. Restore the project it saved automatically on {date} at {time}?", { date: at.toLocaleDateString(), time });
 }
 
 let last: Autosaved | null = null;
@@ -47,7 +48,7 @@ export async function autosaveNow(write = autosaveProject): Promise<boolean> {
     return true;
   } catch (err) {
     // Said once, in the status bar; the next interval tries again.
-    toast(errorMessage(err, "Could not save the project automatically"), "warn");
+    toast(errorMessage(err, t("Could not save the project automatically")), "warn");
     return false;
   } finally {
     writing = false;
@@ -87,10 +88,10 @@ export async function offerRecovery(): Promise<void> {
   let restore = false;
   try {
     restore = await ask(recoveryQuestion(offer), {
-      title: "Restore project",
+      title: t("Restore project"),
       kind: "info",
-      okLabel: "Restore",
-      cancelLabel: "Don't restore",
+      okLabel: t("Restore"),
+      cancelLabel: t("Don't restore"),
     });
   } catch {
     restore = false;
@@ -99,7 +100,7 @@ export async function offerRecovery(): Promise<void> {
     try {
       await loadRecovered(await openAutosave(offer.id), new Date(offer.savedAt));
     } catch (err) {
-      toast(errorMessage(err, "Could not restore the project"), "error");
+      toast(errorMessage(err, t("Could not restore the project")), "error");
     }
   }
   await dismissAutosave().catch(() => {});

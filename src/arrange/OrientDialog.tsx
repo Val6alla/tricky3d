@@ -8,13 +8,14 @@ import { loadSetting, saveSetting, useStore } from "../store";
 import "./arrange.css";
 import { searchOrientations } from "./session";
 import type { OrientCandidate, OrientGoal, OrientScores } from "./types";
+import { msg, t } from "../texts";
 
 export const ORIENT_GOAL_KEY = "tricky3d.orientGoal";
 
 export const GOALS: { value: OrientGoal; label: string; help: string }[] = [
-  { value: "least-support", label: "Least support area", help: "Fewest surfaces facing down more steeply than 45°." },
-  { value: "lowest-height", label: "Lowest height", help: "The shortest build: fewest layers." },
-  { value: "smallest-footprint", label: "Smallest footprint", help: "The least room on the platform." },
+  { value: "least-support", label: msg("Least support area"), help: msg("Fewest surfaces facing down more steeply than 45°.") },
+  { value: "lowest-height", label: msg("Lowest height"), help: msg("The shortest build: fewest layers.") },
+  { value: "smallest-footprint", label: msg("Smallest footprint"), help: msg("The least room on the platform.") },
 ];
 
 const area = (v: number) => `${v.toFixed(v < 100 ? 1 : 0)}`;
@@ -55,7 +56,7 @@ export function OrientDialog({ partId, onClose }: { partId: string; onClose(): v
 
   function apply() {
     if (picked === null || !before.current) return;
-    useStore.getState().recordChange("Orient", before.current);
+    useStore.getState().recordChange(msg("Orient"), before.current);
     before.current = null;
     onClose();
   }
@@ -91,10 +92,10 @@ export function OrientDialog({ partId, onClose }: { partId: string; onClose(): v
   const cells = (s: OrientScores) => [area(s.supportArea), mm(s.height), area(s.footprint)];
 
   return (
-    <Dialog title={`Orient ${part.name}`} onClose={close} onOk={apply} okLabel="Apply" okDisabled={picked === null} className="dlg-arrange dlg-arrange-wide">
-      <section className="dlg-section" aria-label="Goal">
-        <h3 className="dlg-section-title">Goal</h3>
-        <div className="dlg-choices" role="radiogroup" aria-label="Goal">
+    <Dialog title={t("Orient {part}", { part: part.name })} onClose={close} onOk={apply} okLabel={t("Apply")} okDisabled={picked === null} className="dlg-arrange dlg-arrange-wide">
+      <section className="dlg-section" aria-label={t("Goal")}>
+        <h3 className="dlg-section-title">{t("Goal")}</h3>
+        <div className="dlg-choices" role="radiogroup" aria-label={t("Goal")}>
           {GOALS.map((g) => (
             <label key={g.value} className="dlg-check">
               <input
@@ -108,39 +109,39 @@ export function OrientDialog({ partId, onClose }: { partId: string; onClose(): v
                 }}
               />
               <span>
-                <span className="dlg-check-label">{g.label}</span>
-                <span className="dlg-help">{g.help}</span>
+                <span className="dlg-check-label">{t(g.label)}</span>
+                <span className="dlg-help">{t(g.help)}</span>
               </span>
             </label>
           ))}
         </div>
         <div className="arr-actions">
           <button type="button" className="dlg-btn" disabled={searching} onClick={() => void search()}>
-            Search orientations
+            {t("Search orientations")}
           </button>
         </div>
       </section>
       {found && (
-        <section className="dlg-section" aria-label="Choose orientation">
-          <h3 className="dlg-section-title">Choose orientation</h3>
+        <section className="dlg-section" aria-label={t("Choose orientation")}>
+          <h3 className="dlg-section-title">{t("Choose orientation")}</h3>
           <table className="arr-table">
             <thead>
               <tr>
-                <th scope="col">Orientation</th>
+                <th scope="col">{t("Orientation")}</th>
                 <th scope="col" className={column === 0 ? "is-goal" : undefined}>
-                  Support area (mm²)
+                  {t("Support area (mm²)")}
                 </th>
                 <th scope="col" className={column === 1 ? "is-goal" : undefined}>
-                  Height (mm)
+                  {t("Height (mm)")}
                 </th>
                 <th scope="col" className={column === 2 ? "is-goal" : undefined}>
-                  Footprint (mm²)
+                  {t("Footprint (mm²)")}
                 </th>
               </tr>
             </thead>
             <tbody>
               <tr className={picked === null ? "is-picked" : undefined} onClick={() => pick(null)} aria-selected={picked === null}>
-                <th scope="row">As it stands</th>
+                <th scope="row">{t("As it stands")}</th>
                 {cells(found.now).map((c, k) => (
                   <td key={k} className={k === column ? "is-goal" : undefined}>
                     {c}
@@ -159,7 +160,7 @@ export function OrientDialog({ partId, onClose }: { partId: string; onClose(): v
               ))}
             </tbody>
           </table>
-          <p className="dlg-note">Click a row to see the part stand that way. Apply keeps the one shown.</p>
+          <p className="dlg-note">{t("Click a row to see the part stand that way. Apply keeps the one shown.")}</p>
         </section>
       )}
     </Dialog>

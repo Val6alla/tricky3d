@@ -7,6 +7,7 @@ import { compareColor, histogram, largestDistance } from "./colors";
 import { SliderNumber } from "./AnalysisDialog";
 import { setCompareView, useAnalysis } from "./session";
 import type { CompareView, PartAnalysis } from "./types";
+import { msg, t } from "../texts";
 
 type Compare = Extract<PartAnalysis, { kind: "compare" }>;
 
@@ -17,9 +18,9 @@ export function CompareTabs({ analysis, children }: { analysis: Compare; childre
   return (
     <>
       <div className="ms-tabs an-tabs" role="tablist">
-        {(["distances", "chart"] as const).map((t) => (
-          <button key={t} type="button" role="tab" aria-selected={view.tab === t} className={`ms-tab${view.tab === t ? " is-selected" : ""}`} onClick={() => setCompareView({ tab: t })}>
-            {t === "distances" ? "Distances" : "Bar chart"}
+        {(["distances", "chart"] as const).map((item) => (
+          <button key={item} type="button" role="tab" aria-selected={view.tab === item} className={`ms-tab${view.tab === item ? " is-selected" : ""}`} onClick={() => setCompareView({ tab: item })}>
+            {item === "distances" ? t("Distances") : t("Bar chart")}
           </button>
         ))}
       </div>
@@ -35,7 +36,7 @@ function BarChart({ analysis, view }: { analysis: Compare; view: CompareView }) 
   const most = Math.max(1, ...h.counts);
   const largest = largestDistance(analysis);
   const width = (h.hi - h.lo) / h.counts.length;
-  if (!surfaces) return <p className="rpanel-muted">The distances of this comparison were not kept, so there is no chart. Run it again.</p>;
+  if (!surfaces) return <p className="rpanel-muted">{t("The distances of this comparison were not kept, so there is no chart. Run it again.")}</p>;
   const toggle = (i: number) => {
     const bars = view.bars ?? [];
     const next = bars.includes(i) ? bars.filter((b) => b !== i) : [...bars, i];
@@ -43,7 +44,7 @@ function BarChart({ analysis, view }: { analysis: Compare; view: CompareView }) 
   };
   return (
     <div className="an-chart">
-      <div className="an-bars" role="group" aria-label="Distances: click bars to colour only those">
+      <div className="an-bars" role="group" aria-label={t("Distances: click bars to colour only those")}>
         {h.counts.map((n, i) => {
           const centre = h.lo + (i + 0.5) * width;
           const picked = !view.bars || view.bars.includes(i);
@@ -54,7 +55,7 @@ function BarChart({ analysis, view }: { analysis: Compare; view: CompareView }) 
               className={`an-bar${picked ? "" : " is-off"}`}
               style={{ height: `${Math.max(2, (n / most) * 100)}%`, background: css(compareColor(centre, { ...view, bars: null }, largest)) }}
               aria-pressed={!!view.bars?.includes(i)}
-              title={`${formatFixed3(h.lo + i * width)} to ${formatFixed3(h.lo + (i + 1) * width)} mm: ${formatCount(n)} points`}
+              title={t("{from} to {to} mm: {n} points", { from: formatFixed3(h.lo + i * width), to: formatFixed3(h.lo + (i + 1) * width), n: formatCount(n) })}
               onClick={() => toggle(i)}
             />
           );
@@ -65,10 +66,10 @@ function BarChart({ analysis, view }: { analysis: Compare; view: CompareView }) 
         <span>{formatFixed3(h.hi)} mm</span>
       </div>
       <div className="an-row">
-        <span className="rpanel-muted">{view.bars ? `${view.bars.length} of ${h.counts.length} bars coloured.` : "Click bars to colour only those distances."}</span>
+        <span className="rpanel-muted">{view.bars ? t("{shown} of {all} bars coloured.", { shown: view.bars.length, all: h.counts.length }) : t("Click bars to colour only those distances.")}</span>
         {view.bars && (
           <button type="button" className="dlg-btn" onClick={() => setCompareView({ bars: null })}>
-            Show all
+            {t("Show all")}
           </button>
         )}
       </div>
@@ -85,37 +86,37 @@ function CompareSettingsBox({ analysis, view }: { analysis: Compare; view: Compa
     </label>
   );
   return (
-    <section className="dlg-section an-compare-box" aria-label="Display">
-      <h3 className="dlg-section-title">Display</h3>
-      <SliderNumber label="Tolerance" value={view.tolerance} min={0} max={1e4} sliderMax={Math.max(largest, 0.001)} step={Math.max(largest / 200, 0.0005)} unit="mm" onChange={(v) => setCompareView({ tolerance: v })} />
-      <ul className="an-legend" aria-label="Colours in the view">
+    <section className="dlg-section an-compare-box" aria-label={t("Display")}>
+      <h3 className="dlg-section-title">{t("Display")}</h3>
+      <SliderNumber label={t("Tolerance")} value={view.tolerance} min={0} max={1e4} sliderMax={Math.max(largest, 0.001)} step={Math.max(largest / 200, 0.0005)} unit="mm" onChange={(v) => setCompareView({ tolerance: v })} />
+      <ul className="an-legend" aria-label={t("Colours in the view")}>
         <li>
           <span className="an-swatch" style={{ background: css(compareColor(0, view, largest)) }} aria-hidden="true" />
-          Within ± tolerance
+          {t("Within ± tolerance")}
         </li>
         <li>
           <span className="an-swatch" style={{ background: css(compareColor(largest + 1, { ...view, gradient: false }, largest)) }} aria-hidden="true" />
-          Outside
+          {t("Outside")}
         </li>
         <li>
           <span className="an-swatch" style={{ background: css(compareColor(-largest - 1, { ...view, gradient: false }, largest)) }} aria-hidden="true" />
-          Inside
+          {t("Inside")}
         </li>
       </ul>
-      {check("gradient", "Colour gradient", "Shade from green to red or blue with the distance, rather than three plain colours.")}
-      {check("triangleEdges", "Highlight triangle edges", "Draw the triangles of the compared copies in black lines.")}
-      {check("toleranceEdges", "Highlight edges beyond tolerance", "Draw in yellow the edges where the colour changes at the tolerance.")}
-      {check("transparent", "Transparency", "See through the compared parts.")}
-      <div className="an-row" role="group" aria-label="Measure points">
+      {check("gradient", t("Colour gradient"), t("Shade from green to red or blue with the distance, rather than three plain colours."))}
+      {check("triangleEdges", t("Highlight triangle edges"), t("Draw the triangles of the compared copies in black lines."))}
+      {check("toleranceEdges", t("Highlight edges beyond tolerance"), t("Draw in yellow the edges where the colour changes at the tolerance."))}
+      {check("transparent", t("Transparency"), t("See through the compared parts."))}
+      <div className="an-row" role="group" aria-label={t("Measure points")}>
         {(
           [
-            ["select", "Select", MousePointer2, "Clicks in the view do nothing here."],
-            ["add", "Add measure point", Plus, "Click the compared part to read the distance there."],
-            ["remove", "Remove measure point", Trash2, "Click near a measure point to remove it."],
+            ["select", msg("Select"), MousePointer2, msg("Clicks in the view do nothing here.")],
+            ["add", msg("Add measure point"), Plus, msg("Click the compared part to read the distance there.")],
+            ["remove", msg("Remove measure point"), Trash2, msg("Click near a measure point to remove it.")],
           ] as const
         ).map(([mode, label, Icon, hint]) => (
-          <button key={mode} type="button" className={`dlg-btn${view.probe === mode ? " is-pressed" : ""}`} aria-pressed={view.probe === mode} title={hint} onClick={() => setCompareView({ probe: mode })}>
-            <Icon size={13} aria-hidden="true" /> {label}
+          <button key={mode} type="button" className={`dlg-btn${view.probe === mode ? " is-pressed" : ""}`} aria-pressed={view.probe === mode} title={t(hint)} onClick={() => setCompareView({ probe: mode })}>
+            <Icon size={13} aria-hidden="true" /> {t(label)}
           </button>
         ))}
       </div>

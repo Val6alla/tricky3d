@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { BusyBox } from "../arrange/ArrangeBusy";
 import { BUSY_DELAY_MS } from "../ops/meshOps";
 import { cancelAnalysis, useAnalysis } from "./session";
+import { t } from "../texts";
 
 export function AnalysisBusy() {
   const busy = useAnalysis((a) => a.busy);
@@ -15,5 +16,5 @@ export function AnalysisBusy() {
     return () => window.clearTimeout(timer);
   }, [job]);
   if (!busy || shown !== busy.job) return null;
-  return <BusyBox label={busy.label} fraction={busy.fraction} cancelling={busy.cancelling} onCancel={cancelAnalysis} />;
+  return <BusyBox label={t(busy.label)} fraction={busy.fraction} cancelling={busy.cancelling} onCancel={cancelAnalysis} />;
 }

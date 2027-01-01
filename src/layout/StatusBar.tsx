@@ -9,6 +9,7 @@ import { useRepair } from "../repair/store";
 import { useStore, type Vec3 } from "../store";
 import { useUi, type Task } from "../ui";
 import "./layout.css";
+import { t, tn } from "../texts";
 
 /** Up to two decimals, without trailing zeros: 200, 200.5, 200.25. */
 function formatMm(v: number): string {
@@ -21,7 +22,7 @@ function formatPlatform([x, y, z]: Vec3): string {
 
 /** Repair mode's selection count: "1,204 of 762,014 triangles selected". */
 export function triangleSelectionText(selected: number, total: number): string {
-  return `${formatCount(selected)} of ${formatCount(total)} ${total === 1 ? "triangle" : "triangles"} selected`;
+  return tn("{selected} of {n} triangle selected", "{selected} of {n} triangles selected", total, { selected: formatCount(selected), n: formatCount(total) });
 }
 
 /** Busy indicator for running imports, exports and saves: the oldest task, its progress, and how many more. */
@@ -31,8 +32,8 @@ function TaskStatus({ tasks }: { tasks: Task[] }) {
   return (
     <span className="statusbar-task" role="status">
       <span className="statusbar-spinner" aria-hidden="true" />
-      <span className="statusbar-task-label" title={first.label}>
-        {first.label}
+      <span className="statusbar-task-label" title={t(first.label)}>
+        {t(first.label)}
       </span>
       {/* Hidden from screen readers so they announce the task once, not every percent. */}
       {percent !== null && (
@@ -42,10 +43,10 @@ function TaskStatus({ tasks }: { tasks: Task[] }) {
       )}
       {first.cancel && (
         <button type="button" className="statusbar-cancel" onClick={first.cancel}>
-          Cancel
+          {t("Cancel")}
         </button>
       )}
-      {tasks.length > 1 && <span className="statusbar-task-more">+{tasks.length - 1} more</span>}
+      {tasks.length > 1 && <span className="statusbar-task-more">{t("+{n} more", { n: tasks.length - 1 })}</span>}
     </span>
   );
 }
@@ -83,13 +84,13 @@ export function StatusBar() {
 
   return (
     <footer className="statusbar">
-      <span className="statusbar-platform" title="Platform size">
+      <span className="statusbar-platform" title={t("Platform size")}>
         {formatPlatform(platform)}
       </span>
       <span className="statusbar-sep" aria-hidden="true" />
-      <span className="statusbar-tool">{tool.name}</span>
-      <span className="statusbar-hint" title={hint}>
-        {hint}
+      <span className="statusbar-tool">{t(tool.name)}</span>
+      <span className="statusbar-hint" title={t(hint)}>
+        {t(hint)}
       </span>
       {tasks.length > 0 && <TaskStatus tasks={tasks} />}
       {repairTool ? (
@@ -97,7 +98,7 @@ export function StatusBar() {
       ) : (
         total > 0 && (
           <span className="statusbar-selection">
-            {selected} of {total} selected
+            {t("{selected} of {total} selected", { selected, total })}
           </span>
         )
       )}

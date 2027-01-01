@@ -14,16 +14,20 @@ pub mod shells;
 pub mod solid;
 
 use crate::mesh::Mesh;
+use crate::text;
+use crate::texts::Text;
 
 /// Concatenates meshes without welding: each mesh keeps its vertex order, later indices are offset.
 /// Merge parts relies on this keeping every shell exactly as it was, so Split shells gives the
 /// parts back. Errors with a reason clause when the result would exceed u32 vertex/index limits.
-pub fn concat(meshes: &[&Mesh]) -> Result<Mesh, String> {
+pub fn concat(meshes: &[&Mesh]) -> Result<Mesh, Text> {
     let vertices: usize = meshes.iter().map(|m| m.vertex_count()).sum();
     let corners: usize = meshes.iter().map(|m| m.indices.len()).sum();
     // The same limits as `Mesh::check`: every index and the index count must fit below u32::MAX.
     if vertices >= u32::MAX as usize || corners >= u32::MAX as usize {
-        return Err("the merged part would have more triangles than tricky3D can handle".into());
+        return Err(text!(
+            "the merged part would have more triangles than tricky3D can handle"
+        ));
     }
     let mut out = Mesh {
         positions: Vec::with_capacity(vertices * 3),

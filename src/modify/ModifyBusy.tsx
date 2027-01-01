@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { BusyBox } from "../arrange/ArrangeBusy";
 import { BUSY_DELAY_MS } from "../ops/meshOps";
 import { cancelModify, useModify } from "./session";
+import { t } from "../texts";
 
 export function ModifyBusy() {
   const busy = useModify((m) => m.busy);
@@ -15,6 +16,6 @@ export function ModifyBusy() {
     return () => window.clearTimeout(timer);
   }, [job]);
   if (!busy || shown !== busy.job) return null;
-  const label = busy.stage ? `${busy.label}: ${busy.stage}` : busy.label;
+  const label = busy.stage ? `${t(busy.label)}: ${t(busy.stage)}` : t(busy.label);
   return <BusyBox label={label} fraction={busy.fraction} cancelling={busy.cancelling} onCancel={cancelModify} />;
 }

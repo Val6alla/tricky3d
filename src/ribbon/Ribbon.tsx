@@ -30,6 +30,7 @@ import { useUi } from "../ui";
 import { TabMenu } from "./TabMenu";
 import { collapsedGroups, groupsFor, type RibbonGroup } from "./layout";
 import "./ribbon.css";
+import { mid, t } from "../texts";
 
 const cx = (...names: (string | false)[]) => names.filter(Boolean).join(" ");
 
@@ -60,14 +61,14 @@ export function Ribbon() {
     <header className="ribbon">
       <div className="rb-tabbar">
         {/* Recent files' submenu shows the list as Rust has it now. */}
-        <TabMenu tab="file" label="File" strong onOpen={() => void refreshRecent()} />
+        <TabMenu tab="file" label={t("File")} strong onOpen={() => void refreshRecent()} />
         <span className="rb-tabbar-sep" aria-hidden />
         <TabList tabs={tabs.filter((t) => !t.contextual)} tab={tab} />
-        <TabMenu tab="view" label="View" />
-        <TabList tabs={tabs.filter((t) => t.contextual)} tab={tab} label="Open tool" />
+        <TabMenu tab="view" label={t("View")} />
+        <TabList tabs={tabs.filter((t) => t.contextual)} tab={tab} label={t("Open tool")} />
         <span className="rb-tabbar-end" />
-        <TabMenu tab="settings" label="Settings" />
-        <TabMenu tab="help" label="Help" />
+        <TabMenu tab="settings" label={t("Settings")} />
+        <TabMenu tab="help" label={t("Help")} />
       </div>
       <div
         key={tab}
@@ -80,11 +81,11 @@ export function Ribbon() {
       >
         {groups.map((g) =>
           collapsed.has(g.name) ? (
-            <section key={g.name} className="rb-group is-collapsed" aria-label={g.name}>
+            <section key={g.name} className="rb-group is-collapsed" aria-label={t(g.name)}>
               <RibbonButton f={g.button} entries={g.entries} />
             </section>
           ) : (
-            <section key={g.name} className="rb-group" aria-label={g.name}>
+            <section key={g.name} className="rb-group" aria-label={t(g.name)}>
               <div className="rb-group-body">
                 {g.columns.map((column) => (
                   <div key={column[0].id} className="rb-col">
@@ -108,7 +109,7 @@ function GroupCaption({ group }: { group: RibbonGroup }) {
   if (!caption) {
     return (
       <div className="rb-group-label" aria-hidden>
-        {entries.length === 1 && entries[0].label === name ? "" : name}
+        {entries.length === 1 && entries[0].label === name ? "" : t(name)}
       </div>
     );
   }
@@ -122,10 +123,10 @@ function GroupCaption({ group }: { group: RibbonGroup }) {
         title={tooltipFor(caption)}
         onClick={(e) => setMenuAt(menuAt ? null : e.currentTarget)}
       >
-        {name}
+        {t(name)}
         <ChevronDown size={11} aria-hidden />
       </button>
-      {menuAt && <Menu entries={submenuEntries(caption.id)} anchor={{ el: menuAt }} label={name} onClose={() => setMenuAt(null)} />}
+      {menuAt && <Menu entries={submenuEntries(caption.id)} anchor={{ el: menuAt }} label={t(name)} onClose={() => setMenuAt(null)} />}
     </>
   );
 }
@@ -133,7 +134,7 @@ function GroupCaption({ group }: { group: RibbonGroup }) {
 const selectTab = (id: TabId) => useUi.getState().setRibbonTab(id);
 
 /** The tab buttons, `tab` selected. A contextual tab comes after a separator, tinted and with its icon. */
-export function TabList({ tabs, tab, label = "Ribbon" }: { tabs: readonly RibbonTab[]; tab: TabId; label?: string }) {
+export function TabList({ tabs, tab, label = t("Ribbon") }: { tabs: readonly RibbonTab[]; tab: TabId; label?: string }) {
   // Arrow keys move between tabs, as in any tab list.
   function onTabKey(e: KeyboardEvent<HTMLDivElement>) {
     const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
@@ -163,7 +164,7 @@ export function TabList({ tabs, tab, label = "Ribbon" }: { tabs: readonly Ribbon
             onClick={() => selectTab(id)}
           >
             {Icon && <Icon className="rb-tab-icon" size={13} strokeWidth={2} aria-hidden />}
-            {label}
+            {t(label)}
           </button>
         </Fragment>
       ))}
@@ -226,8 +227,14 @@ type Point = { x: number; y: number };
 
 /** The right-click menu of a ribbon button. */
 function HelpMenu({ f, at, onClose }: { f: Feature; at: Point; onClose(): void }) {
-  const row: MenuEntry = { id: "ribbon/help", tab: "help", group: "Help", label: "Help for this command", icon: CircleHelp, status: "ready", run: () => helpFor(f) };
-  return <Menu entries={[row]} anchor={at} label={f.label} onClose={onClose} />;
+  const row: MenuEntry = { id: "ribbon/help", tab: "help", group: t("Help"), label: t("Help for this command"), icon: CircleHelp, status: "ready", run: () => helpFor(f) };
+  return <Menu entries={[row]} anchor={at} label={t(f.label)} onClose={onClose} />;
+}
+
+/** A name that needs more than the usual width: a long one, or in another language one with a long word. */
+function needsRoom(label: string): boolean {
+  const shown = t(label);
+  return shown.length > 20 || (shown !== label && /\S{13}/.test(shown));
 }
 
 /**
@@ -261,13 +268,13 @@ export function RibbonButton({ f, entries }: { f: Feature; entries?: MenuEntry[]
         className={cx(
           "rb-btn",
           large ? "rb-large" : "rb-small",
-          large && f.label.length > 20 && "is-wide",
+          large && needsRoom(f.label) && "is-wide",
           soon && "is-soon",
           blocked !== null && "is-disabled",
           pressed && "is-active",
           menuAt !== null && "is-open",
         )}
-        aria-label={f.label}
+        aria-label={t(f.label)}
         aria-pressed={toggle ? pressed : undefined}
         aria-disabled={blocked !== null ? true : undefined}
         aria-haspopup={submenu ? "menu" : undefined}
@@ -288,12 +295,12 @@ export function RibbonButton({ f, entries }: { f: Feature; entries?: MenuEntry[]
       >
         <Icon className="rb-icon" size={large ? 22 : 16} strokeWidth={1.75} aria-hidden />
         <span className="rb-label">
-          {f.label}
+          {t(f.label)}
           {submenu && <ChevronDown className="rb-chevron" size={12} aria-hidden />}
         </span>
-        {soon && <span className="soon-pill rb-pill">Soon</span>}
+        {soon && <span className="soon-pill rb-pill">{t("Soon")}</span>}
       </button>
-      {menuAt && <Menu entries={entries ?? submenuEntries(f.id)} anchor={{ el: menuAt }} label={f.label} onClose={() => setMenuAt(null)} />}
+      {menuAt && <Menu entries={entries ?? submenuEntries(f.id)} anchor={{ el: menuAt }} label={t(f.label)} onClose={() => setMenuAt(null)} />}
       {helpAt && <HelpMenu f={f} at={helpAt} onClose={() => setHelpAt(null)} />}
     </>
   );
@@ -316,7 +323,7 @@ export function SplitButton({ f }: { f: Feature }) {
       <button
         type="button"
         className={cx("rb-btn", f.size === "large" ? "rb-large" : "rb-small", "rb-split-main", blocked !== null && "is-disabled")}
-        aria-label={f.label}
+        aria-label={t(f.label)}
         aria-disabled={blocked !== null ? true : undefined}
         title={tooltipFor(f, blocked)}
         onClick={() => activate(f)}
@@ -325,22 +332,22 @@ export function SplitButton({ f }: { f: Feature }) {
         onMouseLeave={() => hover(null)}
       >
         <Icon className="rb-icon" size={f.size === "large" ? 22 : 16} strokeWidth={1.75} aria-hidden />
-        <span className="rb-label">{f.label}</span>
+        <span className="rb-label">{t(f.label)}</span>
       </button>
       <button
         type="button"
         className={cx("rb-btn", "rb-split-arrow", menu !== null && "is-open")}
-        aria-label={`${f.label} several steps`}
+        aria-label={t("{label} several steps", { label: t(f.label) })}
         aria-haspopup="menu"
         aria-expanded={menu !== null}
-        title={`${f.label} several steps`}
+        title={t("{label} several steps", { label: t(f.label) })}
         onClick={(e) => setMenu(menu ? null : { at: e.currentTarget, rows: f.dropdown?.() ?? [] })}
-        onMouseEnter={() => hover(`Pick how far to ${f.label.toLowerCase()}.`)}
+        onMouseEnter={() => hover(t("Pick how far to {label}.", { label: mid(t(f.label)) }))}
         onMouseLeave={() => hover(null)}
       >
         <ChevronDown size={12} aria-hidden />
       </button>
-      {menu && <Menu entries={menu.rows} anchor={{ el: menu.at }} label={f.label} onClose={() => setMenu(null)} />}
+      {menu && <Menu entries={menu.rows} anchor={{ el: menu.at }} label={t(f.label)} onClose={() => setMenu(null)} />}
       {helpAt && <HelpMenu f={f} at={helpAt} onClose={() => setHelpAt(null)} />}
     </div>
   );

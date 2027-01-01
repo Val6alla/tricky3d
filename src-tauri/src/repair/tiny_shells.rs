@@ -6,13 +6,17 @@
 use super::topology::{Edges, Link, NONE, components, keep_triangles};
 use super::{Control, Origin, Outcome, RepairResult, TinyShellMode, TinyShellParams};
 use crate::mesh::{Mesh, cross, dot, fmt_count, sub};
+use crate::texts::Text;
+use crate::{msg, text};
 
 /// Triangles between cancel checks.
 const CHECK_EVERY: usize = 1 << 16;
 
 /// The warning when the largest shell is tiny too.
-const LARGEST_KEPT: &str = "The largest shell is below the minimum size too and was kept. If the \
-                            part was modelled in metres, scale it by 1000.";
+const LARGEST_KEPT: &str = msg!(
+    "The largest shell is below the minimum size too and was kept. If the \
+                            part was modelled in metres, scale it by 1000."
+);
 
 /// Deletes the shells the mode calls tiny: closed shells whose volume is below the minimum volume
 /// and open shells whose area is below the minimum area (the default), every shell below the
@@ -35,7 +39,7 @@ pub fn run(
         .max_by(|&a, &b| shells[a].area.total_cmp(&shells[b].area));
     if let Some(l) = largest.filter(|&l| tiny[l]) {
         tiny[l] = false;
-        warnings.push(LARGEST_KEPT.to_string());
+        warnings.push(LARGEST_KEPT.into());
     }
     let sheets: Vec<f64> = (0..shells.len())
         .filter(|&s| tiny[s] && shells[s].volume.abs() < THIN * shells[s].area)
@@ -44,7 +48,7 @@ pub fn run(
     warnings.extend(sheets_gone(&sheets));
     let count = tiny.iter().filter(|&&t| t).count();
     if count == 0 {
-        let mut out = Outcome::unchanged(mesh, "No tiny shells to remove.");
+        let mut out = Outcome::unchanged(mesh, msg!("No tiny shells to remove."));
         out.warnings = warnings;
         return Ok(out);
     }
@@ -57,10 +61,10 @@ pub fn run(
         mesh: out,
         changed: true,
         origin: Origin::Map(kept),
-        message: format!(
-            "Removed {} ({}).",
-            plural(count, "tiny shell", "tiny shells"),
-            plural(removed, "triangle", "triangles")
+        message: text!(
+            "Removed {n} tiny shell ({triangles})." | "Removed {n} tiny shells ({triangles}).",
+            n = fmt_count(count as u64),
+            triangles = super::edit::triangles(removed)
         ),
         warnings,
         highlight: None,
@@ -76,21 +80,16 @@ const THIN: f64 = 0.0005;
 
 /// The warning about removed shells that hold no material and still have a face to see: flat plates
 /// without thickness. `areas` are the removed shells' areas, mm², both layers.
-pub(super) fn sheets_gone(areas: &[f64]) -> Option<String> {
+pub(super) fn sheets_gone(areas: &[f64]) -> Option<Text> {
     let seen: Vec<f64> = areas.iter().copied().filter(|&a| a >= SHEET_AREA).collect();
     if seen.is_empty() {
         return None;
     }
-    let one = seen.len() == 1;
-    Some(format!(
-        "{} with no thickness ({:.1} mm²) {} removed, as no printer can build {}. Give {} thickness \
-         first if the part needs {}.",
-        plural(seen.len(), "flat sheet", "flat sheets"),
-        seen.iter().sum::<f64>() / 2.0,
-        if one { "was" } else { "were" },
-        if one { "it" } else { "them" },
-        if one { "it" } else { "them" },
-        if one { "it" } else { "them" },
+    Some(text!(
+        "{n} flat sheet with no thickness ({area} mm²) was removed, as no printer can build it. Give it thickness first if the part needs it."
+            | "{n} flat sheets with no thickness ({area} mm²) were removed, as no printer can build them. Give them thickness first if the part needs them.",
+        n = fmt_count(seen.len() as u64),
+        area = format!("{:.1}", seen.iter().sum::<f64>() / 2.0)
     ))
 }
 
@@ -208,15 +207,6 @@ fn add(acc: &mut (f64, f64), x: f64) {
         (x - sum) + acc.0
     };
     acc.0 = sum;
-}
-
-/// "1 tiny shell", "1,204 triangles".
-pub(super) fn plural(n: usize, one: &str, many: &str) -> String {
-    format!(
-        "{} {}",
-        fmt_count(n as u64),
-        if n == 1 { one } else { many }
-    )
 }
 
 #[cfg(test)]

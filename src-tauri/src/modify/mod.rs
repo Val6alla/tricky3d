@@ -13,6 +13,8 @@ pub mod remesh;
 pub mod smooth;
 pub mod zcomp;
 
+use crate::texts::{self, Text};
+use crate::{msg, text};
 use serde::Deserialize;
 
 use crate::mesh::{Mesh, fmt_count};
@@ -41,21 +43,21 @@ impl Tool {
     /// The tool's name, as messages and the undo step say it.
     pub fn label(&self) -> &'static str {
         match self {
-            Tool::Reduce(_) => "Triangle reduction",
-            Tool::Smooth(_) => "Smoothing",
-            Tool::Refine(_) => "Refine",
-            Tool::Remesh(_) => "Remesh",
+            Tool::Reduce(_) => msg!("Triangle reduction"),
+            Tool::Smooth(_) => msg!("Smoothing"),
+            Tool::Refine(_) => msg!("Refine"),
+            Tool::Remesh(_) => msg!("Remesh"),
             Tool::ZCompensation(_) => "Z-compensation",
-            Tool::Extrude(_) => "Extrude",
-            Tool::OffsetSelection(_) => "Offset selection",
-            Tool::OffsetHoles(_) => "Offset hole edges",
-            Tool::Invert => "Invert",
-            Tool::InvertNegative => "Invert negative shells",
+            Tool::Extrude(_) => msg!("Extrude"),
+            Tool::OffsetSelection(_) => msg!("Offset selection"),
+            Tool::OffsetHoles(_) => msg!("Offset hole edges"),
+            Tool::Invert => msg!("Invert"),
+            Tool::InvertNegative => msg!("Invert negative shells"),
         }
     }
 
     /// The sentence for settings the panel should not have let through; None when they are fine.
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<Text> {
         match self {
             Tool::Reduce(s) => s.problem(),
             Tool::Smooth(s) => s.problem(),
@@ -85,12 +87,12 @@ pub struct Modified {
     /// a triangle selection can follow; None when the triangles are the input's in order.
     pub origin: Option<Vec<u32>>,
     /// What changed: "Reduced 12,000 triangles to 1,200."
-    pub message: String,
-    pub warnings: Vec<String>,
+    pub message: Text,
+    pub warnings: Vec<Text>,
 }
 
 impl Modified {
-    pub fn unchanged(mesh: &Mesh, message: impl Into<String>) -> Modified {
+    pub fn unchanged(mesh: &Mesh, message: impl Into<Text>) -> Modified {
         Modified {
             mesh: mesh.clone(),
             changed: false,
@@ -101,7 +103,7 @@ impl Modified {
     }
 
     /// The same triangles in the same order with vertices moved.
-    pub fn moved(mesh: Mesh, message: impl Into<String>) -> Modified {
+    pub fn moved(mesh: Mesh, message: impl Into<Text>) -> Modified {
         Modified {
             mesh,
             changed: true,
@@ -151,7 +153,7 @@ pub fn run(
     if let Some(problem) = tool.problem() {
         return Err(RepairError::Failed(problem));
     }
-    control.stage("Checking the part");
+    control.stage(msg!("Checking the part"));
     let before = soundness(mesh, &mut control.sub(0.0, 0.1))?;
     let mut work = control.sub(0.1, 0.9);
     let out = match tool {
@@ -180,7 +182,7 @@ pub fn run(
         control.progress(1.0);
         return Ok(out);
     }
-    control.stage("Checking the result");
+    control.stage(msg!("Checking the result"));
     let after = soundness(&out.mesh, &mut control.sub(0.9, 1.0))?;
     if let Some(problem) = refusal(tool, &before, &after) {
         return Err(RepairError::Failed(problem));
@@ -190,10 +192,10 @@ pub fn run(
 }
 
 /// Why the result may not replace the part, if it may not.
-pub fn refusal(tool: &Tool, before: &Soundness, after: &Soundness) -> Option<String> {
+pub fn refusal(tool: &Tool, before: &Soundness, after: &Soundness) -> Option<Text> {
     let mut what = Vec::new();
     if before.closed && !after.closed {
-        what.push("open it");
+        what.push(Text::from(msg!("open it")));
     }
     let oriented = if tool.inverts() {
         before.consistent && !after.consistent
@@ -201,28 +203,27 @@ pub fn refusal(tool: &Tool, before: &Soundness, after: &Soundness) -> Option<Str
         before.oriented && !after.oriented
     };
     if oriented {
-        what.push("leave triangles facing the wrong way");
+        what.push(Text::from(msg!("leave triangles facing the wrong way")));
     }
     if before.crossings == 0 && after.crossings > 0 {
-        what.push("make triangles cross each other");
+        what.push(Text::from(msg!("make triangles cross each other")));
     }
     (!what.is_empty()).then(|| {
-        format!(
-            "{} would {} with these settings, so the part was left as it was. {}",
-            tool.label(),
-            what.join(" and "),
-            match tool {
-                Tool::Reduce(_) => "Try a smaller Max. deformation or a higher target.",
-                Tool::Smooth(_) => "Try fewer iterations or a lower strength.",
-                Tool::Remesh(_) => "Try a smaller edge length.",
-                Tool::Extrude(_)
-                | Tool::OffsetSelection(_)
-                | Tool::OffsetHoles(_)
-                | Tool::ZCompensation(_) => {
-                    "Try a smaller distance."
-                }
-                _ => "Repair the part first.",
-            }
+        let advice = match tool {
+            Tool::Reduce(_) => "Try a smaller Max. deformation or a higher target.",
+            Tool::Smooth(_) => "Try fewer iterations or a lower strength.",
+            Tool::Remesh(_) => "Try a smaller edge length.",
+            Tool::Extrude(_)
+            | Tool::OffsetSelection(_)
+            | Tool::OffsetHoles(_)
+            | Tool::ZCompensation(_) => "Try a smaller distance.",
+            _ => "Repair the part first.",
+        };
+        text!(
+            "{tool} would {what} with these settings, so the part was left as it was. {advice}",
+            tool = Text::from(tool.label()),
+            what = texts::join(what, texts::and),
+            advice = Text::from(advice)
         )
     })
 }
@@ -236,10 +237,9 @@ pub fn invert(mesh: &Mesh) -> Modified {
     let n = mesh.triangle_count();
     let mut m = Modified::moved(
         out,
-        format!(
-            "Turned the part inside out ({} {}).",
-            fmt_count(n as u64),
-            if n == 1 { "triangle" } else { "triangles" }
+        text!(
+            "Turned the part inside out ({triangles}).",
+            triangles = triangles(n)
         ),
     );
     m.changed = n > 0;
@@ -247,12 +247,13 @@ pub fn invert(mesh: &Mesh) -> Modified {
 }
 
 /// "1 triangle", "12,000 triangles".
-pub fn triangles(n: usize) -> String {
-    format!(
-        "{} {}",
-        fmt_count(n as u64),
-        if n == 1 { "triangle" } else { "triangles" }
-    )
+pub fn triangles(n: usize) -> Text {
+    text!("{n} triangle" | "{n} triangles", n = fmt_count(n as u64))
+}
+
+/// "1 point", "12,000 points".
+fn points(n: usize) -> Text {
+    text!("{n} point" | "{n} points", n = fmt_count(n as u64))
 }
 
 /// A mask of `selection` over `count` triangles.

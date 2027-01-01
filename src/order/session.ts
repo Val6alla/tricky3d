@@ -4,6 +4,7 @@ import { hasColours } from "../texture/paint";
 import { useStore, type Part, type PartPatch } from "../store";
 import { toast } from "../ui";
 import { patternNames, type NamePattern } from "./names";
+import { msg, t } from "../texts";
 
 const s = () => useStore.getState();
 
@@ -46,23 +47,23 @@ export function freshGroupName(parts: readonly Part[]): string {
 
 /** Puts the selected parts into the group `name`, out of the ones they were in. */
 export function groupSelected(name: string): void {
-  s().patchParts(s().selection, { group: name.trim() }, "Group parts");
+  s().patchParts(s().selection, { group: name.trim() }, msg("Group parts"));
 }
 
 export function ungroupSelected(): void {
-  s().patchParts(s().selection, { group: "" }, "Take out of group");
+  s().patchParts(s().selection, { group: "" }, msg("Take out of group"));
 }
 
 /** Gives a group another name; the name of another group puts the two together. */
 export function renameGroup(from: string, to: string): void {
   const ids = s().parts.filter((p) => p.group === from && !p.zone).map((p) => p.id);
-  s().patchParts(ids, { group: to.trim() }, "Rename group");
+  s().patchParts(ids, { group: to.trim() }, msg("Rename group"));
 }
 
 export function renameByPattern(pattern: NamePattern): void {
   const parts = treeOrder(selectedParts());
   const names = patternNames(parts, pattern);
-  s().patchEach(new Map(parts.map((p, i) => [p.id, { name: names[i] }])), "Rename by pattern");
+  s().patchEach(new Map(parts.map((p, i) => [p.id, { name: names[i] }])), msg("Rename by pattern"));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -83,15 +84,15 @@ export function hueColour(hue: number): string {
 const coloured = (p: Part, color: string): PartPatch => ({ color, ...(hasColours(p) ? { showColours: false } : {}) });
 
 export function setDisplayColour(color: string): void {
-  s().patchEach(new Map(selectedParts().map((p) => [p.id, coloured(p, color)])), "Change display colour");
+  s().patchEach(new Map(selectedParts().map((p) => [p.id, coloured(p, color)])), msg("Change display colour"));
 }
 
 /** A colour of its own for each selected part, or every part when none is selected. Neighbours in the list differ most. */
 export function randomColours(random: () => number = Math.random): void {
   const { parts, selection } = s();
   const targets = selection.length > 0 ? selectedParts() : parts;
-  if (targets.length === 0) return toast("There are no parts to colour.");
+  if (targets.length === 0) return toast(t("There are no parts to colour."));
   const start = random();
   // Steps of the golden ratio spread any number of hues evenly round the circle.
-  s().patchEach(new Map(targets.map((p, i) => [p.id, coloured(p, hueColour((start + i * 0.618034) % 1))])), "Randomize display colours");
+  s().patchEach(new Map(targets.map((p, i) => [p.id, coloured(p, hueColour((start + i * 0.618034) % 1))])), msg("Randomize display colours"));
 }

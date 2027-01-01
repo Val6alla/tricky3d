@@ -6,6 +6,8 @@
 //! Export writes one object per part. A 3DS object holds at most 65,535 points and faces, so a
 //! larger part is written as several objects; names are cut to the format's ten characters.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::collections::HashMap;
 use std::io::{self, Seek, SeekFrom, Write};
 
@@ -95,9 +97,9 @@ fn color(data: &[u8]) -> Option<[u8; 3]> {
     float
 }
 
-pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
+pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, Text> {
     let Some(main) = chunks(bytes).next().filter(|c| c.id == MAIN) else {
-        return Err("it is not a 3DS file".into());
+        return Err(text!("it is not a 3DS file"));
     };
     let mut materials: HashMap<String, [u8; 3]> = HashMap::new();
     let mut raw: Vec<(String, RawMesh)> = Vec::new();
@@ -171,25 +173,25 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
 type RawMesh = (Vec<f32>, Vec<u32>, Vec<Option<String>>);
 
 /// A triangle mesh chunk's points, faces and each face's material name.
-fn trimesh(data: &[u8], warnings: &mut Vec<String>) -> Result<Option<RawMesh>, String> {
+fn trimesh(data: &[u8], warnings: &mut Vec<Text>) -> Result<Option<RawMesh>, Text> {
     let mut positions = Vec::new();
     let mut indices = Vec::new();
     let mut materials: Vec<Option<String>> = Vec::new();
     for c in chunks(data) {
         match c.id {
             POINTS => {
-                let n = u16_at(c.data, 0).ok_or("its 3DS data ends early")? as usize;
+                let n = u16_at(c.data, 0).ok_or(msg!("its 3DS data ends early"))? as usize;
                 if c.data.len() < 2 + 12 * n {
-                    return Err("its 3DS data ends early (a point list is cut off)".into());
+                    return Err(text!("its 3DS data ends early (a point list is cut off)"));
                 }
                 for k in 0..3 * n {
                     positions.push(f32_at(c.data, 2 + 4 * k).unwrap_or(0.0));
                 }
             }
             FACES => {
-                let n = u16_at(c.data, 0).ok_or("its 3DS data ends early")? as usize;
+                let n = u16_at(c.data, 0).ok_or(msg!("its 3DS data ends early"))? as usize;
                 if c.data.len() < 2 + 8 * n {
-                    return Err("its 3DS data ends early (a face list is cut off)".into());
+                    return Err(text!("its 3DS data ends early (a face list is cut off)"));
                 }
                 for f in 0..n {
                     for k in 0..3 {
@@ -217,10 +219,7 @@ fn trimesh(data: &[u8], warnings: &mut Vec<String>) -> Result<Option<RawMesh>, S
     }
     let count = positions.len() / 3;
     if indices.iter().any(|&i| i as usize >= count) {
-        warnings.push(format!(
-            "Faces that refer to points that do not exist were left out (an object has {} points).",
-            fmt_count(count as u64)
-        ));
+        warnings.push(text!("Faces that refer to points that do not exist were left out (an object has {n} points).", n = fmt_count(count as u64)));
         let mut kept_indices = Vec::new();
         let mut kept_materials = Vec::new();
         for (t, m) in indices.as_chunks::<3>().0.iter().zip(&materials) {
@@ -253,7 +252,7 @@ fn begin<W: Write + Seek>(w: &mut W, id: u16) -> io::Result<u64> {
 fn end<W: Write + Seek>(w: &mut W, at: u64) -> io::Result<()> {
     let here = w.stream_position()?;
     let len = u32::try_from(here - at)
-        .map_err(|_| io::Error::other("the 3DS file would be larger than 4 GB"))?;
+        .map_err(|_| io::Error::other(msg!("the 3DS file would be larger than 4 GB")))?;
     w.seek(SeekFrom::Start(at + 2))?;
     w.write_all(&len.to_le_bytes())?;
     w.seek(SeekFrom::Start(here))?;

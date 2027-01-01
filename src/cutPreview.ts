@@ -6,6 +6,7 @@ import { normalized } from "./clip";
 import type { CutPlane } from "./ops/types";
 import type { Vec3 } from "./store";
 import { toast, useUi } from "./ui";
+import { t } from "./texts";
 
 export interface CutPreviewState {
   /** Null while no Cut dialog is open or its fields do not give a plane yet. */
@@ -77,6 +78,6 @@ export function cutPlaneClick(how: "cut-points" | "cut-face", hit: { point: Vec3
   if (plane) done(plane);
   else {
     useCutPreview.setState({ points: [] });
-    toast("The three points lie in one line. Click three points that make a triangle.", "warn");
+    toast(t("The three points lie in one line. Click three points that make a triangle."), "warn");
   }
 }

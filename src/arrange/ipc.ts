@@ -1,6 +1,6 @@
 // Typed wrapper for the arrange command (src-tauri/src/commands.rs arrange). Rust does all the geometry and answers
 // with matrices; nothing here looks at a mesh.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../rust";
 import { listen } from "@tauri-apps/api/event";
 import { encodeBundle } from "../io/bundle";
 import { opResult, partMeshes, type PartMesh } from "../io/ipc";

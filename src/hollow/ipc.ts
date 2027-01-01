@@ -1,11 +1,12 @@
 // Typed wrappers for Hollow's Rust commands (src-tauri/src/commands.rs hollow_*). Rust does all the geometry: the
 // cavity, the holes' checks and shapes, and the cut; the window sends the part and the holes' places.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../rust";
 import { listen } from "@tauri-apps/api/event";
 import { decodeBundle, encodeBundle } from "../io/bundle";
 import { analyzed, opResult, type AnalyzedMesh } from "../io/ipc";
 import type { MeshData } from "../store";
 import type { Hole, HoleCheck, HoleShape, HollowProgress, HollowRefusal, HollowSettings, ThinWalls } from "./types";
+import { t } from "../texts";
 
 export const HOLLOW_PROGRESS = "hollow-progress";
 
@@ -87,7 +88,7 @@ export function applyHollow(
   return withProgress(job, onProgress, async () => {
     const { meta, meshes } = opResult(await invoke<ArrayBuffer>("hollow_apply", encodeBundle({ job, key, holes, plugs }, [])));
     const [first, ...rest] = meshes;
-    if (!first) throw new Error("Hollow's result is missing its mesh.");
+    if (!first) throw new Error(t("Hollow's result is missing its mesh."));
     return {
       mesh: analyzed(first),
       plugs: rest.map(analyzed),

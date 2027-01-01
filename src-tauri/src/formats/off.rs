@@ -4,36 +4,38 @@
 //! after the corners is ignored. Polygons are split into a fan of triangles. `#` starts a comment.
 //! Export writes text OFF with every part in one mesh.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::io::{self, Write};
 
 use super::{Loaded, NamedMesh};
 use crate::mesh::{fmt_count, weld_indexed};
 use crate::progress::{Progress, Stage};
 
-pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
+pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, Text> {
     let text = String::from_utf8_lossy(bytes);
     let mut lines = text
         .lines()
         .map(|l| l.split('#').next().unwrap_or_default())
         .filter(|l| !l.trim().is_empty());
 
-    let first = lines.next().ok_or("it is not an OFF file")?;
+    let first = lines.next().ok_or(msg!("it is not an OFF file"))?;
     let mut words = first.split_whitespace();
     let keyword = words.next().unwrap_or_default();
     let base = keyword.trim_start_matches(['S', 'T', 'C', 'N']);
     if base != "OFF" {
         return Err(if base == "4OFF" || base == "nOFF" {
-            "its OFF data has more than three dimensions".into()
+            text!("its OFF data has more than three dimensions")
         } else {
-            "it is not an OFF file".into()
+            text!("it is not an OFF file")
         });
     }
     let rest: Vec<&str> = words.collect();
     if rest.first() == Some(&"BINARY") {
-        return Err("binary OFF files cannot be opened (only text OFF)".into());
+        return Err(text!("binary OFF files cannot be opened (only text OFF)"));
     }
     let counts_line = if rest.is_empty() {
-        lines.next().ok_or("the file ends early")?
+        lines.next().ok_or(msg!("the file ends early"))?
     } else {
         first.split_once(keyword).map_or("", |(_, r)| r)
     };
@@ -42,25 +44,25 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
         .take(2)
         .map(|w| w.parse::<usize>())
         .collect::<Result<_, _>>()
-        .map_err(|_| "its OFF header is not valid".to_string())?;
+        .map_err(|_| text!("its OFF header is not valid"))?;
     let [vertex_count, face_count] = counts[..] else {
-        return Err("its OFF header is not valid".into());
+        return Err(text!("its OFF header is not valid"));
     };
     let total = (vertex_count + face_count).max(1);
 
     let mut positions: Vec<f32> = Vec::with_capacity(vertex_count.min(bytes.len() / 6) * 3);
     for i in 0..vertex_count {
         let bad = || {
-            format!(
-                "its OFF data is not valid at vertex {}",
-                fmt_count(i as u64 + 1)
+            text!(
+                "its OFF data is not valid at vertex {number}",
+                number = fmt_count(i as u64 + 1)
             )
         };
         let line = lines.next().ok_or_else(|| {
-            format!(
-                "the file ends early (expected {} vertices, found {})",
-                fmt_count(vertex_count as u64),
-                fmt_count(i as u64)
+            text!(
+                "the file ends early (expected {n} vertices, found {found})",
+                n = fmt_count(vertex_count as u64),
+                found = fmt_count(i as u64)
             )
         })?;
         let p: Vec<f32> = line
@@ -83,16 +85,16 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
     let mut skipped = 0usize;
     for f in 0..face_count {
         let bad = || {
-            format!(
-                "its OFF data is not valid at face {}",
-                fmt_count(f as u64 + 1)
+            text!(
+                "its OFF data is not valid at face {number}",
+                number = fmt_count(f as u64 + 1)
             )
         };
         let line = lines.next().ok_or_else(|| {
-            format!(
-                "the file ends early (expected {} faces, found {})",
-                fmt_count(face_count as u64),
-                fmt_count(f as u64)
+            text!(
+                "the file ends early (expected {n} faces, found {found})",
+                n = fmt_count(face_count as u64),
+                found = fmt_count(f as u64)
             )
         })?;
         let mut words = line.split_whitespace();
@@ -101,9 +103,9 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
         for _ in 0..n {
             let i: u32 = words.next().and_then(|w| w.parse().ok()).ok_or_else(bad)?;
             if i as usize >= vertex_count {
-                return Err(format!(
-                    "face {} refers to a vertex that does not exist",
-                    fmt_count(f as u64 + 1)
+                return Err(text!(
+                    "face {number} refers to a vertex that does not exist",
+                    number = fmt_count(f as u64 + 1)
                 ));
             }
             corners.push(i);
@@ -124,9 +126,9 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
     progress.report(Stage::Weld, 1.0);
     let mut loaded = Loaded::single(mesh);
     if skipped > 0 {
-        loaded.warnings.push(format!(
-            "{} faces with fewer than three corners were skipped.",
-            fmt_count(skipped as u64)
+        loaded.warnings.push(text!(
+            "{n} faces with fewer than three corners were skipped.",
+            n = fmt_count(skipped as u64)
         ));
     }
     Ok(loaded)
@@ -163,7 +165,7 @@ pub fn write<W: Write>(mut w: W, parts: &[NamedMesh]) -> io::Result<W> {
 mod tests {
     use super::*;
 
-    fn read_text(text: &str) -> Result<Loaded, String> {
+    fn read_text(text: &str) -> Result<Loaded, crate::texts::Text> {
         read(text.as_bytes(), &mut Progress::silent())
     }
 

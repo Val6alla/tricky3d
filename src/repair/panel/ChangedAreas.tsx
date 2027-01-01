@@ -7,18 +7,19 @@ import { togglePiece, zoomToBox } from "../pieces";
 import { useRepair } from "../store";
 import type { ShapeKind, ShapePlace } from "../types";
 import { cx } from "./controls";
+import { msg, t } from "../../texts";
 
 /** Per kind: its name in the list, and its colour (repair.css). */
 const KINDS: Record<ShapeKind, { label: string; swatch: string }> = {
-  lost: { label: "Lost", swatch: "changed-lost" },
-  new: { label: "Added", swatch: "changed-new" },
-  filled: { label: "Hole closed", swatch: "changed-filled" },
-  torn: { label: "Loose end gone", swatch: "changed-lost" },
+  lost: { label: msg("Lost"), swatch: "changed-lost" },
+  new: { label: msg("Added"), swatch: "changed-new" },
+  filled: { label: msg("Hole closed"), swatch: "changed-filled" },
+  torn: { label: msg("Loose end gone"), swatch: "changed-lost" },
 };
 
 /** "Lost 12.30 mm², 0.31 mm away". */
 export function placeText(place: ShapePlace): string {
-  return `${KINDS[place.kind].label} ${place.area.toFixed(2)} mm², ${place.distance.toFixed(2)} mm away`;
+  return t("{label} {area} mm², {distance} mm away", { label: t(KINDS[place.kind].label), area: place.area.toFixed(2), distance: place.distance.toFixed(2) });
 }
 
 export function zoomToPlace(place: ShapePlace): void {
@@ -26,9 +27,9 @@ export function zoomToPlace(place: ShapePlace): void {
 }
 
 const LEGEND = [
-  { swatch: "changed-new", text: "Added" },
-  { swatch: "changed-filled", text: "Hole closed" },
-  { swatch: "changed-lost", text: "Beside what was lost" },
+  { swatch: "changed-new", text: msg("Added") },
+  { swatch: "changed-filled", text: msg("Hole closed") },
+  { swatch: "changed-lost", text: msg("Beside what was lost") },
 ];
 
 export function ChangedAreas() {
@@ -39,7 +40,7 @@ export function ChangedAreas() {
   if (!shape) return null;
   const more = shape.placeCount - shape.places.length;
   return (
-    <section className="rp-changed" aria-label="What the last repair changed">
+    <section className="rp-changed" aria-label={t("What the last repair changed")}>
       {shape.summary.map((line, i) => (
         <p key={i} className={cx(i === 0 && shape.alarming ? "rp-warning" : "rp-changed-line")}>
           {i === 0 && shape.alarming && <TriangleAlert size={13} aria-hidden="true" />}
@@ -47,23 +48,23 @@ export function ChangedAreas() {
         </p>
       ))}
       {shape.loose.length > 0 && (
-        <ul className="rp-places rp-pieces" aria-label="Pieces that came loose">
+        <ul className="rp-places rp-pieces" aria-label={t("Pieces that came loose")}>
           {shape.loose.map((piece, i) => (
             <li key={i}>
               <span>
                 <span className="rp-swatch rp-swatch-piece" aria-hidden="true" />
                 {pieceText(piece)}
               </span>
-              <button type="button" className="clip-btn" aria-pressed={shownPiece === i} title="Zoom to this piece and colour it; click again to go back" onClick={() => togglePiece(i)}>
-                Show piece
+              <button type="button" className="clip-btn" aria-pressed={shownPiece === i} title={t("Zoom to this piece and colour it; click again to go back")} onClick={() => togglePiece(i)}>
+                {t("Show piece")}
               </button>
             </li>
           ))}
         </ul>
       )}
-      <label className="clip-check rp-check" title="Colour every place that moved more than 0.05 mm, and list them">
+      <label className="clip-check rp-check" title={t("Colour every place that moved more than 0.05 mm, and list them")}>
         <input type="checkbox" checked={show} onChange={(e) => setShowChanged(e.target.checked)} />
-        Show changed areas
+        {t("Show changed areas")}
       </label>
       {show && shape.places.length > 0 && (
         <>
@@ -78,14 +79,14 @@ export function ChangedAreas() {
           <ul className="rp-places">
             {shape.places.map((place, i) => (
               <li key={i}>
-                <button type="button" className="rp-place" title="Zoom to this place" onClick={() => zoomToPlace(place)}>
+                <button type="button" className="rp-place" title={t("Zoom to this place")} onClick={() => zoomToPlace(place)}>
                   <span className={`rp-swatch rp-swatch-${KINDS[place.kind].swatch}`} aria-hidden="true" />
                   {placeText(place)}
                 </button>
               </li>
             ))}
           </ul>
-          {more > 0 && <p className="rp-changed-line">{formatCount(more)} smaller places are not listed.</p>}
+          {more > 0 && <p className="rp-changed-line">{t("{n} smaller places are not listed.", { n: formatCount(more) })}</p>}
         </>
       )}
     </section>

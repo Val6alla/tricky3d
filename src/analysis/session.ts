@@ -26,6 +26,7 @@ import { runAnalysis } from "./ipc";
 import { resultCells } from "./rows";
 import { wallTriangleColors } from "./colors";
 import { KIND_LABELS, type AnalysisKind, type AnalysisSettings, type CompareView, type PartAnalysis, type Probe } from "./types";
+import { mid, msg, t } from "../texts";
 
 /** A run in progress: what the busy box shows, and what Cancel stops. */
 export interface AnalysisBusy {
@@ -61,8 +62,8 @@ const s = () => useStore.getState();
 /** The kinds that ask for settings before they run. */
 const HAS_SETTINGS: ReadonlySet<AnalysisKind> = new Set(["support", "skin", "wall", "compare", "removability"]);
 
-export const ONE_PART = "Analyses run on one part at a time. Select just one part.";
-export const PICK_PART = "Select the part to analyze first.";
+export const ONE_PART = msg("Analyses run on one part at a time. Select just one part.");
+export const PICK_PART = msg("Select the part to analyze first.");
 
 let lastId = 0;
 const nextAnalysisId = () => `analysis-${Date.now().toString(36)}-${++lastId}`;
@@ -144,7 +145,7 @@ export function newAnalysis(kind: AnalysisKind): void {
       return;
     }
     if (s().parts.length < 2) {
-      toast("Mesh compare needs two parts.");
+      toast(t("Mesh compare needs two parts."));
       return;
     }
     useUi.getState().openDialog({ kind: "analysis-settings", analysis: kind, partId: first, ...(second ? { otherId: second } : {}) });
@@ -156,8 +157,8 @@ export function newAnalysis(kind: AnalysisKind): void {
   else void runPartAnalysis(kind, part.id, null);
 }
 
-export const COMPARE_PICK = "Select the reference part first, and the comparison part second if you like.";
-export const COMPARE_PARTS = "Mesh compare works on two parts. Select just the reference and the comparison.";
+export const COMPARE_PICK = msg("Select the reference part first, and the comparison part second if you like.");
+export const COMPARE_PARTS = msg("Mesh compare works on two parts. Select just the reference and the comparison.");
 
 /** Stops the run in progress: Rust stops at once and nothing changes. */
 export function cancelAnalysis(): void {
@@ -182,7 +183,7 @@ export async function runPartAnalysis(kind: AnalysisKind, partId: string, settin
   const comparisonId = kind === "compare" && settings && "comparisonId" in settings ? settings.comparisonId : null;
   const other = comparisonId === null ? null : start.parts.find((p) => p.id === comparisonId);
   if (comparisonId !== null && (!other || other.id === part.id)) {
-    toast("Pick a comparison part other than the reference.");
+    toast(t("Pick a comparison part other than the reference."));
     return null;
   }
   const inputs = other ? [part, other] : [part];
@@ -194,7 +195,7 @@ export async function runPartAnalysis(kind: AnalysisKind, partId: string, settin
   let cancelled = false;
   useAnalysis.setState({ busy: { job, label, fraction: 0, cancelling: false } });
   try {
-    await runMeshOperation(label, `Could not finish ${label}`, async () => {
+    await runMeshOperation(label, t("Could not finish {label}", { label: t(label) }), async () => {
       try {
         const meshes = inputs.map((p) => ({ name: p.name, mesh: p.mesh, matrix: p.matrix }));
         const reply = await runAnalysis(kind, used, meshes, job, (fraction) => {
@@ -224,7 +225,7 @@ export async function runPartAnalysis(kind: AnalysisKind, partId: string, settin
   } finally {
     if (useAnalysis.getState().busy?.job === job) useAnalysis.setState({ busy: null });
   }
-  if (cancelled) toast(`${label} was cancelled. Nothing changed.`);
+  if (cancelled) toast(t("{label} was cancelled. Nothing changed.", { label: t(label) }));
   if (added) showAnalysis(partId, added);
   return added;
 }
@@ -243,7 +244,7 @@ export function showAnalysis(partId: string, id: string): void {
   }
   if (otherModeOpen()) closeMeasure();
   if (otherModeOpen()) {
-    toast("Finish what is open in the right panel first.");
+    toast(t("Finish what is open in the right panel first."));
     return;
   }
   s().select([partId], "replace");
@@ -273,12 +274,12 @@ export function deleteAnalysis(partId: string, id: string): void {
   if (!part || !analysis) return;
   const shown = useAnalysis.getState().shown;
   if (shown?.partId === partId && shown.id === id) closeAnalysisView();
-  s().setAnalyses(new Map([[partId, (part.analyses ?? []).filter((a) => a.id !== id)]]), `Delete ${KIND_LABELS[analysis.kind]}`);
+  s().setAnalyses(new Map([[partId, (part.analyses ?? []).filter((a) => a.id !== id)]]), t("Delete {label}", { label: t(KIND_LABELS[analysis.kind]) }));
   // Wall thickness with "make a coloured part when closing": a copy of the part in the result's colours.
   if (analysis.kind === "wall" && analysis.settings.colouredPart && analysis.drawing.values) {
     const colors = wallTriangleColors(analysis.drawing.values, analysis.settings);
     const mesh = { positions: part.mesh.positions.slice(), indices: part.mesh.indices.slice() };
-    s().addParts([{ name: `${part.name} (wall thickness)`, mesh, matrix: [...part.matrix], colors, source: part.source }], "Coloured part from wall thickness");
+    s().addParts([{ name: `${part.name} (wall thickness)`, mesh, matrix: [...part.matrix], colors, source: part.source }], msg("Coloured part from wall thickness"));
   }
 }
 
@@ -320,7 +321,7 @@ export function probeAt(hit: { point: Vec3; value: number } | null, removeNear?:
     next = [...probes, { id: `probe-${Date.now().toString(36)}-${++lastId}`, point: hit.point, value: hit.value }];
   }
   const list = (part.analyses ?? []).map((a) => (a.id === analysis.id ? { ...analysis, probes: next } : a));
-  s().setAnalyses(new Map([[part.id, list]]), removeNear ? "Remove measure point" : "Add measure point");
+  s().setAnalyses(new Map([[part.id, list]]), removeNear ? msg("Remove measure point") : msg("Add measure point"));
 }
 
 /** Part analysis › Close part analysis on the analysis on show. */
@@ -333,33 +334,33 @@ export function closeShownAnalysis(): void {
 export async function copyResults(part: Part, analysis: PartAnalysis): Promise<void> {
   try {
     await copyText(toTsv(resultCells(analysis, part.name)));
-    toast(`Copied the ${KIND_LABELS[analysis.kind].toLowerCase()} results to the clipboard.`);
+    toast(t("Copied the {label} results to the clipboard.", { label: mid(t(KIND_LABELS[analysis.kind])) }));
   } catch (err) {
-    toast(errorMessage(err, "Could not copy to the clipboard"), "error");
+    toast(errorMessage(err, t("Could not copy to the clipboard")), "error");
   }
 }
 
 /** Saves the shown analysis's results to a CSV file the user picks. */
 export async function exportResults(part: Part, analysis: PartAnalysis): Promise<void> {
-  if (browserOnly("Export to CSV")) return;
+  if (browserOnly(t("Export to CSV"))) return;
   let path: string | null;
   try {
     path = await pickSaveFile({
-      title: `Export ${KIND_LABELS[analysis.kind].toLowerCase()}`,
+      title: t("Export {label}", { label: mid(t(KIND_LABELS[analysis.kind])) }),
       defaultPath: `${part.name} ${KIND_LABELS[analysis.kind].toLowerCase()}.csv`,
       filters: [{ name: "CSV (*.csv)", extensions: ["csv"] }],
     });
   } catch (err) {
-    toast(errorMessage(err, "Could not show the save dialog"), "error");
+    toast(errorMessage(err, t("Could not show the save dialog")), "error");
     return;
   }
   if (!path) return;
   const target = withExtension(path, "csv");
   try {
     await exportText(target, toCsv(resultCells(analysis, part.name)));
-    toast(`Saved ${target.split(/[\\/]/).pop()}.`);
+    toast(t("Saved {file}.", { file: target.split(/[\\/]/).pop() ?? "" }));
   } catch (err) {
-    toast(errorMessage(err, "Could not write the CSV file"), "error");
+    toast(errorMessage(err, t("Could not write the CSV file")), "error");
   }
 }
 

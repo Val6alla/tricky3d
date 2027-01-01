@@ -8,6 +8,8 @@
 use super::split_edges::paired_sides;
 use crate::mesh::{Mesh, bounds, vertex_roots};
 use crate::ops::compact;
+use crate::text;
+use crate::texts::Text;
 
 pub const NONE: u32 = u32::MAX;
 
@@ -667,7 +669,7 @@ const PLACES_APART: f64 = 0.02;
 
 /// Where `places` are, for a warning: " near (1.20, 3.40, 5.60) mm", with more places named or
 /// counted after it, or nothing without any. Places close together count once.
-pub fn whereabouts(mesh: &Mesh, places: impl Iterator<Item = [f64; 3]>) -> String {
+pub fn whereabouts(mesh: &Mesh, places: impl Iterator<Item = [f64; 3]>) -> Text {
     let apart = (PLACES_APART * bbox_diagonal(mesh)).max(f64::MIN_POSITIVE);
     let mut cells: std::collections::BTreeMap<[i64; 3], [f64; 3]> = Default::default();
     for p in places {
@@ -681,10 +683,17 @@ pub fn whereabouts(mesh: &Mesh, places: impl Iterator<Item = [f64; 3]>) -> Strin
         .map(|p| format!("({:.2}, {:.2}, {:.2})", p[0], p[1], p[2]))
         .collect();
     match cells.len() - named.len() {
-        _ if named.is_empty() => String::new(),
-        0 => format!(" near {} mm", named.join(", ")),
-        1 => format!(" near {} mm and 1 more place", named.join(", ")),
-        n => format!(" near {} mm and {n} more places", named.join(", ")),
+        _ if named.is_empty() => Text::default(),
+        0 => text!(" near {places} mm", places = named.join(", ")),
+        1 => text!(
+            " near {places} mm and 1 more place",
+            places = named.join(", ")
+        ),
+        n => text!(
+            " near {places} mm and {n} more places",
+            places = named.join(", "),
+            n = n
+        ),
     }
 }
 

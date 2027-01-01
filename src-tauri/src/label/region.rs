@@ -3,6 +3,8 @@
 //! or touch at a point (two pixels meeting at a corner); `Region::from_contours` joins them into
 //! polygons that do neither, so the walls built round them never share an edge.
 
+use crate::text;
+use crate::texts::Text;
 use spade::handles::FixedVertexHandle;
 use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 
@@ -25,7 +27,7 @@ impl Region {
     /// The area inside `contours` by the non-zero rule: a point is inside when the contours wind
     /// round it on balance, so overlapping glyphs join and a counter-wound contour cuts a hole.
     /// Empty contours and contours of fewer than three distinct points are left out.
-    pub(crate) fn from_contours(contours: &[Vec<P2>]) -> Result<Region, String> {
+    pub(crate) fn from_contours(contours: &[Vec<P2>]) -> Result<Region, Text> {
         let contours: Vec<Vec<P2>> = contours.iter().filter_map(|c| cleaned(c)).collect();
         if contours.is_empty() {
             return Ok(Region::default());
@@ -33,7 +35,7 @@ impl Region {
         let winding = Bands::new(contours.iter().map(|c| c.as_slice()));
         let mut cdt: ConstrainedDelaunayTriangulation<Point2<f64>> =
             ConstrainedDelaunayTriangulation::new();
-        let bad = || "The outline could not be read.".to_string();
+        let bad = || text!("The outline could not be read.");
         for contour in &contours {
             let handles: Vec<FixedVertexHandle> = contour
                 .iter()
@@ -219,7 +221,7 @@ impl Region {
     }
 
     /// Triangles over the region's points, numbered as `loops` numbers them, anticlockwise.
-    pub(crate) fn triangles(&self) -> Result<Vec<[usize; 3]>, String> {
+    pub(crate) fn triangles(&self) -> Result<Vec<[usize; 3]>, Text> {
         let mut out = Vec::new();
         let mut base = 0;
         for poly in &self.polygons {

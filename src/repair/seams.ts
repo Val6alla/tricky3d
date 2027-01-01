@@ -5,6 +5,7 @@ import { withRepairSession } from "./home";
 import { loadScripts, scriptById } from "./scripts";
 import { runScript, runTool } from "./session";
 import { useRepair } from "./store";
+import { t } from "../texts";
 
 /** The Limit setting, mm: as in seams.rs. */
 export const LIMIT = { least: 0.01, most: 0.5, usual: 0.1 } as const;
@@ -18,7 +19,7 @@ export function openCleanSeams(): Promise<void> {
 
 async function runExtended(): Promise<void> {
   const script = (await loadScripts()) ? scriptById(EXTENDED) : undefined;
-  if (!script || !useRepair.getState().session) toast("That repair is no longer open.");
+  if (!script || !useRepair.getState().session) toast(t("That repair is no longer open."));
   else await runScript(script);
 }
 
@@ -26,5 +27,5 @@ async function runExtended(): Promise<void> {
 export async function cleanSeams(limit: number): Promise<void> {
   const result = await runTool("clean_seams", { limit }, { withStatus: false, announce: false });
   if (!result) return;
-  toast(result.reports[0]?.message ?? "", "info", result.changed ? { label: "Run Extended repair", run: () => void runExtended() } : undefined);
+  toast(result.reports[0]?.message ?? "", "info", result.changed ? { label: t("Run Extended repair"), run: () => void runExtended() } : undefined);
 }

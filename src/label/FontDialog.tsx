@@ -6,6 +6,7 @@ import { parseNumber } from "../numbers";
 import { loadFonts } from "./session";
 import { useLabel } from "./store";
 import type { FontInfo } from "./types";
+import { t } from "../texts";
 
 export function FontDialog({
   font,
@@ -36,18 +37,18 @@ export function FontDialog({
   const sizeOk = sizeValue !== null && sizeValue >= 4 && sizeValue <= 400;
   return (
     <Dialog
-      title="Font"
+      title={t("Font")}
       onClose={onClose}
       okLabel="OK"
       okDisabled={!picked || !sizeOk}
       onOk={() => picked && sizeOk && onPick(picked, sizeValue)}
-      closeLabel="Cancel"
+      closeLabel={t("Cancel")}
       className="lbl-font-dialog"
     >
       <div className="lbl-font-grid" onKeyDown={(e) => e.stopPropagation()}>
         <label className="lib-field">
-          <span className="lib-label">Font</span>
-          <input className="dlg-input" type="search" placeholder="Search fonts" value={filter} onChange={(e) => setFilter(e.target.value)} />
+          <span className="lib-label">{t("Font")}</span>
+          <input className="dlg-input" type="search" placeholder={t("Search fonts")} value={filter} onChange={(e) => setFilter(e.target.value)} />
           <select
             className="dlg-input lbl-font-list"
             size={10}
@@ -58,7 +59,7 @@ export function FontDialog({
               if (first) setStyle(first.style);
             }}
           >
-            {fonts === null && <option disabled>Looking for fonts…</option>}
+            {fonts === null && <option disabled>{t("Looking for fonts…")}</option>}
             {shown.map((f) => (
               <option key={f} value={f}>
                 {f}
@@ -68,7 +69,7 @@ export function FontDialog({
         </label>
         <div className="lbl-font-side">
           <label className="lib-field">
-            <span className="lib-label">Style</span>
+            <span className="lib-label">{t("Style")}</span>
             <select className="dlg-input" value={picked?.style ?? ""} onChange={(e) => setStyle(e.target.value)}>
               {styles.map((f) => (
                 <option key={f.id} value={f.style}>
@@ -79,11 +80,11 @@ export function FontDialog({
           </label>
           <label className="lib-field">
             <span className="lib-label">
-              Size <span className="dlg-unit">pt</span>
+              {t("Size")} <span className="dlg-unit">pt</span>
             </span>
             <input className="dlg-input" type="text" inputMode="decimal" value={sizeText} aria-invalid={sizeOk ? undefined : true} onChange={(e) => setSizeText(e.target.value)} />
           </label>
-          <p className="lbl-note">The size sets how smooth the letters' curves are. Height and Width set how big the label is.</p>
+          <p className="lbl-note">{t("The size sets how smooth the letters' curves are. Height and Width set how big the label is.")}</p>
         </div>
       </div>
     </Dialog>

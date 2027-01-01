@@ -1,6 +1,6 @@
 // Typed wrappers for Generate shell's Rust commands (src-tauri/src/commands.rs shell_generate, shell_estimate). Rust
 // does all the geometry; nothing here looks at a mesh.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../rust";
 import { listen } from "@tauri-apps/api/event";
 import { encodeBundle } from "../io/bundle";
 import { analyzed, opResult, partMeshes, type AnalyzedMesh, type PartMesh } from "../io/ipc";

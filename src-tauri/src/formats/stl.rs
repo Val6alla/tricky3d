@@ -1,6 +1,8 @@
 //! STL, binary and text. stl_io parses the triangles; detection and welding are ours, because
 //! stl_io decides binary vs text by the "solid" prefix alone, which many binary files also have.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::fs::File;
 use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
@@ -101,7 +103,7 @@ fn looks_like_text(head: &[u8]) -> bool {
         .all(|&b| b >= 0x20 || matches!(b, b'\t' | b'\n' | b'\r' | 0x0c))
 }
 
-pub fn read_path(path: &Path, progress: &mut Progress) -> Result<Loaded, String> {
+pub fn read_path(path: &Path, progress: &mut Progress) -> Result<Loaded, Text> {
     let mut file = File::open(path).map_err(|e| read_error(&e))?;
     let size = file.metadata().map_err(|e| read_error(&e))?.len();
     let mut head = [0u8; 84];
@@ -117,10 +119,10 @@ pub fn read_path(path: &Path, progress: &mut Progress) -> Result<Loaded, String>
         }
         Kind::OneShort(n) => {
             file.seek(SeekFrom::Start(0)).map_err(|e| read_error(&e))?;
-            warnings.push(format!(
-                "The file declares {} triangles but holds {}; those were read.",
-                fmt_count(n as u64 + 1),
-                fmt_count(n as u64)
+            warnings.push(text!(
+                "The file declares {n} triangles but holds {found}; those were read.",
+                n = fmt_count(n as u64 + 1),
+                found = fmt_count(n as u64)
             ));
             read_binary(file, n, progress)?
         }
@@ -130,13 +132,13 @@ pub fn read_path(path: &Path, progress: &mut Progress) -> Result<Loaded, String>
         }
         Kind::Truncated { expected, found } => return Err(ends_early(expected, found)),
         Kind::SizeMismatch { declared } => {
-            return Err(format!(
-                "its size does not match the {} triangles it declares",
-                fmt_count(declared as u64)
+            return Err(text!(
+                "its size does not match the {n} triangles it declares",
+                n = fmt_count(declared as u64)
             ));
         }
-        Kind::Empty => return Err("the file is empty".into()),
-        Kind::NotStl => return Err("it is not an STL file".into()),
+        Kind::Empty => return Err(text!("the file is empty")),
+        Kind::NotStl => return Err(text!("it is not an STL file")),
     };
     let mut loaded = Loaded::single(mesh);
     loaded.warnings = warnings;
@@ -176,11 +178,11 @@ fn read_colors(path: &Path, head: &[u8; 84], count: u32) -> Option<Vec<[u8; 3]>>
     any.then_some(colors)
 }
 
-fn ends_early(expected: u32, found: u64) -> String {
-    format!(
-        "the file ends early (expected {} triangles, found {})",
-        fmt_count(expected as u64),
-        fmt_count(found)
+fn ends_early(expected: u32, found: u64) -> Text {
+    text!(
+        "the file ends early (expected {n} triangles, found {found})",
+        n = fmt_count(expected as u64),
+        found = fmt_count(found)
     )
 }
 
@@ -196,7 +198,7 @@ fn read_up_to(file: &mut File, buf: &mut [u8]) -> io::Result<usize> {
 }
 
 /// Streams a binary STL through stl_io's triangle iterator into the welder.
-fn read_binary(file: File, count: u32, progress: &mut Progress) -> Result<Mesh, String> {
+fn read_binary(file: File, count: u32, progress: &mut Progress) -> Result<Mesh, Text> {
     let mut source = BinaryOnly {
         inner: BufReader::with_capacity(1 << 20, file),
         pos: 0,
@@ -252,11 +254,11 @@ impl<R: Seek> Seek for BinaryOnly<R> {
 /// stl_io with a fixed `solid` line (stl_io needs "solid " plus a name) and a fixed `endsolid`
 /// line (some writers leave it out), so names in a Windows code page, which stl_io rejects as
 /// text that is not UTF-8, never reach it.
-pub fn parse_text(bytes: &[u8], progress: &mut Progress) -> Result<Mesh, String> {
+pub fn parse_text(bytes: &[u8], progress: &mut Progress) -> Result<Mesh, Text> {
     let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let bodies = solid_bodies(text);
     if bodies.is_empty() {
-        return Err("it is not an STL file".into());
+        return Err(text!("it is not an STL file"));
     }
     let mut welder = Welder::new(text.len() / 70);
     let mut done = 0u64;
@@ -268,11 +270,11 @@ pub fn parse_text(bytes: &[u8], progress: &mut Progress) -> Result<Mesh, String>
         let invalid = |done: u64| {
             // Text that starts with "solid" but has no facet line at all is some other text.
             if done == 0 && facets == 0 {
-                return "it is not an STL file".to_string();
+                return text!("it is not an STL file");
             }
-            format!(
-                "its STL text is not valid near triangle {}",
-                fmt_count(done + 1)
+            text!(
+                "its STL text is not valid near triangle {number}",
+                number = fmt_count(done + 1)
             )
         };
         let mut cursor = Cursor::new(source);
@@ -348,7 +350,7 @@ fn solid_bodies(text: &[u8]) -> Vec<Range<usize>> {
 pub fn write_binary<W: Write>(mut w: W, parts: &[NamedMesh]) -> io::Result<W> {
     let total: usize = parts.iter().map(|p| p.mesh.triangle_count()).sum();
     let count = u32::try_from(total)
-        .map_err(|_| io::Error::other("binary STL cannot hold this many triangles"))?;
+        .map_err(|_| io::Error::other(msg!("binary STL cannot hold this many triangles")))?;
     let mut header = [0u8; 80];
     header[..12].copy_from_slice(b"tricky3D STL");
     w.write_all(&header)?;

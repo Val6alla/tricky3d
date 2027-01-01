@@ -7,6 +7,7 @@ import { loadSetting, saveSetting } from "../store";
 import type { Axis } from "../matrix";
 import { MAX_SHEAR_ANGLE, mirrorParts, shearParts, type MirrorSettings, type Pivot, type ShearSettings } from "./transforms";
 import "../analysis/analysis.css";
+import { t } from "../texts";
 
 const AXES: Axis[] = [0, 1, 2];
 const NAMES = ["X", "Y", "Z"];
@@ -42,11 +43,11 @@ function PivotRow({ value, onChange }: { value: Pivot; onChange(p: Pivot): void 
   return (
     <div className="an-slider-row an-select-row">
       <label className="dlg-label" htmlFor={id}>
-        About
+        {t("About")}
       </label>
       <select id={id} className="dlg-input dlg-select" value={value} onChange={(e) => onChange(e.target.value as Pivot)}>
-        <option value="centre">The part's centre</option>
-        <option value="origin">The origin (0, 0, 0)</option>
+        <option value="centre">{t("The part's centre")}</option>
+        <option value="origin">{t("The origin (0, 0, 0)")}</option>
       </select>
     </div>
   );
@@ -63,13 +64,14 @@ export function MirrorDialog({ onClose }: { onClose(): void }) {
     mirrorParts(s);
   }
   return (
-    <Dialog title="Mirror" onClose={onClose} onOk={ok} className="dlg-analysis">
-      <section className="dlg-section" aria-label="Mirror">
-        <AxisRow label="Mirror in" value={s.axis} onChange={(axis) => setS({ ...s, axis })} />
+    <Dialog title={t("Mirror")} onClose={onClose} onOk={ok} className="dlg-analysis">
+      <section className="dlg-section" aria-label={t("Mirror")}>
+        <AxisRow label={t("Mirror in")} value={s.axis} onChange={(axis) => setS({ ...s, axis })} />
         <PivotRow value={s.pivot} onChange={(pivot) => setS({ ...s, pivot })} />
         <p className="dlg-note">
-          Flips the selected parts across the plane at right angles to {NAMES[s.axis]} through {s.pivot === "centre" ? "each part's centre" : "the origin"}. The
-          surface keeps facing outwards.
+          {s.pivot === "centre"
+            ? t("Flips the selected parts across the plane at right angles to {axis} through each part's centre. The surface keeps facing outwards.", { axis: NAMES[s.axis] })
+            : t("Flips the selected parts across the plane at right angles to {axis} through the origin. The surface keeps facing outwards.", { axis: NAMES[s.axis] })}
         </p>
       </section>
     </Dialog>
@@ -85,15 +87,16 @@ export function ShearDialog({ onClose }: { onClose(): void }) {
     shearParts(s);
   }
   return (
-    <Dialog title="Shear" onClose={onClose} onOk={ok} okDisabled={bad || s.angle === 0} className="dlg-analysis">
-      <section className="dlg-section" aria-label="Shear">
-        <AxisRow label="Move along" value={s.along} onChange={(along) => setS({ ...s, along, by: along === s.by ? (((along + 1) % 3) as Axis) : s.by })} />
-        <AxisRow label="Rising with" value={s.by} exclude={s.along} onChange={(by) => setS({ ...s, by })} />
-        <SliderNumber label="Angle" value={s.angle} min={-MAX_SHEAR_ANGLE} max={MAX_SHEAR_ANGLE} step={0.5} unit="°" onChange={(angle) => setS({ ...s, angle })} />
+    <Dialog title={t("Shear")} onClose={onClose} onOk={ok} okDisabled={bad || s.angle === 0} className="dlg-analysis">
+      <section className="dlg-section" aria-label={t("Shear")}>
+        <AxisRow label={t("Move along")} value={s.along} onChange={(along) => setS({ ...s, along, by: along === s.by ? (((along + 1) % 3) as Axis) : s.by })} />
+        <AxisRow label={t("Rising with")} value={s.by} exclude={s.along} onChange={(by) => setS({ ...s, by })} />
+        <SliderNumber label={t("Angle")} value={s.angle} min={-MAX_SHEAR_ANGLE} max={MAX_SHEAR_ANGLE} step={0.5} unit="°" onChange={(angle) => setS({ ...s, angle })} />
         <PivotRow value={s.pivot} onChange={(pivot) => setS({ ...s, pivot })} />
         <p className="dlg-note">
-          Each point moves along {NAMES[s.along]} in proportion to its distance along {NAMES[s.by]} from {s.pivot === "centre" ? "the part's centre" : "the origin"}, so
-          lines along {NAMES[s.by]} lean by the angle. The volume does not change.
+          {s.pivot === "centre"
+            ? t("Each point moves along {along} in proportion to its distance along {by} from the part's centre, so lines along {by} lean by the angle. The volume does not change.", { along: NAMES[s.along], by: NAMES[s.by] })
+            : t("Each point moves along {along} in proportion to its distance along {by} from the origin, so lines along {by} lean by the angle. The volume does not change.", { along: NAMES[s.along], by: NAMES[s.by] })}
         </p>
       </section>
     </Dialog>

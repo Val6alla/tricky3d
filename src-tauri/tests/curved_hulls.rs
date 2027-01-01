@@ -94,7 +94,7 @@ fn rest_is_untouched(part: &Mesh, outside: &Mesh, half: [f64; 2], what: &str) {
     assert!(beside > 100, "{what}");
 }
 
-fn why<T>(result: Result<T, RepairError>) -> Result<T, String> {
+fn why<T>(result: Result<T, RepairError>) -> Result<T, tricky3d_lib::texts::Text> {
     result.map_err(|e| match e {
         RepairError::Failed(why) => why,
         RepairError::Cancelled => "cancelled".into(),
@@ -105,7 +105,8 @@ fn why<T>(result: Result<T, RepairError>) -> Result<T, String> {
 fn every_tool(part: &Mesh, name: &str) -> (usize, Vec<String>) {
     let whole = closed_volume(part, name);
     let mut refused = Vec::new();
-    let mut no = |tool: &str, why: String| refused.push(format!("{name}, {tool}: {why}"));
+    let mut no =
+        |tool: &str, why: tricky3d_lib::texts::Text| refused.push(format!("{name}, {tool}: {why}"));
     for (tool, outline) in [
         ("round free cut", circle(5.0)),
         (

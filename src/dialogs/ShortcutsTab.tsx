@@ -20,15 +20,17 @@ import {
   type ShortcutGroup,
 } from "../shortcuts";
 import "./shortcuts.css";
+import { t } from "../texts";
 
-export const nameOf = (s: Shortcut): string => s.name ?? featureById(s.id)?.label.replace(/…$/, "") ?? s.id;
+const englishName = (s: Shortcut): string => s.name ?? featureById(s.id)?.label ?? s.id;
+export const nameOf = (s: Shortcut): string => t(englishName(s)).replace(/…$/, "");
 
 /** The commands whose name or key has every word of the search. */
 export function findShortcuts(query: string, overrides: Overrides): Shortcut[] {
   const keys = allKeys(overrides);
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   return SHORTCUTS.filter((s) => {
-    const text = [nameOf(s), ...keys.get(s.id)!.map((k) => keyText(k)), ...(s.always ?? []).map((k) => keyText(k))].join(" ").toLowerCase();
+    const text = [nameOf(s), englishName(s), ...keys.get(s.id)!.map((k) => keyText(k)), ...(s.always ?? []).map((k) => keyText(k))].join(" ").toLowerCase();
     return words.every((w) => text.includes(w));
   });
 }
@@ -75,7 +77,7 @@ export function ShortcutsTab() {
     if (e.repeat) return;
     if (e.key === "Escape") return clear();
     const read = readKey(e.nativeEvent);
-    if (!read) return setRefused({ id: s.id, text: "Hold it and press another key: Ctrl, Shift, Alt or Cmd alone cannot be a shortcut." });
+    if (!read) return setRefused({ id: s.id, text: t("Hold it and press another key: Ctrl, Shift, Alt or Cmd alone cannot be a shortcut.") });
     if ("refused" in read) return setRefused({ id: s.id, text: read.refused });
     const next = [...keys.get(s.id)!];
     next[at] = read.key;
@@ -101,8 +103,8 @@ export function ShortcutsTab() {
       <input
         className="dlg-input"
         type="search"
-        aria-label="Search the shortcuts"
-        placeholder="Search by name or key"
+        aria-label={t("Search the shortcuts")}
+        placeholder={t("Search by name or key")}
         autoComplete="off"
         spellCheck={false}
         value={query}
@@ -115,8 +117,8 @@ export function ShortcutsTab() {
           const rows = found.filter((s) => s.group === group);
           if (rows.length === 0) return null;
           return (
-            <section key={group} aria-label={GROUP_LABELS[group]}>
-              <h3 className="dlg-section-title">{GROUP_LABELS[group]}</h3>
+            <section key={group} aria-label={t(GROUP_LABELS[group])}>
+              <h3 className="dlg-section-title">{t(GROUP_LABELS[group])}</h3>
               <ul className="sc-rows">
                 {rows.map((s) => (
                   <Row
@@ -144,11 +146,11 @@ export function ShortcutsTab() {
             </section>
           );
         })}
-        {found.length === 0 && <p className="dlg-muted">No shortcut has these letters in its name or key.</p>}
+        {found.length === 0 && <p className="dlg-muted">{t("No shortcut has these letters in its name or key.")}</p>}
       </div>
       {askAll ? (
         <div className="sc-ask" role="alert">
-          <span>Set every key back to its default?</span>
+          <span>{t("Set every key back to its default?")}</span>
           <button
             type="button"
             className="dlg-btn"
@@ -158,15 +160,15 @@ export function ShortcutsTab() {
               clear();
             }}
           >
-            Reset all
+            {t("Reset all")}
           </button>
           <button type="button" className="dlg-btn" onClick={clear}>
-            Keep them
+            {t("Keep them")}
           </button>
         </div>
       ) : (
         <div className="sc-ask">
-          <span className="dlg-muted">Click a key, then press the new one.</span>
+          <span className="dlg-muted">{t("Click a key, then press the new one.")}</span>
           <button
             type="button"
             className="dlg-btn"
@@ -176,7 +178,7 @@ export function ShortcutsTab() {
               setAskAll(true);
             }}
           >
-            Reset all…
+            {t("Reset all…")}
           </button>
         </div>
       )}
@@ -207,15 +209,15 @@ function Row({ s, keys, setting, refused, question, onStart, onKey, onCancel, on
     <li className="sc-row">
       <span className="sc-name">
         {name}
-        {feature && effectiveStatus(feature) === "soon" && <span className="soon-pill">Soon</span>}
+        {feature && effectiveStatus(feature) === "soon" && <span className="soon-pill">{t("Soon")}</span>}
       </span>
       <span className="sc-keys">
         {!isFixed(s) &&
           shown.map((key, at) => (
             <span key={at} className="sc-key">
               <KeyButton
-                label={key === null ? `${name}: no key` : `${name}: ${keyText(key)}`}
-                text={setting === at ? "Press a key…" : key === null ? "No key" : keyText(key)}
+                label={key === null ? t("{name}: no key", { name }) : `${name}: ${keyText(key)}`}
+                text={setting === at ? t("Press a key…") : key === null ? t("No key") : keyText(key)}
                 setting={setting === at}
                 none={key === null}
                 onStart={() => onStart(at)}
@@ -223,20 +225,20 @@ function Row({ s, keys, setting, refused, question, onStart, onKey, onCancel, on
                 onCancel={onCancel}
               />
               {key !== null && setting !== at && (
-                <button type="button" className="sc-remove" title={`Take ${keyText(key)} away from this command`} aria-label={`Take ${keyText(key)} away from ${name}`} onClick={() => onRemove(key)}>
+                <button type="button" className="sc-remove" title={t("Take {key} away from this command", { key: keyText(key) })} aria-label={t("Take {key} away from {name}", { key: keyText(key), name })} onClick={() => onRemove(key)}>
                   <X size={12} aria-hidden="true" />
                 </button>
               )}
             </span>
           ))}
         {s.always?.map((k) => (
-          <kbd key={k} className="sc-fixed" title="This key cannot be changed.">
+          <kbd key={k} className="sc-fixed" title={t("This key cannot be changed.")}>
             {keyText(k)}
           </kbd>
         ))}
       </span>
       {/* Always there, so that the keys of all rows stay in line. */}
-      <button type="button" className="sc-reset" style={changed ? undefined : { visibility: "hidden" }} title="Back to the default" aria-label={`Reset ${name}`} onClick={onReset}>
+      <button type="button" className="sc-reset" style={changed ? undefined : { visibility: "hidden" }} title={t("Back to the default")} aria-label={t("Reset {name}", { name })} onClick={onReset}>
         <RotateCcw size={13} aria-hidden="true" />
       </button>
       {refused && (
@@ -246,12 +248,12 @@ function Row({ s, keys, setting, refused, question, onStart, onKey, onCancel, on
       )}
       {question && (
         <span className="sc-note" role="alert">
-          {`${keyText(question.key)} is the key for “${nameOf(shortcutById(question.owner.id)!)}”.`}
+          {t("{key} is the key for “{name}”.", { key: keyText(question.key), name: nameOf(shortcutById(question.owner.id)!) })}
           <button type="button" className="dlg-btn" autoFocus onClick={onMove}>
-            Move it here
+            {t("Move it here")}
           </button>
           <button type="button" className="dlg-btn" onClick={onCancel}>
-            Leave it
+            {t("Leave it")}
           </button>
         </span>
       )}

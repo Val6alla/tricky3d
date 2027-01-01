@@ -21,6 +21,7 @@ import {
   valueText,
 } from "./session";
 import "./library.css";
+import { t } from "../texts";
 
 /** Typing must not reach the app shortcuts; Enter in a field creates the part. */
 function keys(e: React.KeyboardEvent) {
@@ -35,24 +36,24 @@ function Field({ param, value }: { param: LibraryParam; value: FieldValue }) {
   const help = param.help || undefined;
   if (param.kind === "toggle") {
     return (
-      <label className="lib-check" title={help}>
+      <label className="lib-check" title={help && t(help)}>
         <input type="checkbox" checked={value === true} onChange={(e) => setValue(param.key, e.target.checked)} onKeyDown={keys} />
-        <span>{param.label}</span>
+        <span>{t(param.label)}</span>
       </label>
     );
   }
   if (param.kind === "image") {
     return (
-      <div className="lib-field" title={help}>
-        <span className="lib-label">{param.label}</span>
+      <div className="lib-field" title={help && t(help)}>
+        <span className="lib-label">{t(param.label)}</span>
         <div className="lib-picture">
-          <span className="lib-picture-name">{picture ? picture.name : "Built-in sample"}</span>
+          <span className="lib-picture-name">{picture ? picture.name : t("Built-in sample")}</span>
           <button type="button" className="dlg-btn" onClick={() => void choosePicture()}>
-            Choose…
+            {t("Choose…")}
           </button>
           {picture && (
             <button type="button" className="dlg-btn" onClick={clearPicture}>
-              Use sample
+              {t("Use sample")}
             </button>
           )}
         </div>
@@ -62,14 +63,14 @@ function Field({ param, value }: { param: LibraryParam; value: FieldValue }) {
   return (
     <label className="lib-field" htmlFor={id}>
       <span className="lib-label">
-        {param.label}
+        {t(param.label)}
         {param.kind === "number" && param.unit && <span className="dlg-unit"> {param.unit}</span>}
       </span>
       {param.kind === "choice" ? (
-        <select id={id} className="dlg-input" value={String(value)} title={help} onChange={(e) => setValue(param.key, e.target.value)} onKeyDown={keys}>
+        <select id={id} className="dlg-input" value={String(value)} title={help && t(help)} onChange={(e) => setValue(param.key, e.target.value)} onKeyDown={keys}>
           {param.options.map((o) => (
             <option key={o.value} value={o.value} disabled={o.soon}>
-              {o.soon ? `${o.label} (Soon)` : o.label}
+              {o.soon ? t("{label} (Soon)", { label: t(o.label, {}, param.label) }) : t(o.label, {}, param.label)}
             </option>
           ))}
         </select>
@@ -86,8 +87,8 @@ function Field({ param, value }: { param: LibraryParam; value: FieldValue }) {
           aria-invalid={problem ? true : undefined}
           title={
             problem ??
-            help ??
-            (param.kind === "number" ? `${valueText(param.min)} to ${valueText(param.max)}${param.unit ? ` ${param.unit}` : ""}` : undefined)
+            (help && t(help)) ??
+            (param.kind === "number" ? t("{min} to {max}", { min: valueText(param.min), max: `${valueText(param.max)}${param.unit ? ` ${param.unit}` : ""}` }) : undefined)
           }
           onChange={(e) => setValue(param.key, e.target.value)}
           onKeyDown={keys}
@@ -110,11 +111,11 @@ export function LibraryPanel() {
   const from = item.input === "parts" ? parts.filter((p) => selection.includes(p.id) && p.visible) : [];
 
   return (
-    <section className="lib-panel" aria-label="Part configuration">
-      <h2 className="rpanel-heading lib-panel-heading">Part configuration</h2>
+    <section className="lib-panel" aria-label={t("Part configuration")}>
+      <h2 className="rpanel-heading lib-panel-heading">{t("Part configuration")}</h2>
       <div className="lib-form">
         <label className="lib-field" htmlFor={nameId}>
-          <span className="lib-label">Part name</span>
+          <span className="lib-label">{t("Part name")}</span>
           <input
             id={nameId}
             className="dlg-input"
@@ -125,13 +126,13 @@ export function LibraryPanel() {
             onKeyDown={keys}
           />
         </label>
-        <h3 className="lib-subheading">{item.label}</h3>
-        <p className="lib-description">{item.description}</p>
+        <h3 className="lib-subheading">{t(item.label)}</h3>
+        <p className="lib-description">{t(item.description)}</p>
         {item.input === "parts" && (
           <p className={`lib-from${from.length === 0 ? " is-missing" : ""}`} role="status">
             {from.length === 0
-              ? "Select the part to make it from in the parts list."
-              : `Made from ${from.length === 1 ? `“${from[0].name}”` : `${from.length} parts`}.`}
+              ? t("Select the part to make it from in the parts list.")
+              : from.length === 1 ? t("Made from “{name}”.", { name: from[0].name }) : t("Made from {n} parts.", { n: from.length })}
           </p>
         )}
         {item.params
@@ -140,13 +141,13 @@ export function LibraryPanel() {
             <Field key={p.key} param={p} value={session.values[p.key] ?? defaultValue(p)} />
           ))}
         <div className="lib-field">
-          <span className="lib-label">Triangles</span>
+          <span className="lib-label">{t("Triangles")}</span>
           <output className="lib-readout" aria-live="polite">
             {session.triangles === null ? "…" : triangleText(session.triangles)}
           </output>
         </div>
         <button type="button" className="dlg-btn lib-reset" onClick={resetValues}>
-          Reset to defaults
+          {t("Reset to defaults")}
         </button>
       </div>
       <div className="lib-actions">
@@ -154,19 +155,19 @@ export function LibraryPanel() {
           <>
             <span className="lib-busy" role="status">
               <span className="statusbar-spinner" aria-hidden="true" />
-              {busy.cancelling ? "Cancelling…" : `Creating the part… ${Math.round(busy.fraction * 100)}%`}
+              {busy.cancelling ? t("Cancelling…") : t("Creating the part… {percent}%", { percent: Math.round(busy.fraction * 100) })}
             </span>
             <button type="button" className="dlg-btn" onClick={cancelCreate} disabled={busy.cancelling}>
-              Cancel
+              {t("Cancel")}
             </button>
           </>
         ) : (
           <>
             <button type="button" className="dlg-btn" onClick={closePartLibrary}>
-              Cancel
+              {t("Cancel")}
             </button>
             <button type="button" className="dlg-btn dlg-btn-primary" onClick={() => void createPart()}>
-              Create part
+              {t("Create part")}
             </button>
           </>
         )}

@@ -3,6 +3,7 @@ import { ChevronDown } from "lucide-react";
 import type { TabId } from "../features";
 import { tabMenuEntries } from "../menus/entries";
 import { Menu } from "../menus/Menu";
+import { t } from "../texts";
 
 /** A drop-down of the tab row: File at the left, View after the tabs, Settings and Help at the right end. */
 export function TabMenu({ tab, label, strong, onOpen }: { tab: TabId; label: string; strong?: boolean; onOpen?(): void }) {
@@ -20,10 +21,10 @@ export function TabMenu({ tab, label, strong, onOpen }: { tab: TabId; label: str
           setMenuAt((open) => (open ? null : el));
         }}
       >
-        {label}
+        {t(label)}
         <ChevronDown size={12} aria-hidden />
       </button>
-      {menuAt && <Menu entries={tabMenuEntries(tab)} anchor={{ el: menuAt }} label={label} onClose={() => setMenuAt(null)} />}
+      {menuAt && <Menu entries={tabMenuEntries(tab)} anchor={{ el: menuAt }} label={t(label)} onClose={() => setMenuAt(null)} />}
     </>
   );
 }

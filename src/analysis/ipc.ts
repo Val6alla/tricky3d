@@ -1,6 +1,6 @@
 // Typed wrapper for the analyze_part command (src-tauri/src/jobs/analysis.rs). Rust does all the geometry and
 // answers with the numbers and what the view draws; nothing here looks at a mesh.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../rust";
 import { listen } from "@tauri-apps/api/event";
 import { decodeBundle, encodeBundle } from "../io/bundle";
 import { partMeshes, type PartMesh } from "../io/ipc";

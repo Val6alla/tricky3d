@@ -1,6 +1,7 @@
 //! Slice analysis (Analyze › Slice analysis): how much area each printed layer has. The area is measured on the plane
 //! through the middle of the layer, from the lines the triangles leave on it, so nothing is sliced or filled.
 
+use crate::text;
 use serde::Serialize;
 
 use crate::arrange::World;
@@ -38,14 +39,14 @@ pub fn layer_areas(
         areas: Vec::new(),
     };
     if ends.0 >= ends.1 {
-        return Err(RepairError::Failed("The parts have no height.".into()));
+        return Err(RepairError::Failed(text!("The parts have no height.")));
     }
     // A last layer thinner than a thousandth of the others is rounding.
     let count = ((ends.1 - ends.0) / height - 1e-3).ceil().max(1.0);
     if count > MOST_LAYERS {
-        return Err(RepairError::Failed(format!(
-            "That makes {} layers. Enter a thicker layer.",
-            crate::mesh::fmt_count(count as u64)
+        return Err(RepairError::Failed(text!(
+            "That makes {n} layers. Enter a thicker layer.",
+            n = crate::mesh::fmt_count(count as u64)
         )));
     }
     out.areas = vec![0.0; count as usize];

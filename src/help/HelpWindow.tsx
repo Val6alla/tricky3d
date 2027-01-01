@@ -5,6 +5,7 @@ import { useUi } from "../ui";
 import { readPages } from "./pages";
 import { findPages, type Block, type Inline } from "./text";
 import "./help.css";
+import { t } from "../texts";
 
 function Line({ inline }: { inline: Inline[] }) {
   return inline.map((i, n) => {
@@ -63,14 +64,14 @@ export function HelpWindow({ topic, onClose }: { topic: string; onClose(): void 
   }, [topic]);
 
   return (
-    <Dialog title="tricky3D Help" onClose={onClose} className="dlg-help-window" help={null}>
+    <Dialog title={t("tricky3D Help")} onClose={onClose} className="dlg-help-window" help={null}>
       <div className="help">
-        <nav className="help-side" aria-label="Pages">
+        <nav className="help-side" aria-label={t("Pages")}>
           <input
             className="dlg-input"
             type="text"
-            aria-label="Search the help"
-            placeholder="Search"
+            aria-label={t("Search the help")}
+            placeholder={t("Search")}
             autoComplete="off"
             spellCheck={false}
             value={query}
@@ -89,7 +90,7 @@ export function HelpWindow({ topic, onClose }: { topic: string; onClose(): void 
                 {p.title}
               </button>
             ))}
-            {found.length === 0 && <p className="dlg-muted">No page has these words.</p>}
+            {found.length === 0 && <p className="dlg-muted">{t("No page has these words.")}</p>}
           </div>
         </nav>
         <article ref={textRef} className="help-page" tabIndex={0} aria-label={page.title}>

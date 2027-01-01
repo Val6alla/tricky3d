@@ -1,3 +1,4 @@
+import { t } from "../texts";
 // Copying text to the clipboard, for Platform statistics and the analysis results.
 
 /** Copies text, with the old way for a webview that does not allow the clipboard API. */
@@ -16,5 +17,5 @@ export async function copyText(text: string): Promise<void> {
   area.select();
   const ok = document.execCommand("copy");
   area.remove();
-  if (!ok) throw new Error("the clipboard is not available");
+  if (!ok) throw new Error(t("the clipboard is not available"));
 }

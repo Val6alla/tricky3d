@@ -1,6 +1,6 @@
 // Typed wrappers for label mode's Rust commands (src-tauri/src/commands.rs label_*). Rust reads the fonts, turns text
 // and pictures into shapes and puts the labels into the part; the window places them and draws what Rust sends back.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../rust";
 import { listen } from "@tauri-apps/api/event";
 import { decodeBundle, encodeBundle, type OutMesh } from "../io/bundle";
 import { partMeshes, type AnalyzedMesh, type MeshStats, type PartMesh } from "../io/ipc";
@@ -8,6 +8,7 @@ import type { Picture } from "../library/ipc";
 import type { Vec3 } from "../store";
 import type { FontInfo, LabelKind, PlacedLabel } from "./types";
 import { toSpec } from "./types";
+import { t } from "../texts";
 
 /** A label's flat shape at unit height, centred: triangles and outline segments, x, y per point. */
 export interface ShapeReply {
@@ -104,7 +105,7 @@ export async function applyLabels(
     const buffer = await invoke<ArrayBuffer>("label_apply", encodeBundle({ labels: specs, job }, meshes));
     const bundle = decodeBundle<{ note?: string | null }, { name?: string; stats?: MeshStats }>(buffer);
     const copies = bundle.meshes.map((m) => {
-      if (!m.info.stats || !m.edges) throw new Error("The labelled part's measurements are missing");
+      if (!m.info.stats || !m.edges) throw new Error(t("The labelled part's measurements are missing"));
       return { name: m.info.name ?? "", mesh: { positions: m.positions, indices: m.indices }, stats: m.info.stats, edges: m.edges };
     });
     return { copies, note: bundle.meta.note ?? null };

@@ -11,10 +11,11 @@ import { fetchOpenEdges } from "./ipc";
 import { WAIT_MESSAGE } from "../ops/meshOps";
 import { runTool } from "./session";
 import { useRepair } from "./store";
+import { msg, t } from "../texts";
 
-export const NO_OPEN_EDGES = "This part has no open edges, so there is no gap to bridge.";
-export const NONE_LEFT = "No open edges are left, so there is nothing more to bridge.";
-export const SAME_EDGE = "That is the edge you picked first. Click another one, or press Esc to drop it.";
+export const NO_OPEN_EDGES = msg("This part has no open edges, so there is no gap to bridge.");
+export const NONE_LEFT = msg("No open edges are left, so there is nothing more to bridge.");
+export const SAME_EDGE = msg("That is the edge you picked first. Click another one, or press Esc to drop it.");
 
 export interface BridgeState {
   /** The working copy the edges belong to, and its open edges as vertex pairs; null while they are being listed. */
@@ -75,7 +76,7 @@ async function list(none: string): Promise<boolean> {
     toast(none);
   } catch (err) {
     if (seq !== asked) return false;
-    toast(errorMessage(err, "Could not list the open edges"), "error");
+    toast(errorMessage(err, t("Could not list the open edges")), "error");
   }
   if (isBridging()) repair().setEditTool(null);
   return false;
@@ -92,7 +93,7 @@ export async function toggleBridge(): Promise<void> {
     toast(WAIT_MESSAGE);
     return;
   }
-  if (browserOnly("Bridge a gap")) return;
+  if (browserOnly(t("Bridge a gap"))) return;
   watchSession();
   if (await list(NO_OPEN_EDGES)) repair().setEditTool("bridge");
 }

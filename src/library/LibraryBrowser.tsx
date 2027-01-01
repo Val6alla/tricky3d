@@ -5,6 +5,7 @@ import { useLibrary, CATEGORIES } from "./store";
 import { createPart, pickCategory, pickPrimitive } from "./session";
 import { THUMB_HEIGHT, THUMB_WIDTH } from "./thumbnails";
 import "./library.css";
+import { t } from "../texts";
 
 export function LibraryBrowser() {
   const session = useLibrary((s) => s.session);
@@ -15,8 +16,8 @@ export function LibraryBrowser() {
   const category = CATEGORIES.find((c) => c.id === session.category);
 
   return (
-    <div className="lib-browser" role="region" aria-label="Part library">
-      <div className="lib-categories" role="tablist" aria-label="Categories">
+    <div className="lib-browser" role="region" aria-label={t("Part library")}>
+      <div className="lib-categories" role="tablist" aria-label={t("Categories")}>
         {CATEGORIES.map((c) => {
           const picture = thumbs[c.picture];
           return (
@@ -31,12 +32,12 @@ export function LibraryBrowser() {
               <span className="lib-category-picture" aria-hidden="true">
                 {picture ? <img src={picture} alt="" /> : <span className="lib-thumb-wait" />}
               </span>
-              <span className="lib-category-label">{c.label}</span>
+              <span className="lib-category-label">{t(c.label)}</span>
             </button>
           );
         })}
       </div>
-      <div className="lib-tiles" role="listbox" aria-label={`${category?.label ?? ""} parts`}>
+      <div className="lib-tiles" role="listbox" aria-label={t("{category} parts", { category: t(category?.label ?? "") })}>
         {items.map((p) => {
           const soon = p.soon !== null;
           const selected = p.id === session.primitive;
@@ -48,7 +49,7 @@ export function LibraryBrowser() {
               aria-selected={selected}
               aria-disabled={soon || undefined}
               className={`lib-tile${selected ? " is-selected" : ""}${soon ? " is-soon" : ""}`}
-              title={soon ? `${p.label} is not available yet: ${p.soon}` : `${p.description} Double-click to create it.`}
+              title={soon ? t("{label} is not available yet: {soon}", { label: t(p.label), soon: t(p.soon ?? "") }) : t("{description} Double-click to create it.", { description: t(p.description) })}
               onClick={() => pickPrimitive(p.id)}
               onDoubleClick={() => {
                 if (soon) return;
@@ -58,14 +59,14 @@ export function LibraryBrowser() {
             >
               <span className="lib-thumb" style={{ width: THUMB_WIDTH, height: THUMB_HEIGHT }}>
                 {soon ? (
-                  <span className="soon-pill">Soon</span>
+                  <span className="soon-pill">{t("Soon")}</span>
                 ) : thumbs[p.id] ? (
                   <img src={thumbs[p.id]} alt="" width={THUMB_WIDTH} height={THUMB_HEIGHT} />
                 ) : (
                   <span className="lib-thumb-wait" aria-hidden />
                 )}
               </span>
-              <span className="lib-tile-label">{p.label}</span>
+              <span className="lib-tile-label">{t(p.label)}</span>
             </button>
           );
         })}

@@ -3,6 +3,8 @@
 //! glyphs' outlines with their curves cut into straight pieces, each line centred under the one
 //! before.
 
+use crate::text;
+use crate::texts::Text;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -231,16 +233,17 @@ fn names(table: &ttf_parser::name::Table) -> Option<(String, String)> {
 }
 
 /// The font's bytes: the bundled data, or the file read whole.
-pub fn load(source: &FontSource) -> Result<Vec<u8>, String> {
+pub fn load(source: &FontSource) -> Result<Vec<u8>, Text> {
     match &source.path {
         None => Ok(BUNDLED.to_vec()),
         Some(path) => std::fs::read(path).map_err(|e| {
-            format!(
-                "Could not read the font {}: {e}.",
-                path.file_name().map_or_else(
+            text!(
+                "Could not read the font {name}: {e}.",
+                name = path.file_name().map_or_else(
                     || path.display().to_string(),
                     |n| n.to_string_lossy().into_owned()
-                )
+                ),
+                e = e
             )
         }),
     }
@@ -255,8 +258,8 @@ pub(crate) fn text_contours(
     index: u32,
     text: &str,
     size: f64,
-) -> Result<Vec<Vec<P2>>, String> {
-    let face = Face::parse(data, index).map_err(|_| "The font could not be read.".to_string())?;
+) -> Result<Vec<Vec<P2>>, Text> {
+    let face = Face::parse(data, index).map_err(|_| text!("The font could not be read."))?;
     let em = face.units_per_em() as f64;
     let pixels = size.max(1.0) * 96.0 / 72.0;
     let tolerance = 0.2 * em / pixels;
@@ -297,8 +300,9 @@ pub(crate) fn text_contours(
     }
     if !missing.is_empty() {
         let letters: String = missing.iter().take(8).collect();
-        return Err(format!(
-            "The font has no shape for {letters}. Pick another font in Font › …."
+        return Err(text!(
+            "The font has no shape for {letters}. Pick another font in Font › ….",
+            letters = letters
         ));
     }
     Ok(contours)

@@ -20,6 +20,8 @@
 //! folder may come back spelled another way, with "/" for "\", a trailing separator, another letter
 //! case or, on Windows, a short 8.3 name ("C:\Users\RUNNER~1" for "C:\Users\runneradmin").
 
+use crate::text;
+use crate::texts::Text;
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -145,30 +147,35 @@ impl Grants {
     }
 
     /// Accepts a path picked for one file per part (`allow_each`).
-    pub fn check_each(&self, path: &Path) -> Result<(), String> {
+    pub fn check_each(&self, path: &Path) -> Result<(), Text> {
         if self.sets().each.contains(path) {
             return Ok(());
         }
-        Err(format!(
-            "Could not export to the folder of \"{}\": tricky3D only writes to folders you pick in the Export dialog.",
-            display_name(path)
+        Err(text!(
+            "Could not export to the folder of \"{file}\": tricky3D only writes to folders you pick in the Export dialog.",
+            file = display_name(path)
         ))
     }
 
-    pub fn check_read(&self, path: &Path) -> Result<(), String> {
+    pub fn check_read(&self, path: &Path) -> Result<(), Text> {
         if self.sets().read.contains(path) {
             return Ok(());
         }
-        Err(format!(
-            "Could not open \"{}\": tricky3D only opens files you pick in a file dialog or drop on its window.",
-            display_name(path)
+        Err(text!(
+            "Could not open \"{file}\": tricky3D only opens files you pick in a file dialog or drop on its window.",
+            file = display_name(path)
         ))
     }
 
     /// Accepts a granted path, or a granted file name with ".`extension`" added in the same folder: the
     /// window adds the format's extension when the name typed in the save dialog does not end in it.
-    /// `verb` starts the message.
-    pub fn check_write(&self, path: &Path, extension: &str, verb: &str) -> Result<(), String> {
+    /// `failed` starts the message: "Could not save".
+    pub fn check_write(
+        &self,
+        path: &Path,
+        extension: &str,
+        failed: &'static str,
+    ) -> Result<(), Text> {
         let sets = self.sets();
         let extended = |granted: &PathBuf| {
             let (Some(name), Some(want)) = (granted.file_name(), path.file_name()) else {
@@ -182,9 +189,10 @@ impl Grants {
         if sets.write.contains(path) || sets.write.iter().any(extended) {
             return Ok(());
         }
-        Err(format!(
-            "Could not {verb} \"{}\": tricky3D only writes to files you pick in a save dialog.",
-            display_name(path)
+        Err(text!(
+            "{failed} \"{file}\": tricky3D only writes to files you pick in a save dialog.",
+            failed = Text::from(failed),
+            file = display_name(path)
         ))
     }
 }
@@ -322,7 +330,11 @@ mod tests {
         assert!(grants.check_read(Path::new("C:/models/other.stl")).is_err());
         assert!(grants.check_read(Path::new("C:/models")).is_err());
         // Reading does not let the window write.
-        assert!(grants.check_write(picked, "stl", "write").is_err());
+        assert!(
+            grants
+                .check_write(picked, "stl", "Could not write")
+                .is_err()
+        );
     }
 
     #[test]
@@ -330,7 +342,11 @@ mod tests {
         let grants = Grants::default();
         grants.allow_write("C:/out/part");
         grants.allow_write("C:/out/project.3mf");
-        let ok = |p: &str, ext: &str| grants.check_write(Path::new(p), ext, "write").is_ok();
+        let ok = |p: &str, ext: &str| {
+            grants
+                .check_write(Path::new(p), ext, "Could not write")
+                .is_ok()
+        };
         assert!(ok("C:/out/part", "stl"));
         assert!(ok("C:/out/part.stl", "stl"));
         assert!(ok("C:/out/project.3mf", "3mf"));
@@ -340,7 +356,7 @@ mod tests {
         assert!(!ok("C:/out/part/.stl", "stl"));
         assert!(!ok("C:/elsewhere/part.stl", "stl"));
         let refused = grants
-            .check_write(Path::new("C:/Windows/win.ini"), "stl", "save")
+            .check_write(Path::new("C:/Windows/win.ini"), "stl", "Could not save")
             .unwrap_err();
         assert_eq!(
             refused,
@@ -358,11 +374,19 @@ mod tests {
         grants.allow_read(imported);
         grants.allow_project(project);
         assert!(grants.check_read(project).is_ok());
-        assert!(grants.check_write(project, "3mf", "save").is_err());
+        assert!(
+            grants
+                .check_write(project, "3mf", "Could not save")
+                .is_err()
+        );
         grants.adopt_project(imported);
         grants.adopt_project(project);
-        assert!(grants.check_write(imported, "3mf", "save").is_err());
-        assert!(grants.check_write(project, "3mf", "save").is_ok());
+        assert!(
+            grants
+                .check_write(imported, "3mf", "Could not save")
+                .is_err()
+        );
+        assert!(grants.check_write(project, "3mf", "Could not save").is_ok());
     }
 
     #[test]
@@ -382,7 +406,7 @@ mod tests {
                 .is_err()
         );
         // Nor does it let the window write or read the file picked.
-        assert!(grants.check_write(each, "stl", "write").is_err());
+        assert!(grants.check_write(each, "stl", "Could not write").is_err());
         assert!(grants.check_read(each).is_err());
     }
 
@@ -484,7 +508,7 @@ mod tests {
         assert!(grants.check_read(Path::new(local)).is_err());
         assert!(
             grants
-                .check_write(Path::new(local), "stl", "write")
+                .check_write(Path::new(local), "stl", "Could not write")
                 .is_err()
         );
     }

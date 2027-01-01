@@ -1,4 +1,5 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { t } from "../texts";
 
 /** Size rules for a resizable side panel. Widths are in CSS px. */
 export interface PanelSize {
@@ -109,7 +110,7 @@ export function Splitter({ edge, size, width, onResize, label }: SplitterProps) 
       aria-valuemax={size.max}
       aria-valuenow={Math.round(width)}
       tabIndex={0}
-      title="Drag to resize. Double-click to reset."
+      title={t("Drag to resize. Double-click to reset.")}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}

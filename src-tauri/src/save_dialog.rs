@@ -9,6 +9,7 @@
 //! (`confirm_replace`). Elsewhere the plugin shows it, which always selects the first type: the
 //! type to select goes first there, the file name's extension decides, and the system always asks.
 
+use crate::texts::Text;
 use std::path::{Path, PathBuf};
 
 use tauri::Window;
@@ -108,7 +109,7 @@ fn selected_first(types: &[Filter], selected: usize) -> impl Iterator<Item = &Fi
 
 /// Shows the dialog over `window` and waits until it closes: the file picked, or None when it was
 /// cancelled. Blocks, so call it off the main thread.
-pub fn show(window: &Window, request: &SaveRequest) -> Result<Option<Saved>, String> {
+pub fn show(window: &Window, request: &SaveRequest) -> Result<Option<Saved>, Text> {
     let selected = request.selected.min(request.types.len().saturating_sub(1));
     #[cfg(windows)]
     let picked = windows_dialog::show(window, request, selected)?;
@@ -150,6 +151,8 @@ fn plugin_show(
 
 #[cfg(windows)]
 mod windows_dialog {
+    use crate::text;
+    use crate::texts::Text;
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
     use std::path::PathBuf;
@@ -190,8 +193,8 @@ mod windows_dialog {
         }
     }
 
-    fn failed(e: windows::core::Error) -> String {
-        format!("Could not show the save dialog ({}).", e.message())
+    fn failed(e: windows::core::Error) -> Text {
+        text!("Could not show the save dialog ({e}).", e = e.message())
     }
 
     /// The dialog with everything in `request` set, not shown yet. Call it inside an Apartment.
@@ -262,7 +265,7 @@ mod windows_dialog {
         window: &Window,
         request: &SaveRequest,
         selected: usize,
-    ) -> Result<Option<(PathBuf, Option<usize>)>, String> {
+    ) -> Result<Option<(PathBuf, Option<usize>)>, Text> {
         let _apartment = Apartment::enter();
         let dialog = prepare(request, selected).map_err(failed)?;
         let owner = window.hwnd().ok();

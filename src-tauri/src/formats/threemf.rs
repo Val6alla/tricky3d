@@ -6,6 +6,8 @@
 //!
 //! The same reader opens tricky3D projects (src/project.rs), which add metadata on top.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::collections::HashMap;
 use std::io::{self, BufWriter, Seek, Write};
 
@@ -61,7 +63,7 @@ pub struct Package {
     pub unit: f64,
     /// Model-level `<metadata>` of the root model.
     pub metadata: Metadata,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Text>,
     pub pictures: Vec<Found>,
 }
 
@@ -99,7 +101,7 @@ impl Package {
 }
 
 /// Reads a 3MF package (a zip) into one welded mesh per build item.
-pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Package, String> {
+pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Package, Text> {
     let mut zip = open_zip(bytes)?;
     let root = root_model_name(&mut zip)?;
     let root_key = part_key(&root);
@@ -121,14 +123,14 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Package, String> {
             continue;
         }
         let actual = find_entry(&zip, &name).ok_or_else(|| {
-            format!(
-                "it refers to a model part that is missing ({})",
-                name.trim_start_matches('/')
+            text!(
+                "it refers to a model part that is missing ({name})",
+                name = name.trim_start_matches('/')
             )
         })?;
         let data = read_entry(&mut zip, &actual)?;
         let size = data.len() as u64;
-        let text = utf8(&data, "3D model")?;
+        let text = utf8(&data, msg!("3D model"))?;
         let model = parse_model(text, &mut held, &mut |f| {
             progress.report(
                 Stage::Parse,
@@ -140,24 +142,23 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Package, String> {
         models.insert(key, model);
     }
     let Some(root_model) = models.get(&root_key) else {
-        return Err("its 3D model is missing".into());
+        return Err(text!("its 3D model is missing"));
     };
 
     let mut warnings = Vec::new();
     let scale = match root_model.unit.as_deref() {
         None => 1.0,
         Some(unit) => unit_scale(unit).unwrap_or_else(|| {
-            warnings.push(format!(
-                "The unit \"{unit}\" is unknown, so the sizes were read as millimetres."
+            warnings.push(text!(
+                "The unit \"{unit}\" is unknown, so the sizes were read as millimetres.",
+                unit = unit
             ));
             1.0
         }),
     };
     for ns in &root_model.required {
         if !matches!(ns.as_str(), CORE | PRODUCTION | MATERIAL) {
-            warnings.push(format!(
-                "The file needs a 3MF extension tricky3D does not support ({ns}); only the plain meshes were loaded."
-            ));
+            warnings.push(text!("The file needs a 3MF extension tricky3D does not support ({ns}); only the plain meshes were loaded.", ns = ns));
         }
     }
     // An empty build is valid 3MF (an empty tricky3D project); importers report "no triangles".
@@ -177,14 +178,14 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Package, String> {
             .get(&path)
             .and_then(|m| m.objects.get(&item.object))
             .ok_or_else(|| {
-                format!(
-                    "its build refers to object {}, which does not exist",
-                    item.object
+                text!(
+                    "its build refers to object {id}, which does not exist",
+                    id = item.object
                 )
             })?;
         let size = measure(&models, &path, item.object, &mut Vec::new(), &mut sizes)?;
         budget.visit(size.uses)?;
-        budget.add(size.vertices, size.triangles, "would have")?;
+        budget.add(size.vertices, size.triangles, true)?;
         let mut pieces = Vec::new();
         flatten(&models, &path, item.object, IDENTITY, &mut pieces);
         let mesh = bake_pieces(&pieces, scale)?;
@@ -230,10 +231,10 @@ fn part_key(name: &str) -> String {
 }
 
 /// The root model's part name from _rels/.rels, or the conventional name.
-fn root_model_name(zip: &mut super::xml::Zip) -> Result<String, String> {
+fn root_model_name(zip: &mut super::xml::Zip) -> Result<String, Text> {
     if let Some(rels) = find_entry(zip, "_rels/.rels") {
         let data = read_entry(zip, &rels)?;
-        let text = utf8(&data, "package relationships")?;
+        let text = utf8(&data, msg!("package relationships"))?;
         let mut reader = NsReader::from_str(text);
         loop {
             match reader.read_event() {
@@ -259,8 +260,7 @@ fn root_model_name(zip: &mut super::xml::Zip) -> Result<String, String> {
             }
         }
     }
-    find_entry(zip, DEFAULT_MODEL)
-        .ok_or_else(|| "it is not a 3MF file (it has no 3D model)".to_string())
+    find_entry(zip, DEFAULT_MODEL).ok_or_else(|| text!("it is not a 3MF file (it has no 3D model)"))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -442,13 +442,15 @@ fn parse_model(
     text: &str,
     budget: &mut Budget,
     progress: &mut dyn FnMut(f64),
-) -> Result<Model, String> {
+) -> Result<Model, Text> {
     let mut reader = NsReader::from_str(text);
     let mut parser = ModelParser::default();
     let mut stack: Vec<Tag> = Vec::new();
     let mut elements = 0usize;
     loop {
-        let event = reader.read_event().map_err(|e| xml_error("3D model", &e))?;
+        let event = reader
+            .read_event()
+            .map_err(|e| xml_error(msg!("3D model"), &e))?;
         match &event {
             Event::Start(e) | Event::Empty(e) => {
                 let (ns, local) = reader.resolver().resolve_element(e.name());
@@ -472,7 +474,7 @@ fn parse_model(
                         // An extension or unknown element: skip it with everything inside.
                         reader
                             .read_to_end(e.name())
-                            .map_err(|e| xml_error("3D model", &e))?;
+                            .map_err(|e| xml_error(msg!("3D model"), &e))?;
                     }
                     continue;
                 }
@@ -505,8 +507,8 @@ fn parse_model(
     Ok(parser.model)
 }
 
-fn bad(what: &str) -> String {
-    format!("its 3D model has {what}")
+fn bad(what: impl Into<Text>) -> Text {
+    text!("its 3D model has {what}", what = what.into())
 }
 
 impl ModelParser {
@@ -516,7 +518,7 @@ impl ModelParser {
         e: &BytesStart,
         reader: &NsReader<&[u8]>,
         budget: &mut Budget,
-    ) -> Result<(), String> {
+    ) -> Result<(), Text> {
         match tag {
             Tag::Model => {
                 for attr in e.attributes().flatten() {
@@ -549,7 +551,7 @@ impl ModelParser {
                 let id = attribute(e, "id")
                     .as_deref()
                     .and_then(index)
-                    .ok_or_else(|| bad("an object without a valid id"))?;
+                    .ok_or_else(|| bad(msg!("an object without a valid id")))?;
                 let name = attribute(e, "name");
                 let whole = |key: &str| attribute(e, key).as_deref().and_then(index);
                 self.default = whole("pid").map(|group| Prop {
@@ -567,7 +569,7 @@ impl ModelParser {
             }
             Tag::Mesh => self.mesh = RawMesh::default(),
             Tag::Vertex => {
-                budget.add(1, 0, "has")?;
+                budget.add(1, 0, false)?;
                 let mut p = [None; 3];
                 for attr in e.attributes().with_checks(false).flatten() {
                     let axis = match attr.key.as_ref() {
@@ -579,15 +581,15 @@ impl ModelParser {
                     p[axis] = number(&attr.value);
                 }
                 let [Some(x), Some(y), Some(z)] = p else {
-                    return Err(bad(&format!(
-                        "a vertex that is not a number (vertex {})",
-                        fmt_count(self.mesh.positions.len() as u64 / 3 + 1)
+                    return Err(bad(text!(
+                        "a vertex that is not a number (vertex {number})",
+                        number = fmt_count(self.mesh.positions.len() as u64 / 3 + 1)
                     )));
                 };
                 self.mesh.positions.extend_from_slice(&[x, y, z]);
             }
             Tag::Triangle => {
-                budget.add(0, 1, "has")?;
+                budget.add(0, 1, false)?;
                 let mut v = [None; 3];
                 let (mut group, mut at) = (None, [None; 3]);
                 for attr in e.attributes().with_checks(false).flatten() {
@@ -616,9 +618,9 @@ impl ModelParser {
                     v[k] = index(&attr.value);
                 }
                 let [Some(a), Some(b), Some(c)] = v else {
-                    return Err(bad(&format!(
-                        "a triangle without valid corners (triangle {})",
-                        fmt_count(self.mesh.indices.len() as u64 / 3 + 1)
+                    return Err(bad(text!(
+                        "a triangle without valid corners (triangle {number})",
+                        number = fmt_count(self.mesh.indices.len() as u64 / 3 + 1)
                     )));
                 };
                 let own = at[0].and_then(|first| {
@@ -703,7 +705,7 @@ impl ModelParser {
         Ok(())
     }
 
-    fn end(&mut self, tag: Tag) -> Result<(), String> {
+    fn end(&mut self, tag: Tag) -> Result<(), Text> {
         match tag {
             Tag::ModelMetadata | Tag::ObjectMetadata => {
                 if let Some((name, value)) = self.metadata.take() {
@@ -719,9 +721,9 @@ impl ModelParser {
                 let mesh = std::mem::take(&mut self.mesh);
                 let count = mesh.positions.len() / 3;
                 if mesh.indices.iter().any(|&i| i as usize >= count) {
-                    return Err(bad(
-                        "a triangle that refers to a vertex that does not exist",
-                    ));
+                    return Err(bad(msg!(
+                        "a triangle that refers to a vertex that does not exist"
+                    )));
                 }
                 if let Some((_, object)) = self.object.as_mut() {
                     object.content = Content::Mesh(mesh);
@@ -736,7 +738,7 @@ impl ModelParser {
                 if let Some((id, object)) = self.object.take()
                     && self.model.objects.insert(id, object).is_some()
                 {
-                    return Err(bad(&format!("two objects with the id {id}")));
+                    return Err(bad(text!("two objects with the id {id}", id = id)));
                 }
             }
             _ => {}
@@ -760,7 +762,7 @@ impl ModelParser {
 fn placement(
     e: &BytesStart,
     reader: &NsReader<&[u8]>,
-) -> Result<(u32, Option<String>, Matrix), String> {
+) -> Result<(u32, Option<String>, Matrix), Text> {
     let mut object = None;
     let mut path = None;
     let mut transform = IDENTITY;
@@ -770,7 +772,7 @@ fn placement(
             (ResolveResult::Unbound, "objectid") => object = index(&attr.value),
             (ResolveResult::Unbound, "transform") => {
                 transform = parse_transform(&attr.value)
-                    .ok_or_else(|| bad("a transform that is not 12 numbers"))?;
+                    .ok_or_else(|| bad(msg!("a transform that is not 12 numbers")))?;
             }
             (ResolveResult::Bound(Namespace(PRODUCTION)), "path") => {
                 path = Some(attr.value.trim().to_string())
@@ -779,7 +781,7 @@ fn placement(
         }
     }
     let object =
-        object.ok_or_else(|| bad("a component or build item without a valid object id"))?;
+        object.ok_or_else(|| bad(msg!("a component or build item without a valid object id")))?;
     Ok((object, path, transform))
 }
 
@@ -826,14 +828,14 @@ fn measure(
     id: u32,
     stack: &mut Vec<(String, u32)>,
     sizes: &mut HashMap<(String, u32), Size>,
-) -> Result<Size, String> {
+) -> Result<Size, Text> {
     if stack.iter().any(|(p, i)| p == path && *i == id) {
-        return Err("its components refer to each other in a loop".into());
+        return Err(text!("its components refer to each other in a loop"));
     }
     let key = (path.to_string(), id);
     let known = sizes.get(&key).copied();
     if stack.len() + known.map_or(0, |s| s.levels) > 32 {
-        return Err("its components are nested more than 32 levels deep".into());
+        return Err(text!("its components are nested more than 32 levels deep"));
     }
     if let Some(size) = known {
         return Ok(size);
@@ -841,7 +843,12 @@ fn measure(
     let object = models
         .get(path)
         .and_then(|m| m.objects.get(&id))
-        .ok_or_else(|| format!("a component refers to object {id}, which does not exist"))?;
+        .ok_or_else(|| {
+            text!(
+                "a component refers to object {id}, which does not exist",
+                id = id
+            )
+        })?;
     let mut size = Size {
         uses: 1,
         vertices: 0,
@@ -895,14 +902,14 @@ fn flatten<'m>(
 }
 
 /// Bakes each piece's transform and the unit into f32 vertices, then welds the whole object.
-fn bake_pieces(pieces: &[Placed], scale: f64) -> Result<Mesh, String> {
+fn bake_pieces(pieces: &[Placed], scale: f64) -> Result<Mesh, Text> {
     let vertices: usize = pieces.iter().map(|(_, m, _)| m.positions.len()).sum();
     let corners: usize = pieces.iter().map(|(_, m, _)| m.indices.len()).sum();
     let mut positions = Vec::with_capacity(vertices);
     let mut indices = Vec::with_capacity(corners);
     for (matrix, mesh, _) in pieces {
         let base = u32::try_from(positions.len() / 3)
-            .map_err(|_| "it has more vertices than tricky3D can handle".to_string())?;
+            .map_err(|_| text!("it has more vertices than tricky3D can handle"))?;
         let identity = *matrix == IDENTITY;
         for p in mesh.positions.as_chunks::<3>().0 {
             let q = if identity {

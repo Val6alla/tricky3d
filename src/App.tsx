@@ -21,6 +21,7 @@ import { startLoosePieces } from "./loose/pieces";
 import { startBadgeChecks } from "./repair/badges";
 import { isDirty, useStore } from "./store";
 import "./App.css";
+import { useLanguage } from "./texts";
 
 function useWindowTitle() {
   const projectName = useStore((s) => s.projectName);
@@ -33,6 +34,8 @@ function useWindowTitle() {
 }
 
 export default function App() {
+  // Everything below draws again in the new language.
+  useLanguage();
   useWindowTitle();
   useKeyboardShortcuts();
   useFileDrop();

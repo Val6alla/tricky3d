@@ -10,6 +10,7 @@ import type { Paint } from "./texture/paint";
 import { carriedLoose, type LooseEntry } from "./loose/carry";
 import type { Measurement } from "./measure/types";
 import type { PartAnalysis } from "./analysis/types";
+import { msg, t } from "./texts";
 
 export type Vec3 = [number, number, number];
 
@@ -211,18 +212,20 @@ export interface PartsPatch {
 }
 
 export const SELECT_TOOL: Tool = {
-  name: "Select",
-  hint: selectHint(IS_MAC),
+  name: msg("Select"),
+  get hint() {
+    return selectHint(IS_MAC);
+  },
 };
 
 export const GIZMO_TOOLS: Record<GizmoMode, Tool> = {
   combined: {
-    name: "Move and rotate",
-    hint: "Drag an arrow to move along an axis, a square to move in its plane, the centre ball to move across the view, or an arc to rotate. Hold Shift to snap to 1 mm or 15°. Double-click a handle to type exact values. Esc returns to Select.",
+    name: msg("Move and rotate"),
+    hint: msg("Drag an arrow to move along an axis, a square to move in its plane, the centre ball to move across the view, or an arc to rotate. Hold Shift to snap to 1 mm or 15°. Double-click a handle to type exact values. Esc returns to Select."),
   },
   scale: {
-    name: "Scale",
-    hint: "Drag a handle to scale the selection. Hold Shift to snap to 5%. Double-click the gizmo to type exact values. Esc returns to the move and rotate gizmo.",
+    name: msg("Scale"),
+    hint: msg("Drag a handle to scale the selection. Hold Shift to snap to 5%. Double-click the gizmo to type exact values. Esc returns to the move and rotate gizmo."),
   },
 };
 
@@ -530,7 +533,7 @@ export const useStore = create<AppState>()((set, get) => {
     if (preview) {
       const previewBefore = preview;
       preview = null;
-      commit("Transform", previewBefore);
+      commit(msg("Transform"), previewBefore);
     }
     return snap();
   }
@@ -573,7 +576,7 @@ export const useStore = create<AppState>()((set, get) => {
     pasteCount: 0,
     lastFolder: null,
 
-    addParts(newParts, label = "Add parts") {
+    addParts(newParts, label = msg("Add parts")) {
       if (newParts.length === 0) return [];
       const before = begin();
       const parts = buildParts(newParts, get().parts.length);
@@ -596,7 +599,7 @@ export const useStore = create<AppState>()((set, get) => {
             matrix: translation(px / 2 + count * (size + 5), py / 2, size / 2),
           },
         ],
-        "Add test cube",
+        msg("Add test cube"),
       );
     },
 
@@ -611,7 +614,7 @@ export const useStore = create<AppState>()((set, get) => {
         parts: s.parts.filter((p) => !removed.has(p.id)),
         selection: s.selection.filter((id) => !removed.has(id)),
       }));
-      commit("Delete", before);
+      commit(msg("Delete"), before);
       return locked;
     },
 
@@ -627,7 +630,7 @@ export const useStore = create<AppState>()((set, get) => {
         m[12] += dx;
         return { name: `${p.name} (copy)`, mesh: p.mesh, matrix: m, color: p.color, locked: p.locked, packing: p.packing, lod: p.lod, colors: p.colors, paint: p.paint, showColours: p.showColours, group: p.group, loose: p.loose, zone: p.zone, source: p.source };
       });
-      return get().addParts(copies, "Duplicate");
+      return get().addParts(copies, msg("Duplicate"));
     },
 
     copySelected() {
@@ -673,7 +676,7 @@ export const useStore = create<AppState>()((set, get) => {
         matrix[12] += shift;
         return { name: p.name, mesh: p.mesh, matrix, color: p.color, locked: p.locked, packing: p.packing, lod: p.lod, colors: p.colors, paint: p.paint, showColours: p.showColours, group: p.group, loose: p.loose, zone: p.zone, source: p.source };
       });
-      const label = clip.length === 1 ? `Paste ${clip[0].name}` : `Paste ${clip.length} parts`;
+      const label = clip.length === 1 ? t("Paste {name}", { name: clip[0].name }) : t("Paste {n} parts", { n: clip.length });
       const ids = get().addParts(copies, label);
       if (ids.length > 0) {
         const entry = get().history.past[get().history.past.length - 1];
@@ -730,19 +733,19 @@ export const useStore = create<AppState>()((set, get) => {
     },
 
     renamePart(id, name) {
-      get().patchParts([id], { name: name.trim() || undefined }, "Rename");
+      get().patchParts([id], { name: name.trim() || undefined }, msg("Rename"));
     },
 
     setPartsVisible(ids, visible) {
-      get().patchParts(ids, { visible }, visible ? "Show" : "Hide");
+      get().patchParts(ids, { visible }, visible ? msg("Show") : msg("Hide"));
     },
 
     setPartsTransparent(ids, transparent) {
-      get().patchParts(ids, { transparent }, transparent ? "Make transparent" : "Make solid");
+      get().patchParts(ids, { transparent }, transparent ? msg("Make transparent") : msg("Make solid"));
     },
 
     setPartLocked(id, locked) {
-      get().patchParts([id], { locked }, locked ? "Lock" : "Unlock");
+      get().patchParts([id], { locked }, locked ? msg("Lock") : msg("Unlock"));
     },
 
     patchParts(ids, patch, label) {

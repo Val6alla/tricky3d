@@ -1,12 +1,13 @@
 // Typed wrapper for the modify_run command (src-tauri/src/jobs/modify.rs). Rust does the geometry and the checks;
 // the window only sends the working copy and its selection, and keeps the answer as a preview until OK.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../rust";
 import { listen } from "@tauri-apps/api/event";
 import { decodeBundle, encodeBundle } from "../io/bundle";
 import type { MeshStats } from "../io/ipc";
 import { primeMeshCaches } from "../meshCache";
 import type { MeshData } from "../store";
 import type { ModifyProgress, ToolSettings } from "./types";
+import { t } from "../texts";
 
 /** The Tauri event a mesh tool reports its progress with. */
 export const MODIFY_PROGRESS = "modify-progress";
@@ -59,7 +60,7 @@ export async function runModify(
 export function modifyReply(input: MeshData, buffer: ArrayBuffer): ModifyReply {
   const { meta, meshes } = decodeBundle<Meta, { stats?: MeshStats }>(buffer);
   const out = meshes[0];
-  if (!out) throw new Error("The mesh tool's result is missing its mesh.");
+  if (!out) throw new Error(t("The mesh tool's result is missing its mesh."));
   const changed = meta.changed === true;
   const mesh = changed ? { positions: out.positions, indices: out.indices } : input;
   if (changed) primeMeshCaches(mesh, { stats: out.info.stats ?? null, edges: out.edges });

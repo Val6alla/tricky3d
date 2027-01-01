@@ -7,6 +7,7 @@ import { useUi } from "../ui";
 import { registerViewport } from "./api";
 import { createViewportEngine } from "./engine";
 import "./viewport.css";
+import { t } from "../texts";
 
 // The Part library's gallery loads when the library first opens.
 const LibraryBrowser = lazy(() => import("../library/LibraryBrowser").then((m) => ({ default: m.LibraryBrowser })));
@@ -21,7 +22,7 @@ function CollisionBadge() {
   return (
     <div className={`viewport-collisions ${clear ? "is-clear" : "is-hit"}`} role="status">
       {clear ? <CircleCheck size={14} aria-hidden="true" /> : <CircleX size={14} aria-hidden="true" />}
-      {running !== null && !result ? "Checking for collisions…" : collisionStatus(result?.pairs ?? [])}
+      {running !== null && !result ? t("Checking for collisions…") : collisionStatus(result?.pairs ?? [])}
     </div>
   );
 }
@@ -55,7 +56,7 @@ export function Viewport() {
       <CollisionBadge />
       {dropActive && (
         <div className="viewport-drop" aria-hidden="true">
-          Drop mesh files to import
+          {t("Drop mesh files to import")}
         </div>
       )}
     </div>

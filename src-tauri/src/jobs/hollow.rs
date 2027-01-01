@@ -3,6 +3,8 @@
 //! under the preview's key, so the holes and Apply work on exactly what the window shows without
 //! sending it back.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -42,10 +44,10 @@ pub struct Preview {
 pub struct HollowCache(Mutex<Option<Arc<Preview>>>);
 
 impl HollowCache {
-    fn get(&self, key: u64) -> Result<Arc<Preview>, String> {
+    fn get(&self, key: u64) -> Result<Arc<Preview>, Text> {
         let kept = self.0.lock().unwrap_or_else(|p| p.into_inner()).clone();
         kept.filter(|p| p.key == key).ok_or_else(|| {
-            "The cavity changed meanwhile: wait for the preview to finish, then try again.".into()
+            text!("The cavity changed meanwhile: wait for the preview to finish, then try again.")
         })
     }
 
@@ -69,9 +71,14 @@ pub fn hollow_preview(
     jobs: &RepairJobs,
     cache: &HollowCache,
     emit: &mut dyn FnMut(&HollowProgress),
-) -> Result<Vec<u8>, String> {
-    const ACTION: &str = "Could not hollow the part";
-    let damaged = || format!("{ACTION}: the request from the window is damaged.");
+) -> Result<Vec<u8>, Text> {
+    const ACTION: &str = msg!("Could not hollow the part");
+    let damaged = || {
+        text!(
+            "{failed}: the request from the window is damaged.",
+            failed = Text::from(ACTION)
+        )
+    };
     let job = bundle
         .meta
         .get("job")
@@ -96,7 +103,7 @@ pub fn hollow_preview(
     let events = RefCell::new(Events::new(job, emit));
     let mut control = Control::new(cancel, |f| events.borrow_mut().progress(f))
         .with_stages(|name| events.borrow_mut().stage(name));
-    control.stage("Checking the part");
+    control.stage(msg!("Checking the part"));
     let s = status::analyze(&part, &mut control.sub(0.0, 0.05))
         .map_err(run_error)?
         .status;
@@ -110,7 +117,7 @@ pub fn hollow_preview(
         return Ok(bundle::encode(&meta, &[]));
     }
     let made = hollow::cavity(&part, &settings, &mut control.sub(0.05, 0.95)).map_err(run_error)?;
-    control.stage("Measuring");
+    control.stage(msg!("Measuring"));
     let scene = Scene::new(&part, made.mesh.as_ref(), settings);
     control.check().map_err(run_error)?;
     drop(control);
@@ -165,9 +172,8 @@ pub struct AutoHoles {
 /// `hollow_holes`: meta {key, holes: Hole[], auto: AutoHoles or null}. Answers meta {holes (with the
 /// ones Auto holes placed after them), checks: HoleCheck[]} and one mesh per hole, its solid for the
 /// view (a refused hole's as deep as twice the wall).
-pub fn hollow_holes(bundle: Bundle, cache: &HollowCache) -> Result<Vec<u8>, String> {
-    let damaged =
-        || "Could not place the holes: the request from the window is damaged.".to_string();
+pub fn hollow_holes(bundle: Bundle, cache: &HollowCache) -> Result<Vec<u8>, Text> {
+    let damaged = || text!("Could not place the holes: the request from the window is damaged.");
     let key = bundle
         .meta
         .get("key")
@@ -226,9 +232,8 @@ pub fn hollow_apply(
     jobs: &RepairJobs,
     cache: &HollowCache,
     emit: &mut dyn FnMut(&HollowProgress),
-) -> Result<Vec<u8>, String> {
-    let damaged =
-        || "Could not hollow the part: the request from the window is damaged.".to_string();
+) -> Result<Vec<u8>, Text> {
+    let damaged = || text!("Could not hollow the part: the request from the window is damaged.");
     let job = bundle
         .meta
         .get("job")
@@ -245,15 +250,14 @@ pub fn hollow_apply(
         Some(v) => Some(
             v.as_f64()
                 .filter(|c| c.is_finite() && (0.0..=2.0).contains(c))
-                .ok_or_else(|| "Enter a plug clearance from 0 to 2 mm.".to_string())?,
+                .ok_or_else(|| text!("Enter a plug clearance from 0 to 2 mm."))?,
         ),
     };
     let preview = cache.get(key)?;
     let Some(cavity) = &preview.cavity else {
-        return Err(
+        return Err(text!(
             "No cavity fits in this part: every wall is thinner than twice the wall thickness."
-                .into(),
-        );
+        ));
     };
     let running = jobs.start(job);
     let full_speed = crate::power::FullSpeed::start();

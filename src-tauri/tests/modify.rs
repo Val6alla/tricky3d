@@ -29,7 +29,7 @@ fn request(job: u64, tool: Value, mesh: &Mesh, selection: &[u32]) -> Bundle {
     .unwrap()
 }
 
-fn run(bundle: Bundle, jobs: &RepairJobs) -> Result<Bundle, String> {
+fn run(bundle: Bundle, jobs: &RepairJobs) -> Result<Bundle, tricky3d_lib::texts::Text> {
     jobs::modify_run(bundle, jobs, &mut |_| {}).map(|bytes| decode(&bytes).unwrap())
 }
 
@@ -61,12 +61,7 @@ fn a_reduction_answers_its_counts_mesh_and_origin() {
         panic!("no origin");
     };
     assert_eq!(origin.len(), after);
-    assert!(
-        reply.meta["message"]
-            .as_str()
-            .unwrap()
-            .starts_with("Reduced")
-    );
+    assert!(common::english(&reply.meta["message"]).starts_with("Reduced"));
     assert!(jobs.is_idle());
 }
 

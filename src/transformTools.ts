@@ -5,6 +5,7 @@ import { applyDelta, det3, multiply, rotationAbout, translationMatrix, type Axis
 import { centreOf, partBounds, unionBounds, type Bounds } from "./mesh";
 import { useStore, type AppState, type Part, type TransformMode, type Vec3 } from "./store";
 import { toast, useUi } from "./ui";
+import { listOf, msg, t, tn } from "./texts";
 
 // Pure maths ---------------------------------------------------------------------------------
 
@@ -66,14 +67,12 @@ export function transformTargets(s: Pick<AppState, "parts" | "selection">): Targ
   return out;
 }
 
-const count = (n: number, noun: string) => (n === 1 ? `1 ${noun}` : `${n} ${noun}s`);
-
 /** "1 hidden part and 2 locked parts"; empty when nothing is left out. */
 export function leftOutParts({ hidden, locked }: Pick<Targets, "hidden" | "locked">): string {
   const bits: string[] = [];
-  if (hidden) bits.push(count(hidden, "hidden part"));
-  if (locked) bits.push(count(locked, "locked part"));
-  return bits.join(" and ");
+  if (hidden) bits.push(tn("{n} hidden part", "{n} hidden parts", hidden));
+  if (locked) bits.push(tn("{n} locked part", "{n} locked parts", locked));
+  return listOf(bits);
 }
 
 /** Combined world box of the parts; null when none has geometry. */
@@ -157,26 +156,26 @@ export function checkScale({ bySize, keep, percent, size, driver, current }: Sca
     // With the lock on all three percent fields mirror the driver.
     const p = AXIS_IDS.map((i) => percent[keep ? driver : i]);
     const missing = AXIS_IDS.filter((i) => !Number.isFinite(p[i]));
-    if (missing.length) return fail(keep ? "Enter a number for the scale." : "Enter a number for X, Y and Z.", missing);
+    if (missing.length) return fail(keep ? t("Enter a number for the scale.") : t("Enter a number for X, Y and Z."), missing);
     const out = AXIS_IDS.filter((i) => p[i] < MIN_PERCENT || p[i] > MAX_PERCENT);
-    if (out.length) return fail(`Enter a scale from ${MIN_PERCENT} to ${MAX_PERCENT} %.`, out);
+    if (out.length) return fail(t("Enter a scale from {min} to {max} %.", { min: MIN_PERCENT, max: MAX_PERCENT }), out);
     factors = p.map((v) => v / 100) as Vec3;
   } else {
     // A flat axis cannot be sized; with the lock on only the driver is typed and the others follow it.
     const used = keep ? [driver] : AXIS_IDS.filter((i) => current[i] > 0);
     const missing = used.filter((i) => !Number.isFinite(size[i]));
-    if (missing.length) return fail("Enter a size for each axis.", missing);
+    if (missing.length) return fail(t("Enter a size for each axis."), missing);
     const out = used.filter((i) => !(size[i] > 0 && size[i] <= MAX_MM));
-    if (out.length) return fail(`Enter a size greater than 0 and up to ${MAX_MM} mm.`, out);
+    if (out.length) return fail(t("Enter a size greater than 0 and up to {max} mm.", { max: MAX_MM }), out);
     factors = sizeFactors(current, [size[0], size[1], size[2]], keep, driver);
-    if (!factors) return fail("The selection has no size to scale.", []);
+    if (!factors) return fail(t("The selection has no size to scale."), []);
   }
   const f = factors;
   // The small allowance lets a typed 100000 mm through despite rounding in size × (target / size).
   const big = AXIS_IDS.filter((i) => current[i] * f[i] > MAX_MM + NOISE_MM);
-  if (big.length) return fail(`The new size can be at most ${MAX_MM} mm.`, big, f);
+  if (big.length) return fail(t("The new size can be at most {max} mm.", { max: MAX_MM }), big, f);
   const extreme = AXIS_IDS.filter((i) => f[i] < MIN_PERCENT / 100 || f[i] > MAX_PERCENT / 100);
-  if (extreme.length) return fail(`The new size must be ${MIN_PERCENT} % to ${MAX_PERCENT} % of the current size.`, extreme, f);
+  if (extreme.length) return fail(t("The new size must be {min} % to {max} % of the current size.", { min: MIN_PERCENT, max: MAX_PERCENT }), extreme, f);
   return { factors: f, error: null, bad: [] };
 }
 
@@ -215,27 +214,27 @@ function usable(matrices: Map<string, number[]>): boolean {
 // Commands -----------------------------------------------------------------------------------
 
 const WORDS: Record<TransformMode, { verb: string; past: string }> = {
-  translate: { verb: "move", past: "moved" },
-  rotate: { verb: "rotate", past: "rotated" },
-  scale: { verb: "scale", past: "scaled" },
+  translate: { verb: msg("move", "to do"), past: msg("moved", "done") },
+  rotate: { verb: msg("rotate", "to do"), past: msg("rotated", "done") },
+  scale: { verb: msg("scale", "to do"), past: msg("scaled", "done") },
 };
 
 /** The selection's shown, unlocked parts, or null after telling the user why there is nothing to change. */
 function targetsOrExplain(verb: string, past: string): Targets | null {
   const s = useStore.getState();
-  const t = transformTargets(s);
-  if (t.parts.length) return t;
-  if (t.locked === 0 && t.hidden === 0) toast(`Select the parts to ${verb} first.`);
-  else if (t.hidden === 0) toast(`Locked parts cannot be ${past}. Unlock them first.`, "warn");
-  else if (t.locked === 0) toast(`Hidden parts cannot be ${past}. Show them first.`, "warn");
-  else toast(`Hidden or locked parts cannot be ${past}.`, "warn");
+  const item = transformTargets(s);
+  if (item.parts.length) return item;
+  if (item.locked === 0 && item.hidden === 0) toast(t("Select the parts to {verb} first.", { verb: t(verb, {}, "to do") }));
+  else if (item.hidden === 0) toast(t("Locked parts cannot be {past}. Unlock them first.", { past: t(past, {}, "done") }), "warn");
+  else if (item.locked === 0) toast(t("Hidden parts cannot be {past}. Show them first.", { past: t(past, {}, "done") }), "warn");
+  else toast(t("Hidden or locked parts cannot be {past}.", { past: t(past, {}, "done") }), "warn");
   return null;
 }
 
 /** Warns about selected parts a command left alone. */
-function reportLeftOut(t: Targets, past: string) {
-  const n = t.hidden + t.locked;
-  if (n) toast(`${leftOutParts(t)} ${n === 1 ? "was" : "were"} not ${past}.`, "warn");
+function reportLeftOut(left: Targets, past: string) {
+  const n = left.hidden + left.locked;
+  if (n) toast(tn("{parts} was not {past}.", "{parts} were not {past}.", n, { parts: leftOutParts(left), past: t(past, {}, "done") }), "warn");
 }
 
 /** Opens the numeric Move / Rotate / Scale dialog for the selection, or says why it cannot. */
@@ -281,7 +280,7 @@ export function transformParts(ids: readonly string[], delta: readonly number[],
  * changes and Scale stays on, so the dialog can say why and the user can try another value.
  */
 export function applyScale(ids: readonly string[], delta: readonly number[]): boolean {
-  if (!transformParts(ids, delta, "Scale")) return false;
+  if (!transformParts(ids, delta, msg("Scale"))) return false;
   finishScale();
   return true;
 }
@@ -289,14 +288,14 @@ export function applyScale(ids: readonly string[], delta: readonly number[]): bo
 /** The arrow and Page keys: moves the selection by `by` mm. Silent when it holds no part that can move. */
 export function nudgeSelection(by: Vec3): void {
   const { parts } = transformTargets(useStore.getState());
-  if (parts.length) transformParts(parts.map((p) => p.id), translationMatrix(by), "Move");
+  if (parts.length) transformParts(parts.map((p) => p.id), translationMatrix(by), msg("Move"));
 }
 
 /** X, Y and Z: turns the selection about its own centre. Silent when it holds no part that can turn. */
 export function rotateSelection(axis: Axis, degrees: number): void {
   const { parts } = transformTargets(useStore.getState());
   const box = groupBox(parts);
-  if (box) transformParts(parts.map((p) => p.id), rotateDelta(axis, degrees, centreOf(box)), "Rotate");
+  if (box) transformParts(parts.map((p) => p.id), rotateDelta(axis, degrees, centreOf(box)), msg("Rotate"));
 }
 
 /** Sets matrices as one undo step; tells the user when nothing moved, since no step is recorded then. */
@@ -308,17 +307,17 @@ function arrange(matrices: Map<string, number[]>, label: string, unchanged: stri
 
 /** Arrange › Place on platform: rest each selected part on Z = 0. */
 export function placeOnPlatform(): void {
-  const t = targetsOrExplain("place on the platform", "moved");
-  if (!t) return;
-  arrange(placeOnPlatformMatrices(t.parts), "Place on platform", "The selection already rests on the platform.");
-  reportLeftOut(t, "moved");
+  const item = targetsOrExplain(msg("place on the platform", "to do"), msg("moved", "done"));
+  if (!item) return;
+  arrange(placeOnPlatformMatrices(item.parts), t("Place on platform"), t("The selection already rests on the platform."));
+  reportLeftOut(item, "moved");
 }
 
 /** Arrange › Centre on platform: move the selection to the platform's centre in X and Y. */
 export function centreOnPlatform(): void {
-  const t = targetsOrExplain("centre on the platform", "moved");
-  if (!t) return;
+  const item = targetsOrExplain(msg("centre on the platform", "to do"), msg("moved", "done"));
+  if (!item) return;
   const platform = useStore.getState().platform;
-  arrange(centreOnPlatformMatrices(t.parts, platform), "Centre on platform", "The selection is already centred on the platform.");
-  reportLeftOut(t, "moved");
+  arrange(centreOnPlatformMatrices(item.parts, platform), t("Centre on platform"), t("The selection is already centred on the platform."));
+  reportLeftOut(item, "moved");
 }

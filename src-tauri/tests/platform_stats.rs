@@ -38,7 +38,7 @@ fn request(
     encode(&meta, &out)
 }
 
-fn run(bytes: Vec<u8>, jobs: &RepairJobs) -> Result<jobs::StatsReply, String> {
+fn run(bytes: Vec<u8>, jobs: &RepairJobs) -> Result<jobs::StatsReply, tricky3d_lib::texts::Text> {
     let mut fractions = Vec::new();
     let reply = jobs::platform_stats(decode(&bytes).unwrap(), jobs, &mut |p| {
         fractions.push(p.fraction)

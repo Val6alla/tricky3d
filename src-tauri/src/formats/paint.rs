@@ -1,6 +1,8 @@
 //! Colours and pictures on a part: what the readers find and the writers put back. Pictures stay the bytes of their
 //! file; the window draws them.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::path::{Component, Path, PathBuf};
 
 /// `Paint::picture` of a triangle without one.
@@ -112,11 +114,13 @@ pub fn beside(folder: &Path, name: &str) -> Option<PathBuf> {
 pub fn load(
     found: Vec<Found>,
     folder: Option<&Path>,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Text>,
 ) -> Vec<Option<Picture>> {
-    let mut missing = |name: &str, why: &str| {
-        warnings.push(format!(
-            "The picture \"{name}\" {why}, so the part came in without it."
+    let mut missing = |name: &str, why: &'static str| {
+        warnings.push(text!(
+            "The picture \"{name}\" {why}, so the part came in without it.",
+            name = name,
+            why = Text::from(why)
         ));
         None
     };
@@ -127,11 +131,11 @@ pub fn load(
                 Found::Held(p) => p,
                 Found::Named(name) => {
                     let Some(path) = folder.and_then(|f| beside(f, &name)) else {
-                        return missing(&name, "is not beside the file");
+                        return missing(&name, msg!("is not beside the file"));
                     };
                     let small = std::fs::metadata(&path).is_ok_and(|m| m.len() <= MOST_BYTES);
                     let Some(bytes) = small.then(|| std::fs::read(&path).ok()).flatten() else {
-                        return missing(&name, "cannot be read");
+                        return missing(&name, msg!("cannot be read"));
                     };
                     Picture {
                         name: super::display_name(&path),
@@ -142,7 +146,7 @@ pub fn load(
             if kind(&picture.bytes).is_none() {
                 return missing(
                     &picture.name,
-                    "is damaged or of a kind tricky3D does not read",
+                    msg!("is damaged or of a kind tricky3D does not read"),
                 );
             }
             Some(picture)

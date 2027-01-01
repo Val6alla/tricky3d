@@ -2,6 +2,8 @@
 //! smallest version that holds the text, Reed–Solomon error correction over GF(256), the blocks
 //! interleaved, and the mask with the lowest penalty. Written from the standard's description; the
 //! tests read each code back with a reader of their own.
+use crate::text;
+use crate::texts::Text;
 
 /// Error correction level: how much of the code may be damaged and still read (about 7, 15, 25
 /// and 30 per cent).
@@ -412,17 +414,13 @@ fn add_ecc_and_interleave(data: &[u8], version: usize, ecl: Ecc) -> Vec<u8> {
 
 /// The QR code of `text` (as UTF-8 bytes) at error correction level `ecl`, the smallest version
 /// that holds it. Fails with a sentence when the text is too long for any version.
-pub fn encode(text: &str, ecl: Ecc) -> Result<QrCode, String> {
+pub fn encode(text: &str, ecl: Ecc) -> Result<QrCode, Text> {
     let data = text.as_bytes();
     let count_bits = |ver: usize| if ver <= 9 { 8 } else { 16 };
     let version = (1..=40)
         .find(|&v| 4 + count_bits(v) + 8 * data.len() <= data_codewords(v, ecl) * 8)
         .ok_or_else(|| {
-            format!(
-                "The text is too long for a QR code at this error correction level ({} bytes; at most {}).",
-                data.len(),
-                data_codewords(40, ecl) - 3
-            )
+            text!("The text is too long for a QR code at this error correction level ({n} bytes; at most {max}).", n = data.len(), max = data_codewords(40, ecl) - 3)
         })?;
     // Mode, count, data, terminator, padding to whole bytes, then the pad bytes.
     let capacity = data_codewords(version, ecl) * 8;

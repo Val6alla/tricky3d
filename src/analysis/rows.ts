@@ -3,6 +3,7 @@
 import { formatCount, formatFixed2, formatFixed3 } from "../info";
 import type { Vec3 } from "../store";
 import { KIND_LABELS, type PartAnalysis, type SkinTotals, type Spread } from "./types";
+import { inEnglish, msg, t } from "../texts";
 
 /** One table of results: a header row, then rows whose first cell names the quantity. */
 export interface ResultTable {
@@ -11,7 +12,7 @@ export interface ResultTable {
 }
 
 const AXES = ["X", "Y", "Z"];
-const yesNo = (v: boolean) => (v ? "Yes" : "No");
+const yesNo = (v: boolean) => (v ? msg("Yes") : msg("No"));
 const mm = (v: number) => formatFixed2(v);
 const cm3 = (mm3: number) => formatFixed3(mm3 / 1000);
 const cm2 = (mm2: number) => formatFixed3(mm2 / 100);
@@ -20,12 +21,12 @@ const vec = (label: string, v: Vec3, f: (n: number) => string = mm) => [label, .
 
 /** What a cell says when its value could not be measured, and why. */
 export const NOT_MEASURABLE = {
-  open: "not measurable, surface is open",
-  empty: "not measurable, no triangles",
-  noEdges: "not measurable, no edges",
-  skinOff: "not analysed, turned off in the settings",
-  noWall: "not measurable, no surface behind any triangle",
-  stopped: "not measured, the search stopped early",
+  open: msg("not measurable, surface is open"),
+  empty: msg("not measurable, no triangles"),
+  noEdges: msg("not measurable, no edges"),
+  skinOff: msg("not analysed, turned off in the settings"),
+  noWall: msg("not measurable, no surface behind any triangle"),
+  stopped: msg("not measured, the search stopped early"),
 } as const;
 
 function spreadRow(label: string, s: Spread, f: (n: number) => string, missing: string | null): string[] {
@@ -44,32 +45,32 @@ export function resultTables(a: PartAnalysis): ResultTable[] {
       const r = a.result;
       const edgeless = r.triangles === 0 ? NOT_MEASURABLE.empty : r.edges === 0 ? NOT_MEASURABLE.noEdges : null;
       return [
-        { columns: ["Position (mm)", ...AXES], rows: [vec("Minimum", r.min), vec("Maximum", r.max), vec("Size", r.size)] },
+        { columns: [msg("Position (mm)"), ...AXES], rows: [vec(msg("Minimum"), r.min), vec(msg("Maximum"), r.max), vec(msg("Size"), r.size)] },
         {
-          columns: ["Quantity", "Value"],
+          columns: [msg("Quantity"), msg("Value")],
           rows: [
-            ["Volume (cm³)", r.volumeValid ? cm3(r.volume) : NOT_MEASURABLE.open],
-            ["Area (cm²)", cm2(r.area)],
-            ["Points", formatCount(r.points)],
-            ["Triangles", formatCount(r.triangles)],
-            ["Edges", formatCount(r.edges)],
-            ["Shells", formatCount(r.shells)],
-            ["Holes", formatCount(r.holes)],
-            ["Boundary edges", formatCount(r.boundaryEdges)],
-            ["Boundary length (mm)", mm(r.boundaryLength)],
-            ["Flipped triangles", formatCount(r.flippedTriangles)],
-            ["Bad edges", formatCount(r.badEdges)],
-            ["Surface is closed", yesNo(r.closed)],
-            ["Surface is orientable", yesNo(r.orientable)],
+            [msg("Volume (cm³)"), r.volumeValid ? cm3(r.volume) : NOT_MEASURABLE.open],
+            [msg("Area (cm²)"), cm2(r.area)],
+            [msg("Points"), formatCount(r.points)],
+            [msg("Triangles"), formatCount(r.triangles)],
+            [msg("Edges"), formatCount(r.edges)],
+            [msg("Shells"), formatCount(r.shells)],
+            [msg("Holes"), formatCount(r.holes)],
+            [msg("Boundary edges"), formatCount(r.boundaryEdges)],
+            [msg("Boundary length (mm)"), mm(r.boundaryLength)],
+            [msg("Flipped triangles"), formatCount(r.flippedTriangles)],
+            [msg("Bad edges"), formatCount(r.badEdges)],
+            [msg("Surface is closed"), yesNo(r.closed)],
+            [msg("Surface is orientable"), yesNo(r.orientable)],
           ],
         },
         {
-          columns: ["Mesh", "Min", "Max", "Avg", "Dev"],
+          columns: [msg("Mesh"), msg("Min"), msg("Max"), msg("Avg"), msg("Dev")],
           rows: [
-            spreadRow("Edges per point", r.edgesPerPoint, formatFixed2, edgeless),
-            spreadRow("Triangles per edge", r.trianglesPerEdge, formatFixed2, edgeless),
-            spreadRow("Triangle quality", r.triangleQuality, formatFixed2, r.triangles === 0 ? NOT_MEASURABLE.empty : null),
-            spreadRow("Edge length (mm)", r.edgeLength, mm, edgeless),
+            spreadRow(msg("Edges per point"), r.edgesPerPoint, formatFixed2, edgeless),
+            spreadRow(msg("Triangles per edge"), r.trianglesPerEdge, formatFixed2, edgeless),
+            spreadRow(msg("Triangle quality"), r.triangleQuality, formatFixed2, r.triangles === 0 ? NOT_MEASURABLE.empty : null),
+            spreadRow(msg("Edge length (mm)"), r.edgeLength, mm, edgeless),
           ],
         },
       ];
@@ -82,22 +83,22 @@ export function resultTables(a: PartAnalysis): ResultTable[] {
         {
           columns: ["", ...AXES],
           rows: [
-            vec("Centre of gravity (mm)", r.centre),
-            vec("From the box's minimum (mm)", from),
-            vec("Share of the box (%)", share),
-            vec("Box size (mm)", r.size),
+            vec(msg("Centre of gravity (mm)"), r.centre),
+            vec(msg("From the box's minimum (mm)"), from),
+            vec(msg("Share of the box (%)"), share),
+            vec(msg("Box size (mm)"), r.size),
           ],
         },
-        { columns: ["Quantity", "Value"], rows: [["Volume (cm³)", cm3(r.volume)]] },
+        { columns: [msg("Quantity"), msg("Value")], rows: [[msg("Volume (cm³)"), cm3(r.volume)]] },
       ];
     }
     case "shadow":
       return [
         {
-          columns: ["Quantity", "Value"],
+          columns: [msg("Quantity"), msg("Value")],
           rows: [
-            ["Shadow area (cm²)", cm2(a.result.area)],
-            ["Shadow area (mm²)", mm(a.result.area)],
+            [msg("Shadow area (cm²)"), cm2(a.result.area)],
+            [msg("Shadow area (mm²)"), mm(a.result.area)],
           ],
         },
       ];
@@ -105,12 +106,12 @@ export function resultTables(a: PartAnalysis): ResultTable[] {
       const r = a.result;
       return [
         {
-          columns: ["Quantity", "Value"],
+          columns: [msg("Quantity"), msg("Value")],
           rows: [
-            ["Threshold angle (°)", degrees(r.angle)],
-            ["Support volume (cm³)", cm3(r.volume)],
-            ["Area needing support (cm²)", cm2(r.area)],
-            ["Triangles needing support", formatCount(r.triangles)],
+            [msg("Threshold angle (°)"), degrees(r.angle)],
+            [msg("Support volume (cm³)"), cm3(r.volume)],
+            [msg("Area needing support (cm²)"), cm2(r.area)],
+            [msg("Triangles needing support"), formatCount(r.triangles)],
           ],
         },
       ];
@@ -120,11 +121,11 @@ export function resultTables(a: PartAnalysis): ResultTable[] {
       const down = skinCells(a.result.down);
       return [
         {
-          columns: ["", "Upskins", "Downskins"],
+          columns: ["", msg("Upskins"), msg("Downskins")],
           rows: [
-            ["Threshold angle (°)", up[0], down[0]],
-            ["Area (cm²)", up[1], down[1]],
-            ["Components", up[2], down[2]],
+            [msg("Threshold angle (°)"), up[0], down[0]],
+            [msg("Area (cm²)"), up[1], down[1]],
+            [msg("Components"), up[2], down[2]],
           ],
         },
       ];
@@ -134,32 +135,32 @@ export function resultTables(a: PartAnalysis): ResultTable[] {
       const share = `${r.complete ? "" : "at least "}${formatFixed2(r.thinPercent)}`;
       const tables: ResultTable[] = [
         {
-          columns: ["Quantity", "Value"],
+          columns: [msg("Quantity"), msg("Value")],
           rows: [
-            ["Test", r.passed ? "Passed" : r.decided === false ? "Not decided" : "Failed"],
-            ["Wall thickness threshold (mm)", mm(r.threshold)],
-            ["Acceptance: thinner surface allowed (%)", formatFixed2(r.acceptance)],
-            ["Surface thinner than the threshold (%)", share],
-            ["Thinner area (cm²)", cm2(r.thinArea)],
-            ["Thinnest wall found (mm)", r.minThickness === null ? (r.complete ? NOT_MEASURABLE.noWall : NOT_MEASURABLE.stopped) : formatFixed3(r.minThickness)],
-            ...(r.unmeasured > 0 ? [["Triangles with nothing behind them", formatCount(r.unmeasured)]] : []),
+            [msg("Test"), r.passed ? msg("Passed") : r.decided === false ? msg("Not decided") : msg("Failed")],
+            [msg("Wall thickness threshold (mm)"), mm(r.threshold)],
+            [msg("Acceptance: thinner surface allowed (%)"), formatFixed2(r.acceptance)],
+            [msg("Surface thinner than the threshold (%)"), share],
+            [msg("Thinner area (cm²)"), cm2(r.thinArea)],
+            [msg("Thinnest wall found (mm)"), r.minThickness === null ? (r.complete ? NOT_MEASURABLE.noWall : NOT_MEASURABLE.stopped) : formatFixed3(r.minThickness)],
+            ...(r.unmeasured > 0 ? [[msg("Triangles with nothing behind them"), formatCount(r.unmeasured)]] : []),
           ],
         },
       ];
-      if (r.minFrom) tables.push({ columns: ["Thinnest wall at (mm)", ...AXES], rows: [vec("Surface point", r.minFrom)] });
+      if (r.minFrom) tables.push({ columns: [msg("Thinnest wall at (mm)"), ...AXES], rows: [vec(msg("Surface point"), r.minFrom)] });
       return tables;
     }
     case "removability": {
       const r = a.result;
       return [
         {
-          columns: ["Quantity", "Value"],
+          columns: [msg("Quantity"), msg("Value")],
           rows: [
-            ["Minimum distance between items (mm)", mm(r.minDistance ?? 0)],
-            ["Lifts out straight up", r.removable ? "Yes" : "No"],
-            ["Bodies", formatCount(r.bodies)],
-            ["Trapped bodies", formatCount(r.trappedBodies)],
-            ["Trapped surface (cm²)", cm2(r.trappedArea)],
+            [msg("Minimum distance between items (mm)"), mm(r.minDistance ?? 0)],
+            [msg("Lifts out straight up"), r.removable ? msg("Yes") : msg("No")],
+            [msg("Bodies"), formatCount(r.bodies)],
+            [msg("Trapped bodies"), formatCount(r.trappedBodies)],
+            [msg("Trapped surface (cm²)"), cm2(r.trappedArea)],
           ],
         },
       ];
@@ -167,38 +168,38 @@ export function resultTables(a: PartAnalysis): ResultTable[] {
     case "compare": {
       const r = a.result;
       const sides = [
-        ...(r.forward ? [{ label: "Reference → comparison", s: r.forward }] : []),
-        ...(r.backward ? [{ label: "Comparison → reference", s: r.backward }] : []),
+        ...(r.forward ? [{ label: msg("Reference → comparison"), s: r.forward }] : []),
+        ...(r.backward ? [{ label: msg("Comparison → reference"), s: r.backward }] : []),
       ];
       const row = (label: string, f: (s: NonNullable<typeof r.forward>) => string) => [label, ...sides.map((x) => f(x.s))];
       const tables: ResultTable[] = [
         {
-          columns: ["Distances (mm)", ...sides.map((x) => x.label)],
+          columns: [msg("Distances (mm)"), ...sides.map((x) => x.label)],
           rows: [
-            row("Largest above", (s) => formatFixed3(s.maxPositive)),
-            row("Largest below", (s) => formatFixed3(s.maxNegative)),
-            row("Average (signed)", (s) => formatFixed3(s.averageSigned)),
-            row("Largest (unsigned)", (s) => formatFixed3(s.maxUnsigned)),
-            row("Average (unsigned)", (s) => formatFixed3(s.averageUnsigned)),
-            row("Points compared", (s) => formatCount(s.points)),
+            row(msg("Largest above"), (s) => formatFixed3(s.maxPositive)),
+            row(msg("Largest below"), (s) => formatFixed3(s.maxNegative)),
+            row(msg("Average (signed)"), (s) => formatFixed3(s.averageSigned)),
+            row(msg("Largest (unsigned)"), (s) => formatFixed3(s.maxUnsigned)),
+            row(msg("Average (unsigned)"), (s) => formatFixed3(s.averageUnsigned)),
+            row(msg("Points compared"), (s) => formatCount(s.points)),
           ],
         },
       ];
       if (r.fit) {
         tables.push({
-          columns: ["Alignment", "Value"],
+          columns: [msg("Alignment"), msg("Value")],
           rows: [
-            ["Comparison turned by (°)", formatFixed2(r.fit.angle)],
-            ["Remaining fit error (mm)", formatFixed3(r.fit.rms)],
+            [msg("Comparison turned by (°)"), formatFixed2(r.fit.angle)],
+            [msg("Remaining fit error (mm)"), formatFixed3(r.fit.rms)],
           ],
         });
-        tables.push({ columns: ["Then moved by (mm)", ...AXES], rows: [vec("Offset", r.fit.translation)] });
+        tables.push({ columns: [msg("Then moved by (mm)"), ...AXES], rows: [vec(msg("Offset"), r.fit.translation)] });
       }
       const probes = a.probes ?? [];
       if (probes.length > 0) {
         tables.push({
-          columns: ["Measure points", "X", "Y", "Z", "Distance (mm)"],
-          rows: probes.map((p, i) => [`Point ${i + 1}`, ...p.point.map(mm), formatFixed3(p.value)]),
+          columns: [msg("Measure points"), "X", "Y", "Z", msg("Distance (mm)")],
+          rows: probes.map((p, i) => [t("Point {number}", { number: i + 1 }), ...p.point.map(mm), formatFixed3(p.value)]),
         });
       }
       return tables;
@@ -209,9 +210,9 @@ export function resultTables(a: PartAnalysis): ResultTable[] {
 /** Every cell Copy and Export to CSV write: the part and the analysis, then each table after an empty row. */
 export function resultCells(a: PartAnalysis, partName: string): string[][] {
   const cells: string[][] = [
-    ["Part", partName],
-    ["Analysis", KIND_LABELS[a.kind]],
+    [msg("Part"), partName],
+    [msg("Analysis"), KIND_LABELS[a.kind]],
   ];
-  for (const table of resultTables(a)) cells.push([], table.columns, ...table.rows);
+  for (const table of inEnglish(() => resultTables(a))) cells.push([], table.columns, ...table.rows);
   return cells;
 }

@@ -4,6 +4,8 @@
 //! root, whichever is further out) to the tip; below the base circle a radial line runs down to
 //! the root. The tooth is m·π/2 thick on the pitch circle, less the backlash.
 
+use crate::text;
+use crate::texts::Text;
 use std::f64::consts::{PI, TAU};
 
 use super::Polygon;
@@ -38,33 +40,32 @@ impl Gear {
     }
 
     /// The outline anticlockwise, tooth after tooth, the first tooth centred on +X.
-    pub(crate) fn outline(&self) -> Result<Vec<P2>, String> {
+    pub(crate) fn outline(&self) -> Result<Vec<P2>, Text> {
         let r = self.pitch_radius();
         let alpha = self.pressure_deg.to_radians();
         let rb = r * alpha.cos();
         let (ra, rf) = (self.tip_radius(), self.root_radius());
         if rf <= 0.0 {
-            return Err("A gear needs at least 3 teeth.".into());
+            return Err(text!("A gear needs at least 3 teeth."));
         }
         // Half the tooth's angle on the pitch circle.
         let half = (PI * self.module / 2.0 - self.backlash) / (2.0 * r);
         if half <= 0.0 {
-            return Err("The backlash leaves no tooth.".into());
+            return Err(text!("The backlash leaves no tooth."));
         }
         // A flank point's angle from the tooth's middle at radius ρ ≥ rb.
         let angle_at = |rho: f64| half + involute(alpha) - involute((rb / rho).min(1.0).acos());
         let start = rb.max(rf);
         let tip_half = angle_at(ra);
         if tip_half <= 0.0 {
-            return Err(
+            return Err(text!(
                 "The teeth would come to a point before the tip circle; use fewer teeth or a larger pressure angle."
-                    .into(),
-            );
+            ));
         }
         let base_half = angle_at(start);
         let pitch_angle = TAU / self.teeth as f64;
         if 2.0 * base_half >= pitch_angle {
-            return Err("The teeth would run into each other at the root.".into());
+            return Err(text!("The teeth would run into each other at the root."));
         }
         let n = self.flank_points.max(3);
         let mut out = Vec::new();
@@ -118,16 +119,16 @@ pub(crate) fn gear_mesh(
     thickness: f64,
     bore: f64,
     holes: usize,
-) -> Result<Mesh, String> {
+) -> Result<Mesh, Text> {
     let outline = gear.outline()?;
     let rf = gear.root_radius();
     let mut hole_loops: Vec<Vec<P2>> = Vec::new();
     let segments = 64;
     if bore > 0.0 {
         if bore / 2.0 >= rf - gear.module.max(1.0) {
-            return Err(format!(
-                "The bore must be smaller than {:.2} mm across for this gear.",
-                2.0 * (rf - gear.module.max(1.0))
+            return Err(text!(
+                "The bore must be smaller than {size} mm across for this gear.",
+                size = format!("{:.2}", 2.0 * (rf - gear.module.max(1.0)))
             ));
         }
         hole_loops.push(circle_2d([0.0, 0.0], bore / 2.0, segments, 0.0));
@@ -137,9 +138,9 @@ pub(crate) fn gear_mesh(
         let hub = bore / 2.0 + (2.0 * gear.module).max(2.0);
         let rim = rf - (2.0 * gear.module).max(2.0);
         if rim - hub < 2.0 {
-            return Err(
-                "There is no room for lightening holes; use more teeth or a smaller bore.".into(),
-            );
+            return Err(text!(
+                "There is no room for lightening holes; use more teeth or a smaller bore."
+            ));
         }
         let ring = (hub + rim) / 2.0;
         // Round holes that leave a spoke of at least a third of their size between them.

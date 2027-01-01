@@ -2,6 +2,7 @@
 //! delegate enables each file by comparing its extension with the filter picked in the "Show" menu
 //! below the file list (Filter::accepts, any letter case). The panel opens as a sheet on the window.
 
+use crate::texts::Text;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -19,7 +20,7 @@ use tauri::Window;
 
 use super::Filter;
 
-type Picked = Result<Vec<PathBuf>, String>;
+type Picked = Result<Vec<PathBuf>, Text>;
 
 /// Runs the panel on the main thread and waits here for the user to close it.
 pub fn pick(window: &Window, title: &str, filters: Vec<Filter>, multiple: bool) -> Picked {

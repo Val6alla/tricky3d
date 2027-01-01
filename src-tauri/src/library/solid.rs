@@ -2,6 +2,7 @@
 //! (gyroid, fractal, Klein bottle), the outer faces of a set of cubes (Menger sponge), and
 //! overlapping closed solids joined into one (the samples, a screw's slotted head, the test parts).
 
+use crate::text;
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
@@ -35,9 +36,9 @@ pub(crate) fn field(
     control: &mut Control,
 ) -> RepairResult<Option<Mesh>> {
     if grid_points(lo, hi, cell) > MAX_GRID_POINTS {
-        return Err(RepairError::Failed(
-            "That is too fine: make the accuracy coarser or the part smaller.".into(),
-        ));
+        return Err(RepairError::Failed(text!(
+            "That is too fine: make the accuracy coarser or the part smaller."
+        )));
     }
     let grid = Grid::new(&[lo, hi], cell);
     let [nx, ny, nz] = grid.n;

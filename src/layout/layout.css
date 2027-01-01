@@ -352,6 +352,11 @@
   cursor: pointer;
 }
 
+:lang(zh-Hans) .sidebar-tab,
+:lang(ja) .sidebar-tab {
+  word-break: keep-all;
+}
+
 .sidebar-tab:hover {
   color: var(--text);
 }

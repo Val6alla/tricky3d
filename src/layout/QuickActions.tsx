@@ -13,6 +13,7 @@ import { useShortcuts } from "../shortcuts";
 import { useStore } from "../store";
 import { useUi } from "../ui";
 import "../repair/repair.css";
+import { t } from "../texts";
 
 /** The strip's entries: the "quick" tab's top-level features, without the Soon ones while those are hidden. */
 export function quickFeatures(features: readonly Feature[], hideSoon: boolean): Feature[] {
@@ -30,7 +31,7 @@ export function QuickActions() {
   const features = quickFeatures(FEATURES, hideSoon);
   if (features.length === 0) return null;
   return (
-    <div className="quick-actions" role="group" aria-label="Quick actions">
+    <div className="quick-actions" role="group" aria-label={t("Quick actions")}>
       {features.map((f) => (
         <QuickButton key={f.id} f={f} />
       ))}
@@ -46,7 +47,7 @@ function QuickButton({ f }: { f: Feature }) {
     <button
       type="button"
       className={`quick-btn${soon || blocked !== null ? " is-soon" : ""}`}
-      aria-label={f.label}
+      aria-label={t(f.label)}
       aria-disabled={blocked !== null ? true : undefined}
       title={tooltipFor(f, blocked)}
       onClick={() => activate(f)}

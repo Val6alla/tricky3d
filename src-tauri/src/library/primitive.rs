@@ -5,15 +5,17 @@
 //! mesh is a little smaller than the solid it approximates; the tests bound that by the segment
 //! counts.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::f64::consts::{PI, TAU};
 
 use super::build::{Builder, Cap, circle};
 use super::{Category, Item, Param, Values, count, item, mm, num};
 use crate::mesh::{Mesh, cross, dot, make_box, sub};
 
-const SEGMENTS: Param = count("segments", "Segments", 64.0, 3.0, 2048.0);
-const RINGS: Param = count("rings", "Rings", 32.0, 2.0, 1024.0);
-const TUBE_SEGMENTS: Param = count("tube_segments", "Tube segments", 32.0, 3.0, 1024.0);
+const SEGMENTS: Param = count("segments", msg!("Segments"), 64.0, 3.0, 2048.0);
+const RINGS: Param = count("rings", msg!("Rings"), 32.0, 2.0, 1024.0);
+const TUBE_SEGMENTS: Param = count("tube_segments", msg!("Tube segments"), 32.0, 3.0, 1024.0);
 
 /// The primitives with their parameters, in the order the library shows them.
 pub(super) fn catalog() -> Vec<Item> {
@@ -23,146 +25,146 @@ pub(super) fn catalog() -> Vec<Item> {
     vec![
         p(
             "box",
-            "Box",
-            "A rectangular block.",
+            msg!("Box"),
+            msg!("A rectangular block."),
             vec![
-                mm("length", "Length (X)", 20.0),
-                mm("width", "Width (Y)", 20.0),
-                mm("height", "Height (Z)", 20.0),
+                mm("length", msg!("Length (X)"), 20.0),
+                mm("width", msg!("Width (Y)"), 20.0),
+                mm("height", msg!("Height (Z)"), 20.0),
             ],
         ),
         p(
             "pyramid",
-            "Pyramid",
-            "A pyramid on a base of three or more sides.",
+            msg!("Pyramid"),
+            msg!("A pyramid on a base of three or more sides."),
             vec![
-                mm("length", "Length (X)", 20.0),
-                mm("width", "Width (Y)", 20.0),
-                mm("height", "Height (Z)", 20.0),
-                count("sides", "Sides", 4.0, 3.0, 256.0),
+                mm("length", msg!("Length (X)"), 20.0),
+                mm("width", msg!("Width (Y)"), 20.0),
+                mm("height", msg!("Height (Z)"), 20.0),
+                count("sides", msg!("Sides"), 4.0, 3.0, 256.0),
             ],
         ),
         p(
             "pyramid_frustum",
-            "Frustum of pyramid",
-            "A pyramid with its tip cut off flat.",
+            msg!("Frustum of pyramid"),
+            msg!("A pyramid with its tip cut off flat."),
             vec![
-                mm("length", "Bottom length (X)", 20.0),
-                mm("width", "Bottom width (Y)", 20.0),
-                mm("top_length", "Top length (X)", 10.0),
-                mm("top_width", "Top width (Y)", 10.0),
-                mm("height", "Height (Z)", 20.0),
-                count("sides", "Sides", 4.0, 3.0, 256.0),
+                mm("length", msg!("Bottom length (X)"), 20.0),
+                mm("width", msg!("Bottom width (Y)"), 20.0),
+                mm("top_length", msg!("Top length (X)"), 10.0),
+                mm("top_width", msg!("Top width (Y)"), 10.0),
+                mm("height", msg!("Height (Z)"), 20.0),
+                count("sides", msg!("Sides"), 4.0, 3.0, 256.0),
             ],
         ),
         p(
             "cylinder",
-            "Cylinder",
-            "A round column.",
+            msg!("Cylinder"),
+            msg!("A round column."),
             vec![
-                mm("radius", "Radius", 10.0),
-                mm("height", "Height (Z)", 20.0),
+                mm("radius", msg!("Radius"), 10.0),
+                mm("height", msg!("Height (Z)"), 20.0),
                 SEGMENTS,
             ],
         ),
         p(
             "cone",
-            "Cone",
-            "A round base narrowing to a point.",
+            msg!("Cone"),
+            msg!("A round base narrowing to a point."),
             vec![
-                mm("radius", "Radius", 10.0),
-                mm("height", "Height (Z)", 20.0),
+                mm("radius", msg!("Radius"), 10.0),
+                mm("height", msg!("Height (Z)"), 20.0),
                 SEGMENTS,
             ],
         ),
         p(
             "cone_frustum",
-            "Frustum of cone",
-            "A cone with its tip cut off flat.",
+            msg!("Frustum of cone"),
+            msg!("A cone with its tip cut off flat."),
             vec![
-                mm("radius", "Bottom radius", 10.0),
-                mm("top_radius", "Top radius", 5.0),
-                mm("height", "Height (Z)", 20.0),
+                mm("radius", msg!("Bottom radius"), 10.0),
+                mm("top_radius", msg!("Top radius"), 5.0),
+                mm("height", msg!("Height (Z)"), 20.0),
                 SEGMENTS,
             ],
         ),
         p(
             "sphere",
-            "Sphere",
-            "A ball.",
-            vec![mm("radius", "Radius", 10.0), SEGMENTS, RINGS],
+            msg!("Sphere"),
+            msg!("A ball."),
+            vec![mm("radius", msg!("Radius"), 10.0), SEGMENTS, RINGS],
         ),
         p(
             "ellipsoid",
-            "Ellipsoid",
-            "A ball stretched to its own radius along each axis.",
+            msg!("Ellipsoid"),
+            msg!("A ball stretched to its own radius along each axis."),
             vec![
-                mm("radius_x", "Radius X", 15.0),
-                mm("radius_y", "Radius Y", 10.0),
-                mm("radius_z", "Radius Z", 8.0),
+                mm("radius_x", msg!("Radius X"), 15.0),
+                mm("radius_y", msg!("Radius Y"), 10.0),
+                mm("radius_z", msg!("Radius Z"), 8.0),
                 SEGMENTS,
                 RINGS,
             ],
         ),
         p(
             "torus",
-            "Torus",
-            "A ring with a round tube.",
+            msg!("Torus"),
+            msg!("A ring with a round tube."),
             vec![
-                mm("radius", "Ring radius", 15.0),
-                mm("tube_radius", "Tube radius", 5.0),
+                mm("radius", msg!("Ring radius"), 15.0),
+                mm("tube_radius", msg!("Tube radius"), 5.0),
                 SEGMENTS,
                 TUBE_SEGMENTS,
             ],
         ),
         p(
             "elliptical_torus",
-            "Elliptical torus",
-            "A ring whose tube is wider than it is tall, or the other way round.",
+            msg!("Elliptical torus"),
+            msg!("A ring whose tube is wider than it is tall, or the other way round."),
             vec![
-                mm("radius", "Ring radius", 15.0),
-                mm("tube_width", "Tube radius across", 5.0),
-                mm("tube_height", "Tube radius up", 3.0),
+                mm("radius", msg!("Ring radius"), 15.0),
+                mm("tube_width", msg!("Tube radius across"), 5.0),
+                mm("tube_height", msg!("Tube radius up"), 3.0),
                 SEGMENTS,
                 TUBE_SEGMENTS,
             ],
         ),
         p(
             "helix",
-            "Helix",
-            "A round wire wound round the Z axis.",
+            msg!("Helix"),
+            msg!("A round wire wound round the Z axis."),
             vec![
-                mm("radius", "Coil radius", 10.0),
-                mm("tube_radius", "Wire radius", 1.5),
-                num("turns", "Turns", "", 3.0, 0.05, 200.0),
-                mm("lead", "Lead length", 8.0),
-                count("segments", "Segments per turn", 64.0, 8.0, 2048.0),
-                count("tube_segments", "Wire segments", 16.0, 3.0, 512.0),
+                mm("radius", msg!("Coil radius"), 10.0),
+                mm("tube_radius", msg!("Wire radius"), 1.5),
+                num("turns", msg!("Turns"), "", 3.0, 0.05, 200.0),
+                mm("lead", msg!("Lead length"), 8.0),
+                count("segments", msg!("Segments per turn"), 64.0, 8.0, 2048.0),
+                count("tube_segments", msg!("Wire segments"), 16.0, 3.0, 512.0),
             ],
         ),
         p(
             "rhombicuboctahedron",
-            "Rhombicuboctahedron",
-            "The solid of 8 triangles and 18 squares with all edges equal.",
-            vec![mm("edge", "Edge length", 10.0)],
+            msg!("Rhombicuboctahedron"),
+            msg!("The solid of 8 triangles and 18 squares with all edges equal."),
+            vec![mm("edge", msg!("Edge length"), 10.0)],
         ),
         p(
             "hyperboloid",
-            "Rotation hyperboloid",
-            "Straight lines from a bottom circle to a top circle turned against it.",
+            msg!("Rotation hyperboloid"),
+            msg!("Straight lines from a bottom circle to a top circle turned against it."),
             vec![
-                mm("radius", "Radius", 10.0),
-                mm("height", "Height (Z)", 20.0),
-                num("twist", "Rotation angle", "°", 60.0, 0.0, 170.0),
+                mm("radius", msg!("Radius"), 10.0),
+                mm("height", msg!("Height (Z)"), 20.0),
+                num("twist", msg!("Rotation angle"), "°", 60.0, 0.0, 170.0),
                 SEGMENTS,
-                count("rings", "Rings", 16.0, 1.0, 1024.0),
+                count("rings", msg!("Rings"), 16.0, 1.0, 1024.0),
             ],
         ),
     ]
 }
 
 /// The mesh of primitive `id`.
-pub(super) fn make(id: &str, v: &Values) -> Result<Mesh, String> {
+pub(super) fn make(id: &str, v: &Values) -> Result<Mesh, Text> {
     match id {
         "box" => {
             let [x, y, z] = [v.get("length")?, v.get("width")?, v.get("height")?];
@@ -279,7 +281,7 @@ pub(super) fn frustum_of_pyramid(
     top: Option<(f64, f64)>,
     height: f64,
     sides: usize,
-) -> Result<Mesh, String> {
+) -> Result<Mesh, Text> {
     let outline = base_outline(sides);
     let ring = |l: f64, w: f64, z: f64| {
         outline
@@ -309,7 +311,7 @@ pub(super) fn frustum_of_cone(
     top: Option<f64>,
     height: f64,
     segments: usize,
-) -> Result<Mesh, String> {
+) -> Result<Mesh, Text> {
     let ring = |r: f64, z: f64| {
         circle(segments, 0.0)
             .map(|(c, s)| [r * c, r * s, z])
@@ -329,7 +331,7 @@ pub(super) fn frustum_of_cone(
 
 /// An ellipsoid with semi-axes `r` (a sphere when they are equal): `segments` round the Z axis,
 /// `rings` from pole to pole.
-pub(super) fn ellipsoid(r: [f64; 3], segments: usize, rings: usize) -> Result<Mesh, String> {
+pub(super) fn ellipsoid(r: [f64; 3], segments: usize, rings: usize) -> Result<Mesh, Text> {
     let rings_of: Vec<Vec<[f64; 3]>> = (1..rings)
         .map(|i| {
             let polar = PI * i as f64 / rings as f64;
@@ -356,9 +358,11 @@ pub(super) fn torus(
     up: f64,
     segments: usize,
     tube: usize,
-) -> Result<Mesh, String> {
+) -> Result<Mesh, Text> {
     if across >= radius {
-        return Err("The tube radius must be smaller than the ring radius, or the tube would cross the middle.".into());
+        return Err(text!(
+            "The tube radius must be smaller than the ring radius, or the tube would cross the middle."
+        ));
     }
     let mut b = Builder::default();
     let mut ids = Vec::with_capacity(segments * tube);
@@ -386,18 +390,20 @@ fn helix(
     lead: f64,
     per_turn: usize,
     tube: usize,
-) -> Result<Mesh, String> {
+) -> Result<Mesh, Text> {
     if wire >= radius {
-        return Err("The wire radius must be smaller than the coil radius.".into());
+        return Err(text!(
+            "The wire radius must be smaller than the coil radius."
+        ));
     }
     let c = lead / TAU;
     let speed = (radius * radius + c * c).sqrt();
     // Next turns lie `lead` apart along Z; a wire cut square to its slope reaches wire / cos(slope)
     // up and down, so they stay apart with a little room to spare.
     if lead * radius / speed <= 2.05 * wire {
-        return Err(format!(
-            "The turns would touch: make the lead length more than {:.3} mm, or the wire thinner.",
-            2.05 * wire * speed / radius
+        return Err(text!(
+            "The turns would touch: make the lead length more than {length} mm, or the wire thinner.",
+            length = format!("{:.3}", 2.05 * wire * speed / radius)
         ));
     }
     let steps = ((turns * per_turn as f64).ceil() as usize).max(2);
@@ -427,7 +433,7 @@ fn helix(
 }
 
 /// The Archimedean solid with 8 triangles and 18 squares, every edge `edge` long.
-fn rhombicuboctahedron(edge: f64) -> Result<Mesh, String> {
+fn rhombicuboctahedron(edge: f64) -> Result<Mesh, Text> {
     let h = edge / 2.0;
     let far = h * (1.0 + 2f64.sqrt());
     let mut points = Vec::with_capacity(24);
@@ -443,7 +449,7 @@ fn rhombicuboctahedron(edge: f64) -> Result<Mesh, String> {
 
 /// The convex hull of a few points (each one a corner of it), faces fanned from a corner. Brute
 /// force: fine for the few dozen points a primitive has.
-fn hull(points: &[[f64; 3]]) -> Result<Mesh, String> {
+fn hull(points: &[[f64; 3]]) -> Result<Mesh, Text> {
     let scale = points.iter().flatten().fold(0.0f64, |m, v| m.max(v.abs()));
     let eps = 1e-9 * scale.max(1.0);
     let mut faces: Vec<([f64; 3], f64)> = Vec::new();
@@ -513,7 +519,7 @@ fn hyperboloid(
     twist: f64,
     segments: usize,
     rings: usize,
-) -> Result<Mesh, String> {
+) -> Result<Mesh, Text> {
     let phi = twist.to_radians();
     let rows: Vec<Vec<[f64; 3]>> = (0..=rings)
         .map(|i| {

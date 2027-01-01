@@ -7,6 +7,7 @@ import { useStore, type Part, type Vec3 } from "../store";
 import { transformTargets } from "../transformTools";
 import { toast, useUi } from "../ui";
 import { refusedNow, targetsOr } from "./session";
+import { msg, t, tn } from "../texts";
 
 /** How the first face ends up to the second: facing the same way, facing it, or lying on it. */
 export type FaceMatch = "parallel" | "opposite" | "stack";
@@ -19,7 +20,7 @@ export interface FaceHit {
 }
 
 export const FACE_MATCHES: readonly FaceMatch[] = ["parallel", "opposite", "stack"];
-const LABELS: Record<FaceMatch, string> = { parallel: "Make faces parallel", opposite: "Turn faces to each other", stack: "Put face on face" };
+const LABELS: Record<FaceMatch, string> = { parallel: msg("Make faces parallel"), opposite: msg("Turn faces to each other"), stack: msg("Put face on face") };
 
 /** The parts that move and the face clicked on them, while the click on the reference part is awaited. */
 export const useFit = create<{ first: (FaceHit & { ids: string[] }) | null }>(() => ({ first: null }));
@@ -76,12 +77,12 @@ export function matchClick(how: FaceMatch, hit: FaceHit): void {
   if (!first || !first.ids.every((id) => parts.some((p) => p.id === id))) {
     const part = parts.find((p) => p.id === hit.partId);
     if (!part) return;
-    if (part.locked) return toast("Locked parts cannot be moved. Unlock it first.", "warn");
+    if (part.locked) return toast(t("Locked parts cannot be moved. Unlock it first."), "warn");
     const together = selection.includes(part.id) ? transformTargets(useStore.getState()).parts.map((p) => p.id) : [part.id];
     useFit.setState({ first: { ...hit, ids: together } });
-    return toast(`Now click the face to match on another part. ${together.length === 1 ? "This part moves" : `The ${together.length} selected parts move`} to it.`);
+    return toast(tn("Now click the face to match on another part. This part moves to it.", "Now click the face to match on another part. The {n} selected parts move to it.", together.length));
   }
-  if (first.ids.includes(hit.partId)) return toast("Click a face of a part that does not move.");
+  if (first.ids.includes(hit.partId)) return toast(t("Click a face of a part that does not move."));
   const move = matchMove(how, first, hit);
   useFit.setState({ first: null });
   useUi.getState().setViewTool(null);
@@ -100,18 +101,18 @@ export function unitMatrices(parts: readonly Part[], factor: number): Map<string
 
 /** Convert units: "inch" makes a part read as millimetres but drawn in inches 25.4 times larger, "mm" the opposite. */
 export function convertUnits(from: "inch" | "mm"): void {
-  if (refusedNow("Convert units")) return;
-  const parts = targetsOr("convert", "converted");
-  if (parts) useStore.getState().setPartMatrices(unitMatrices(parts, from === "inch" ? MM_PER_INCH : 1 / MM_PER_INCH), from === "inch" ? "Convert inch to mm" : "Convert mm to inch");
+  if (refusedNow(t("Convert units"))) return;
+  const parts = targetsOr(msg("convert", "to do"), msg("converted", "done"));
+  if (parts) useStore.getState().setPartMatrices(unitMatrices(parts, from === "inch" ? MM_PER_INCH : 1 / MM_PER_INCH), from === "inch" ? msg("Convert inch to mm") : msg("Convert mm to inch"));
 }
 
 /** Moves the selection, as one thing, to the platform's front-left corner. Heights stay. */
 export function moveFrontLeft(): void {
-  if (refusedNow("Move to front-left corner")) return;
-  const parts = targetsOr("move", "moved");
+  if (refusedNow(t("Move to front-left corner"))) return;
+  const parts = targetsOr(msg("move", "to do"), msg("moved", "done"));
   const box = parts && unionBounds(parts.map(partBounds));
   if (!parts || !box) return;
-  if (box.min[0] === 0 && box.min[1] === 0) return toast("The parts are already in place.");
+  if (box.min[0] === 0 && box.min[1] === 0) return toast(t("The parts are already in place."));
   const move = translationMatrix([-box.min[0], -box.min[1], 0]);
-  useStore.getState().setPartMatrices(new Map(parts.map((p) => [p.id, multiply(move, p.matrix)])), "Move to front-left corner");
+  useStore.getState().setPartMatrices(new Map(parts.map((p) => [p.id, multiply(move, p.matrix)])), msg("Move to front-left corner"));
 }

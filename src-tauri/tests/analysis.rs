@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 use tricky3d_lib::bundle::{Blob, Bundle, OutMesh, decode, encode};
 use tricky3d_lib::jobs::{self, CANCELLED, RepairJobs};
 use tricky3d_lib::mesh::{IDENTITY, Matrix, Mesh, make_box};
+use tricky3d_lib::texts::Text;
 
 fn request(job: u64, kind: &str, settings: Value, parts: &[(&Mesh, Matrix)]) -> Bundle {
     let out: Vec<OutMesh> = parts
@@ -32,7 +33,7 @@ fn request(job: u64, kind: &str, settings: Value, parts: &[(&Mesh, Matrix)]) -> 
     decode(&encode(&meta, &out)).unwrap()
 }
 
-fn run(bundle: Bundle, jobs: &RepairJobs) -> Result<Bundle, String> {
+fn run(bundle: Bundle, jobs: &RepairJobs) -> Result<Bundle, Text> {
     jobs::analyze_part(bundle, jobs, &mut |_| {}).map(|bytes| decode(&bytes).unwrap())
 }
 
@@ -131,7 +132,7 @@ fn a_cancel_before_or_during_the_run_leaves_nothing_behind() {
             &jobs
         )
         .err(),
-        Some(CANCELLED.to_string())
+        Some(CANCELLED.into())
     );
     let during = jobs::analyze_part(
         request(8, "shadow", Value::Null, &[(&ball, IDENTITY)]),
@@ -142,7 +143,7 @@ fn a_cancel_before_or_during_the_run_leaves_nothing_behind() {
             }
         },
     );
-    assert_eq!(during, Err(CANCELLED.to_string()));
+    assert_eq!(during, Err(CANCELLED.into()));
     assert!(jobs.is_idle());
 }
 
@@ -340,7 +341,7 @@ fn a_cancelled_compare_leaves_nothing_behind() {
             }
         },
     );
-    assert_eq!(during, Err(CANCELLED.to_string()));
+    assert_eq!(during, Err(CANCELLED.into()));
     assert!(jobs.is_idle());
 }
 

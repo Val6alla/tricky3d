@@ -12,6 +12,8 @@
 //! The result is checked for crossing triangles as the shell's tidying does: where some appear,
 //! the reduction runs again with the vertices round them left alone.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use serde::Deserialize;
 
 use super::{Modified, Soundness, inside, mask, on_open_edges, triangles};
@@ -45,17 +47,18 @@ pub struct ReduceSettings {
 pub const MIN_DEVIATION: f64 = 1e-4;
 
 impl ReduceSettings {
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<Text> {
         if !(self.max_deviation.is_finite() && self.max_deviation >= MIN_DEVIATION) {
-            return Some(format!(
-                "Enter a Max. deformation of at least {MIN_DEVIATION} mm."
+            return Some(text!(
+                "Enter a Max. deformation of at least {min_deviation} mm.",
+                min_deviation = MIN_DEVIATION
             ));
         }
         if !(self.max_edge.is_finite() && self.max_edge > 0.0) {
-            return Some("Enter a Max. edge length greater than 0 mm.".into());
+            return Some(text!("Enter a Max. edge length greater than 0 mm."));
         }
         if !self.lowest && self.target < 4 {
-            return Some("Enter a target of at least 4 triangles.".into());
+            return Some(text!("Enter a target of at least 4 triangles."));
         }
         None
     }
@@ -83,19 +86,19 @@ pub fn reduce(
     if !s.lowest && target >= n {
         return Ok(Modified::unchanged(
             mesh,
-            format!(
-                "The part already has {}, no more than the target.",
-                triangles(n)
+            text!(
+                "The part already has {triangles}, no more than the target.",
+                triangles = triangles(n)
             ),
         ));
     }
     let chosen = s.selected_only.then(|| mask(selection, n));
     if chosen.as_ref().is_some_and(|c| !c.contains(&true)) {
-        return Err(RepairError::Failed(
-            "Select the triangles to reduce first, or switch off Selected triangles only.".into(),
-        ));
+        return Err(RepairError::Failed(text!(
+            "Select the triangles to reduce first, or switch off Selected triangles only."
+        )));
     }
-    control.stage("Preparing");
+    control.stage(msg!("Preparing"));
     let surface = Surface::new(mesh);
     let movable = inside(mesh, chosen.as_deref());
     let open = on_open_edges(mesh);
@@ -112,7 +115,7 @@ pub fn reduce(
     for attempt in 0..TRIES {
         let span = 1.0 / TRIES as f64;
         let mut part = control.sub(attempt as f64 * span, (attempt + 1) as f64 * span);
-        part.stage("Reducing triangles");
+        part.stage(msg!("Reducing triangles"));
         let mut work = Work::new(mesh, s.max_edge);
         work.relaxed = true;
         let mut q = collapse::plane_quadrics(&work);
@@ -138,11 +141,13 @@ pub fn reduce(
         if reduced.triangle_count() == n {
             return Ok(Modified::unchanged(
                 mesh,
-                "No triangles could be merged within the Max. deformation and Max. edge length.",
+                msg!(
+                    "No triangles could be merged within the Max. deformation and Max. edge length."
+                ),
             ));
         }
         if before.crossings == 0 {
-            part.stage("Checking the reduced mesh");
+            part.stage(msg!("Checking the reduced mesh"));
             let pairs = tritri::intersecting_pairs(&reduced, &mut part.sub(0.85, 1.0))?;
             if !pairs.is_empty() {
                 // Leave alone every original point within the size of the crossing triangles.
@@ -159,27 +164,24 @@ pub fn reduce(
         let mut out = Modified {
             changed: true,
             origin: Some(work.survivors()),
-            message: format!("Reduced {} to {}.", triangles(n), fmt(left)),
+            message: text!(
+                "Reduced {triangles} to {left}.",
+                triangles = triangles(n),
+                left = fmt(left)
+            ),
             warnings: Vec::new(),
             mesh: reduced,
         };
         if !s.lowest && left > target {
-            out.warnings.push(format!(
-                "Stopped at {}: fewer would move the surface by more than {} mm or make \
-                 edges longer than {} mm.",
-                triangles(left),
-                mm(s.max_deviation),
-                mm(s.max_edge)
-            ));
+            out.warnings.push(text!("Stopped at {triangles}: fewer would move the surface by more than {deviation} mm or make edges longer than {edge} mm.", triangles = triangles(left), deviation = mm(s.max_deviation), edge = mm(s.max_edge)));
         }
         part.progress(1.0);
         return Ok(out);
     }
-    Err(RepairError::Failed(
+    Err(RepairError::Failed(text!(
         "Triangle reduction could not reduce the part without triangles crossing each other, so \
          the part was left as it was. Try a smaller Max. deformation."
-            .into(),
-    ))
+    )))
 }
 
 fn fmt(n: usize) -> String {

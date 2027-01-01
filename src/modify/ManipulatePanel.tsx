@@ -31,6 +31,7 @@ import {
   type RemeshMethod,
   type TabSettings,
 } from "./types";
+import { msg, t } from "../texts";
 
 function Box({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -91,28 +92,28 @@ function NumberField({ label, value, unit, min, max, disabled, onChange }: { lab
   );
 }
 
-const SELECTED_HELP = "Change only the selected triangles. Select triangles in repair mode first.";
+const SELECTED_HELP = msg("Change only the selected triangles. Select triangles in repair mode first.");
 
 function ReduceTab({ s, selected }: { s: TabSettings["reduce"]; selected: boolean }) {
   const edit = (patch: Partial<TabSettings["reduce"]>) => editSettings("reduce", patch);
   return (
     <>
-      <Box title="Target">
-        <NumberField label="Target triangle count" value={s.target} min={4} max={1e9} disabled={s.lowest} onChange={(v) => edit({ target: Math.round(v) })} />
-        <Check label="Set target as low as possible" checked={s.lowest} onChange={(lowest) => edit({ lowest })} help="Reduce as far as the limits below allow." />
+      <Box title={t("Target")}>
+        <NumberField label={t("Target triangle count")} value={s.target} min={4} max={1e9} disabled={s.lowest} onChange={(v) => edit({ target: Math.round(v) })} />
+        <Check label={t("Set target as low as possible")} checked={s.lowest} onChange={(lowest) => edit({ lowest })} help={t("Reduce as far as the limits below allow.")} />
       </Box>
-      <Box title="Limits">
-        <SliderNumber label="Max. deformation" value={s.maxDeviation} min={0.0001} max={100} sliderMax={1} step={0.005} unit="mm" onChange={(maxDeviation) => edit({ maxDeviation })} />
-        <NumberField label="Max. edge length" value={s.maxEdge} unit="mm" min={0.001} max={1e6} onChange={(maxEdge) => edit({ maxEdge })} />
-        <p className="dlg-note">No point of the surface moves further than Max. deformation, and no edge grows longer than Max. edge length.</p>
+      <Box title={t("Limits")}>
+        <SliderNumber label={t("Max. deformation")} value={s.maxDeviation} min={0.0001} max={100} sliderMax={1} step={0.005} unit="mm" onChange={(maxDeviation) => edit({ maxDeviation })} />
+        <NumberField label={t("Max. edge length")} value={s.maxEdge} unit="mm" min={0.001} max={1e6} onChange={(maxEdge) => edit({ maxEdge })} />
+        <p className="dlg-note">{t("No point of the surface moves further than Max. deformation, and no edge grows longer than Max. edge length.")}</p>
       </Box>
-      <Box title="Options">
-        <Check label="Selected triangles only" checked={selected && s.selectedOnly} disabled={!selected} onChange={(selectedOnly) => edit({ selectedOnly })} help={SELECTED_HELP} />
+      <Box title={t("Options")}>
+        <Check label={t("Selected triangles only")} checked={selected && s.selectedOnly} disabled={!selected} onChange={(selectedOnly) => edit({ selectedOnly })} help={t(SELECTED_HELP)} />
         <Check
-          label="Fast mode"
+          label={t("Fast mode")}
           checked={s.fast}
           onChange={(fast) => edit({ fast })}
-          help="Stop as soon as the target is reached. Quicker, but some areas may keep their fine triangles."
+          help={t("Stop as soon as the target is reached. Quicker, but some areas may keep their fine triangles.")}
         />
       </Box>
     </>
@@ -123,16 +124,16 @@ function SmoothTab({ s, selected }: { s: TabSettings["smooth"]; selected: boolea
   const edit = (patch: Partial<TabSettings["smooth"]>) => editSettings("smooth", patch);
   return (
     <>
-      <Box title="Smoothing">
-        <SliderNumber label="Strength" value={s.strength} min={0.01} max={1} step={0.01} unit="" onChange={(strength) => edit({ strength })} />
-        <NumberField label="Iterations" value={s.iterations} min={1} max={200} onChange={(v) => edit({ iterations: Math.round(v) })} />
-        <p className="dlg-note">Each iteration pulls every point towards its neighbours, then pushes it back a little, which flattens roughness without shrinking the part.</p>
+      <Box title={t("Smoothing")}>
+        <SliderNumber label={t("Strength")} value={s.strength} min={0.01} max={1} step={0.01} unit="" onChange={(strength) => edit({ strength })} />
+        <NumberField label={t("Iterations")} value={s.iterations} min={1} max={200} onChange={(v) => edit({ iterations: Math.round(v) })} />
+        <p className="dlg-note">{t("Each iteration pulls every point towards its neighbours, then pushes it back a little, which flattens roughness without shrinking the part.")}</p>
       </Box>
-      <Box title="Options">
-        <Check label="Keep sharp edges" checked={s.keepEdges} onChange={(keepEdges) => edit({ keepEdges })} help="Edges where the surface turns by more than the angle stay sharp." />
-        <NumberField label="Sharper than" value={s.edgeAngle} unit="°" min={0} max={180} disabled={!s.keepEdges} onChange={(edgeAngle) => edit({ edgeAngle })} />
-        <Check label="Keep the volume" checked={s.keepVolume} onChange={(keepVolume) => edit({ keepVolume })} help="Give a closed part its volume back after smoothing." />
-        <Check label="Selected triangles only" checked={selected && s.selectedOnly} disabled={!selected} onChange={(selectedOnly) => edit({ selectedOnly })} help={SELECTED_HELP} />
+      <Box title={t("Options")}>
+        <Check label={t("Keep sharp edges")} checked={s.keepEdges} onChange={(keepEdges) => edit({ keepEdges })} help={t("Edges where the surface turns by more than the angle stay sharp.")} />
+        <NumberField label={t("Sharper than")} value={s.edgeAngle} unit="°" min={0} max={180} disabled={!s.keepEdges} onChange={(edgeAngle) => edit({ edgeAngle })} />
+        <Check label={t("Keep the volume")} checked={s.keepVolume} onChange={(keepVolume) => edit({ keepVolume })} help={t("Give a closed part its volume back after smoothing.")} />
+        <Check label={t("Selected triangles only")} checked={selected && s.selectedOnly} disabled={!selected} onChange={(selectedOnly) => edit({ selectedOnly })} help={t(SELECTED_HELP)} />
       </Box>
     </>
   );
@@ -141,10 +142,10 @@ function SmoothTab({ s, selected }: { s: TabSettings["smooth"]; selected: boolea
 function RefineTab({ s, selected }: { s: TabSettings["refine"]; selected: boolean }) {
   const edit = (patch: Partial<TabSettings["refine"]>) => editSettings("refine", patch);
   return (
-    <Box title="Refine">
-      <NumberField label="Max. edge length" value={s.maxEdge} unit="mm" min={0.001} max={1e6} onChange={(maxEdge) => edit({ maxEdge })} />
-      <Check label="Selected triangles only" checked={selected && s.selectedOnly} disabled={!selected} onChange={(selectedOnly) => edit({ selectedOnly })} help={SELECTED_HELP} />
-      <p className="dlg-note">Triangles are split until no edge is longer than this. The shape does not change.</p>
+    <Box title={t("Refine")}>
+      <NumberField label={t("Max. edge length")} value={s.maxEdge} unit="mm" min={0.001} max={1e6} onChange={(maxEdge) => edit({ maxEdge })} />
+      <Check label={t("Selected triangles only")} checked={selected && s.selectedOnly} disabled={!selected} onChange={(selectedOnly) => edit({ selectedOnly })} help={t(SELECTED_HELP)} />
+      <p className="dlg-note">{t("Triangles are split until no edge is longer than this. The shape does not change.")}</p>
     </Box>
   );
 }
@@ -159,7 +160,7 @@ function Choice<T extends string>({ label, value, options, onChange }: { label: 
       <select id={id} className="dlg-input dlg-select" value={value} onChange={(e) => onChange(e.target.value as T)}>
         {options.map((o) => (
           <option key={o.value} value={o.value} disabled={o.soon}>
-            {o.soon ? `${o.label} (Soon)` : o.label}
+            {o.soon ? t("{label} (Soon)", { label: t(o.label) }) : t(o.label)}
           </option>
         ))}
       </select>
@@ -168,10 +169,10 @@ function Choice<T extends string>({ label, value, options, onChange }: { label: 
 }
 
 const METHOD_NOTES: Record<RemeshMethod, string> = {
-  volumetric: "Rebuilds the part on a grid: simple and fast. Needs a closed part.",
-  uniform: "Rebuilds the surface with triangles as even in size and angles as it can, holes and all.",
-  adaptive: "Small triangles where the surface curves, large ones where it is flat.",
-  manifold: "Rebuilds a closed, manifold skin round everything, holes and open sheets too: the result is about half an edge length thicker.",
+  volumetric: msg("Rebuilds the part on a grid: simple and fast. Needs a closed part."),
+  uniform: msg("Rebuilds the surface with triangles as even in size and angles as it can, holes and all."),
+  adaptive: msg("Small triangles where the surface curves, large ones where it is flat."),
+  manifold: msg("Rebuilds a closed, manifold skin round everything, holes and open sheets too: the result is about half an edge length thicker."),
 };
 
 function RemeshTab({ s, selected }: { s: TabSettings["remesh"]; selected: boolean }) {
@@ -180,37 +181,37 @@ function RemeshTab({ s, selected }: { s: TabSettings["remesh"]; selected: boolea
   const surfaceMethod = s.method === "uniform" || s.method === "adaptive";
   return (
     <>
-      <Box title="Show slim faces">
-        <Check label="Coloured" checked={s.slimColored} onChange={(slimColored) => edit({ slimColored })} help="Colour triangles with an angle under the smallest angle, yellow to red." />
-        <SliderNumber label="Smallest angle" value={s.slimAngle} min={0} max={20} step={0.5} unit="°" disabled={!s.slimColored} onChange={(slimAngle) => edit({ slimAngle })} />
+      <Box title={t("Show slim faces")}>
+        <Check label={t("Coloured")} checked={s.slimColored} onChange={(slimColored) => edit({ slimColored })} help={t("Colour triangles with an angle under the smallest angle, yellow to red.")} />
+        <SliderNumber label={t("Smallest angle")} value={s.slimAngle} min={0} max={20} step={0.5} unit="°" disabled={!s.slimColored} onChange={(slimAngle) => edit({ slimAngle })} />
       </Box>
-      <Box title="Method">
-        <Choice label="Remeshing" value={s.method} options={REMESH_METHODS as { value: RemeshMethod; label: string; soon?: boolean }[]} onChange={(method) => edit({ method })} />
-        <p className="dlg-note">{METHOD_NOTES[s.method]}</p>
+      <Box title={t("Method")}>
+        <Choice label={t("Remeshing")} value={s.method} options={REMESH_METHODS as { value: RemeshMethod; label: string; soon?: boolean }[]} onChange={(method) => edit({ method })} />
+        <p className="dlg-note">{t(METHOD_NOTES[s.method])}</p>
         {s.method === "adaptive" ? (
           <>
-            <NumberField label="Small edge length" value={s.edge} unit="mm" min={0.01} max={1e5} onChange={(edge) => edit({ edge })} />
-            <NumberField label="Large edge length" value={s.largeEdge} unit="mm" min={0.01} max={1e5} onChange={(largeEdge) => edit({ largeEdge })} />
+            <NumberField label={t("Small edge length")} value={s.edge} unit="mm" min={0.01} max={1e5} onChange={(edge) => edit({ edge })} />
+            <NumberField label={t("Large edge length")} value={s.largeEdge} unit="mm" min={0.01} max={1e5} onChange={(largeEdge) => edit({ largeEdge })} />
           </>
         ) : (
-          <NumberField label="Target edge length" value={s.edge} unit="mm" min={0.01} max={1e5} onChange={(edge) => edit({ edge })} />
+          <NumberField label={t("Target edge length")} value={s.edge} unit="mm" min={0.01} max={1e5} onChange={(edge) => edit({ edge })} />
         )}
         {s.method === "volumetric" && (
-          <Check label="Fast mode" checked={s.fast} onChange={(fast) => edit({ fast })} help="Leave out putting the new points back on the surface: quicker, slightly off the original shape." />
+          <Check label={t("Fast mode")} checked={s.fast} onChange={(fast) => edit({ fast })} help={t("Leave out putting the new points back on the surface: quicker, slightly off the original shape.")} />
         )}
         {surfaceMethod && (
           <>
-            <SliderNumber label="Smoothing" value={s.smoothing} min={0} max={1} step={0.01} unit="" onChange={(smoothing) => edit({ smoothing })} />
-            <Check label="Keep sharp edges" checked={s.keepEdges} onChange={(keepEdges) => edit({ keepEdges })} help="Edges where the surface turns by more than the angle stay sharp." />
-            <NumberField label="Sharper than" value={s.edgeAngle} unit="°" min={0} max={180} disabled={!s.keepEdges} onChange={(edgeAngle) => edit({ edgeAngle })} />
+            <SliderNumber label={t("Smoothing")} value={s.smoothing} min={0} max={1} step={0.01} unit="" onChange={(smoothing) => edit({ smoothing })} />
+            <Check label={t("Keep sharp edges")} checked={s.keepEdges} onChange={(keepEdges) => edit({ keepEdges })} help={t("Edges where the surface turns by more than the angle stay sharp.")} />
+            <NumberField label={t("Sharper than")} value={s.edgeAngle} unit="°" min={0} max={180} disabled={!s.keepEdges} onChange={(edgeAngle) => edit({ edgeAngle })} />
           </>
         )}
         <Check
-          label="Selected triangles only"
+          label={t("Selected triangles only")}
           checked={selected && !whole && s.selectedOnly}
           disabled={!selected || whole}
           onChange={(selectedOnly) => edit({ selectedOnly })}
-          help={whole ? "Volumetric and Manifold remeshing rebuild the whole part." : SELECTED_HELP}
+          help={whole ? t("Volumetric and Manifold remeshing rebuild the whole part.") : t(SELECTED_HELP)}
         />
       </Box>
     </>
@@ -220,37 +221,36 @@ function RemeshTab({ s, selected }: { s: TabSettings["remesh"]; selected: boolea
 function ZCompTab({ s }: { s: TabSettings["zcomp"] }) {
   const edit = (patch: Partial<TabSettings["zcomp"]>) => editSettings("zcomp", patch);
   return (
-    <Box title="Z-compensation">
-      <NumberField label="Distance" value={s.distance} unit="mm" min={0.001} max={10} onChange={(distance) => edit({ distance })} />
-      <SliderNumber label="Threshold angle" value={s.angle} min={0} max={89} step={0.5} unit="°" onChange={(angle) => edit({ angle })} />
+    <Box title={t("Z-compensation")}>
+      <NumberField label={t("Distance")} value={s.distance} unit="mm" min={0.001} max={10} onChange={(distance) => edit({ distance })} />
+      <SliderNumber label={t("Threshold angle")} value={s.angle} min={0} max={89} step={0.5} unit="°" onChange={(angle) => edit({ angle })} />
       <p className="dlg-note">
-        Surfaces facing down, tilted against the platform by at most the angle, move up by the distance, to make up for a printer that cures or melts
-        deeper than the layer. The walls round them get shorter; the part stays closed.
+        {t("Surfaces facing down, tilted against the platform by at most the angle, move up by the distance, to make up for a printer that cures or melts deeper than the layer. The walls round them get shorter; the part stays closed.")}
       </p>
     </Box>
   );
 }
 
 const DIRECTIONS: { value: ExtrudeDirection; label: string }[] = [
-  { value: "normal", label: "Along the surface's normal" },
-  { value: "x", label: "Along X" },
-  { value: "y", label: "Along Y" },
-  { value: "z", label: "Along Z" },
+  { value: "normal", label: msg("Along the surface's normal") },
+  { value: "x", label: msg("Along X") },
+  { value: "y", label: msg("Along Y") },
+  { value: "z", label: msg("Along Z") },
 ];
 
 function ExtrudeTab({ s }: { s: TabSettings["extrude"] }) {
   const edit = (patch: Partial<TabSettings["extrude"]>) => editSettings("extrude", patch);
   return (
-    <Box title="Extrude">
-      <NumberField label="Distance" value={s.distance} unit="mm" min={-1000} max={1000} onChange={(distance) => edit({ distance })} />
-      <Choice label="Direction" value={s.direction} options={DIRECTIONS} onChange={(direction) => edit({ direction })} />
+    <Box title={t("Extrude")}>
+      <NumberField label={t("Distance")} value={s.distance} unit="mm" min={-1000} max={1000} onChange={(distance) => edit({ distance })} />
+      <Choice label={t("Direction")} value={s.direction} options={DIRECTIONS} onChange={(direction) => edit({ direction })} />
       <Check
-        label="Add side walls"
+        label={t("Add side walls")}
         checked={s.walls}
         onChange={(walls) => edit({ walls })}
-        help="New triangles join the moved surface to where it was. Without, the triangles round it stretch to follow."
+        help={t("New triangles join the moved surface to where it was. Without, the triangles round it stretch to follow.")}
       />
-      <p className="dlg-note">Moves the selected triangles together; a negative distance pushes them in.</p>
+      <p className="dlg-note">{t("Moves the selected triangles together; a negative distance pushes them in.")}</p>
     </Box>
   );
 }
@@ -258,10 +258,10 @@ function ExtrudeTab({ s }: { s: TabSettings["extrude"] }) {
 function OffsetTab({ s }: { s: TabSettings["offset"] }) {
   const edit = (patch: Partial<TabSettings["offset"]>) => editSettings("offset", patch);
   return (
-    <Box title="Offset a selection">
-      <NumberField label="Distance" value={s.distance} unit="mm" min={-1000} max={1000} onChange={(distance) => edit({ distance })} />
-      <NumberField label="Smoothed transition" value={s.transition} unit="mm" min={0} max={1000} onChange={(transition) => edit({ transition })} />
-      <p className="dlg-note">Each point of the selected triangles moves along its own normal. With a transition, the points round the selection follow less and less over that width.</p>
+    <Box title={t("Offset a selection")}>
+      <NumberField label={t("Distance")} value={s.distance} unit="mm" min={-1000} max={1000} onChange={(distance) => edit({ distance })} />
+      <NumberField label={t("Smoothed transition")} value={s.transition} unit="mm" min={0} max={1000} onChange={(transition) => edit({ transition })} />
+      <p className="dlg-note">{t("Each point of the selected triangles moves along its own normal. With a transition, the points round the selection follow less and less over that width.")}</p>
     </Box>
   );
 }
@@ -269,10 +269,10 @@ function OffsetTab({ s }: { s: TabSettings["offset"] }) {
 function HolesTab({ s, selected }: { s: TabSettings["holes"]; selected: boolean }) {
   const edit = (patch: Partial<TabSettings["holes"]>) => editSettings("holes", patch);
   return (
-    <Box title="Offset hole edges">
-      <NumberField label="Offset distance" value={s.distance} unit="mm" min={0.001} max={1000} onChange={(distance) => edit({ distance })} />
-      <Check label="Selected triangles only" checked={selected && s.selectedOnly} disabled={!selected} onChange={(selectedOnly) => edit({ selectedOnly })} help="Only the hole edges of the selected triangles." />
-      <p className="dlg-note">A band of new triangles grows from each hole's edge, this far out across the hole, in the plane of the triangles beside it.</p>
+    <Box title={t("Offset hole edges")}>
+      <NumberField label={t("Offset distance")} value={s.distance} unit="mm" min={0.001} max={1000} onChange={(distance) => edit({ distance })} />
+      <Check label={t("Selected triangles only")} checked={selected && s.selectedOnly} disabled={!selected} onChange={(selectedOnly) => edit({ selectedOnly })} help={t("Only the hole edges of the selected triangles.")} />
+      <p className="dlg-note">{t("A band of new triangles grows from each hole's edge, this far out across the hole, in the plane of the triangles beside it.")}</p>
     </Box>
   );
 }
@@ -289,11 +289,11 @@ export function ManipulatePanel() {
   const tab = session.tab;
   const needsSelection = NEEDS_SELECTION.has(tab) && !selected;
   return (
-    <section className="an-panel md-panel" aria-label="Manipulate mesh">
+    <section className="an-panel md-panel" aria-label={t("Manipulate mesh")}>
       <div className="ms-tabs an-tabs md-tabs" role="tablist">
-        {TABS.map((t) => (
-          <button key={t} type="button" role="tab" aria-selected={tab === t} className={`ms-tab${tab === t ? " is-selected" : ""}`} onClick={() => setTab(t)}>
-            {TAB_LABELS[t]}
+        {TABS.map((id) => (
+          <button key={id} type="button" role="tab" aria-selected={tab === id} className={`ms-tab${tab === id ? " is-selected" : ""}`} onClick={() => setTab(id)}>
+            {t(TAB_LABELS[id])}
           </button>
         ))}
       </div>
@@ -316,27 +316,27 @@ export function ManipulatePanel() {
         {needsSelection && (
           <p className="an-stale" role="note">
             {session.target.kind === "repair"
-              ? "Select the triangles to move first."
-              : "This tool moves selected triangles: open the part in repair mode and select them."}
+              ? t("Select the triangles to move first.")
+              : t("This tool moves selected triangles: open the part in repair mode and select them.")}
           </p>
         )}
         <div className="an-row md-calc">
-          <button type="button" className="dlg-btn" disabled={busy !== null || needsSelection} onClick={() => void calculate()} title="Work out the result and show it in place of the part.">
-            Calculate
+          <button type="button" className="dlg-btn" disabled={busy !== null || needsSelection} onClick={() => void calculate()} title={t("Work out the result and show it in place of the part.")}>
+            {t("Calculate")}
           </button>
-          <span className="md-count" role="status" aria-label="Triangles">
-            {formatCount(before)} → {preview ? formatCount(preview.after) : "?"} triangles
+          <span className="md-count" role="status" aria-label={t("Triangles")}>
+            {t("{before} → {n} triangles", { before: formatCount(before), n: preview ? formatCount(preview.after) : "?" })}
           </span>
         </div>
         {busy && (
           <p className="rpanel-muted" role="status">
-            {busy.stage ?? busy.label}…
+            {t(busy.stage ?? busy.label)}…
           </p>
         )}
-        {preview && <p className="md-message">{preview.message}</p>}
-        {preview && !current && <p className="an-stale">The settings changed since Calculate. OK calculates again first.</p>}
-        <Box title="Display and settings">
-          <Check label="Highlight triangles" checked={highlight} onChange={setHighlight} help="Draw the edges of the triangles." />
+        {preview && <p className="md-message">{t(preview.message)}</p>}
+        {preview && !current && <p className="an-stale">{t("The settings changed since Calculate. OK calculates again first.")}</p>}
+        <Box title={t("Display and settings")}>
+          <Check label={t("Highlight triangles")} checked={highlight} onChange={setHighlight} help={t("Draw the edges of the triangles.")} />
           <button
             type="button"
             className="dlg-btn md-original"
@@ -350,18 +350,18 @@ export function ManipulatePanel() {
             }}
             onKeyUp={() => setShowOriginal(false)}
             onBlur={() => setShowOriginal(false)}
-            title="Hold to see the part as it was."
+            title={t("Hold to see the part as it was.")}
           >
-            Show original
+            {t("Show original")}
           </button>
         </Box>
       </div>
       <div className="an-actions">
         <button type="button" className="dlg-btn dlg-btn-primary" disabled={busy !== null || needsSelection} onClick={() => void applyManipulate()}>
-          OK
+          {t("OK")}
         </button>
         <button type="button" className="dlg-btn" onClick={closeManipulate}>
-          Close
+          {t("Close")}
         </button>
       </div>
     </section>

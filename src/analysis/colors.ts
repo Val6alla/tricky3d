@@ -1,6 +1,7 @@
 // The colours an analysis paints the part with, by class (the classes Rust gives each triangle), and what each means.
 // Fixed colours rather than theme tokens: green, red and blue carry the meaning in both themes.
 import type { CompareSurface, CompareView, PartAnalysis, WallSettings } from "./types";
+import { t } from "../texts";
 
 /** Colour class → colour. 0 is the part itself, drawn grey while an analysis is on show. */
 export const ANALYSIS_COLORS = ["#a3a9b1", "#3aa757", "#d64541", "#3b6fd4"] as const;
@@ -14,27 +15,27 @@ export function legendOf(a: PartAnalysis): { cls: number; label: string }[] {
   switch (a.kind) {
     case "skin":
       return [
-        ...(a.result.up.analyzed ? [{ cls: GREEN_CLASS, label: "Upskins" }] : []),
-        ...(a.result.down.analyzed ? [{ cls: RED_CLASS, label: "Downskins" }] : []),
-        { cls: PART_CLASS, label: "The rest of the part" },
+        ...(a.result.up.analyzed ? [{ cls: GREEN_CLASS, label: t("Upskins") }] : []),
+        ...(a.result.down.analyzed ? [{ cls: RED_CLASS, label: t("Downskins") }] : []),
+        { cls: PART_CLASS, label: t("The rest of the part") },
       ];
     case "support":
       // Rust marks a triangle that needs support with class 1; the view paints it red.
       return [
-        { cls: RED_CLASS, label: "Needs support" },
-        { cls: PART_CLASS, label: "The rest of the part" },
+        { cls: RED_CLASS, label: t("Needs support") },
+        { cls: PART_CLASS, label: t("The rest of the part") },
       ];
     case "removability":
       return [
-        { cls: GREEN_CLASS, label: "Lifts out" },
-        { cls: RED_CLASS, label: "Trapped" },
+        { cls: GREEN_CLASS, label: t("Lifts out") },
+        { cls: RED_CLASS, label: t("Trapped") },
       ];
     case "wall": {
-      const t = a.settings.threshold;
+      const item = a.settings.threshold;
       if (a.settings.colors === "red-green")
         return [
-          { cls: RED_CLASS, label: `Thinner than ${t} mm` },
-          { cls: GREEN_CLASS, label: `${t} mm or thicker` },
+          { cls: RED_CLASS, label: t("Thinner than {t} mm", { t: item }) },
+          { cls: GREEN_CLASS, label: t("{t} mm or thicker", { t: item }) },
         ];
       return [];
     }

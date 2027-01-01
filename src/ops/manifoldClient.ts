@@ -5,6 +5,7 @@ import type { MeshData } from "../store";
 import type { WorkerJob, WorkerPart, WorkerReply } from "./manifold.worker";
 import type { BooleanOp, BooleanOutcome, BooleanProgress, SplitOutcome } from "./manifoldOps";
 import type { CutPlane } from "./types";
+import { t } from "../texts";
 
 type Outcome = BooleanOutcome | SplitOutcome;
 
@@ -97,7 +98,7 @@ function send<T extends Outcome>(job: WorkerJob, transfer: ArrayBuffer[], onProg
     try {
       current = worker ?? start();
     } catch (err) {
-      reject(new Error(sentence("Could not start the geometry engine", err)));
+      reject(new Error(sentence(t("Could not start the geometry engine"), err)));
       return;
     }
     const id = nextId++;
@@ -106,7 +107,7 @@ function send<T extends Outcome>(job: WorkerJob, transfer: ArrayBuffer[], onProg
       current.postMessage({ id, ...job }, transfer);
     } catch (err) {
       waiting.delete(id);
-      reject(new Error(sentence("Could not send the parts to the geometry engine", err)));
+      reject(new Error(sentence(t("Could not send the parts to the geometry engine"), err)));
     }
   });
 }
@@ -121,7 +122,7 @@ function start(): Worker {
       return;
     }
     if (!reply.ok) {
-      const lead = reply.stage === "load" ? "Could not load the geometry engine" : "The geometry engine failed";
+      const lead = reply.stage === "load" ? t("Could not load the geometry engine") : t("The geometry engine failed");
       fail(sentence(lead, reply.detail));
       return;
     }
@@ -135,10 +136,10 @@ function start(): Worker {
   started.onerror = (event: ErrorEvent) => {
     if (started !== worker) return;
     event.preventDefault();
-    fail(sentence("Could not start the geometry engine", event.message ?? ""));
+    fail(sentence(t("Could not start the geometry engine"), event.message ?? ""));
   };
   started.onmessageerror = () => {
-    if (started === worker) fail("Could not read the geometry engine's reply.");
+    if (started === worker) fail(t("Could not read the geometry engine's reply."));
   };
   worker = started;
   return started;

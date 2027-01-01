@@ -597,7 +597,7 @@ fn a_piece_on_feet_too_thin_to_keep_is_told() {
         let shape = repaired_block(neck, 2);
         assert_eq!(shape["alarming"], true, "{neck:?}: {shape}");
         assert_eq!(
-            shape["summary"][0],
+            common::english(&shape["summary"][0]),
             "A piece that was joined to the part came loose: 3.00 × 3.00 × 2.00 mm at (5.00, 5.00, \
              3.00). Its joint in the original was too thin to keep: thicken its feet in the model.",
             "{neck:?}"
@@ -863,7 +863,7 @@ fn extended_repair_through_the_app_path() {
             // The result is closed, so no warning may still say holes are open.
             for r in &reports {
                 for w in r["warnings"].as_array().unwrap() {
-                    let w = w.as_str().unwrap();
+                    let w = common::english(w);
                     assert!(
                         !w.contains("could not be closed"),
                         "{path}: {}: {w}",

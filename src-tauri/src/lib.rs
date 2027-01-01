@@ -24,6 +24,7 @@ mod save_dialog;
 pub mod stats;
 #[doc(hidden)]
 pub mod test_dir;
+pub mod texts;
 pub mod workers;
 
 use tauri::menu::{Menu, MenuEvent, MenuItem};

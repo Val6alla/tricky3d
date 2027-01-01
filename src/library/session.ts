@@ -24,9 +24,10 @@ import { CATEGORIES, useLibrary, type FieldValue, type LibraryCategory, type Lib
 import { releaseThumbnails, thumbnail } from "./thumbnails";
 import { CLOSE_LABEL_FIRST, isLabelOpen } from "../label/session";
 import { nextJob } from "../jobs";
+import { mid, msg, t } from "../texts";
 
 /** Main-document commands that would add or change parts refuse with this while the library is open. */
-export const CLOSE_LIBRARY_FIRST = "Close the part library first.";
+export const CLOSE_LIBRARY_FIRST = msg("Close the part library first.");
 
 // ---------------------------------------------------------------------------------------------
 // The form (pure)
@@ -59,11 +60,11 @@ export function defaultValues(item: LibraryItem): Record<string, FieldValue> {
 /** Why a number field's text cannot be used, or null. */
 export function fieldProblem(param: NumberParam, text: string): string | null {
   const v = parseNumber(text);
-  if (v === null) return "Enter a number.";
-  if (param.integer && !Number.isInteger(v)) return "Enter a whole number.";
+  if (v === null) return t("Enter a number.");
+  if (param.integer && !Number.isInteger(v)) return t("Enter a whole number.");
   if (v < param.min || v > param.max) {
     const unit = param.unit === "%" || param.unit === "°" ? param.unit : param.unit ? ` ${param.unit}` : "";
-    return `Enter ${valueText(param.min)}${unit} to ${valueText(param.max)}${unit}.`;
+    return t("Enter {min}{unit} to {max}{unit}.", { min: valueText(param.min), unit, max: valueText(param.max) });
   }
   return null;
 }
@@ -76,12 +77,12 @@ export function valueProblem(param: LibraryParam, value: FieldValue | undefined)
       return fieldProblem(param, String(v));
     case "text": {
       const length = [...String(v)].length;
-      return length > param.maxLength ? `Enter at most ${param.maxLength} characters.` : null;
+      return length > param.maxLength ? t("Enter at most {max} characters.", { max: param.maxLength }) : null;
     }
     case "choice": {
       const option = param.options.find((o) => o.value === v);
-      if (!option) return "Pick one of the choices.";
-      return option.soon ? `${option.label} is not available yet.` : null;
+      if (!option) return t("Pick one of the choices.");
+      return option.soon ? t("{option} is not available yet.", { option: option.label }) : null;
     }
     default:
       return null;
@@ -179,12 +180,12 @@ export async function openPartLibrary(): Promise<void> {
   if (isMeasureOpen()) return toast(CLOSE_MEASURE_FIRST);
   if (isLabelOpen()) return toast(CLOSE_LABEL_FIRST);
   if (meshOperationRunning()) return toast(WAIT_MESSAGE);
-  if (browserOnly("The part library")) return;
+  if (browserOnly(t("The part library"))) return;
   if (!state().catalog) {
     try {
       useLibrary.setState({ catalog: await fetchLibraryCatalog() });
     } catch (err) {
-      toast(errorMessage(err, "Could not load the part library"), "error");
+      toast(errorMessage(err, t("Could not load the part library")), "error");
       return;
     }
     // A second click while the catalog loaded opened it already.
@@ -252,7 +253,7 @@ export function pickPrimitive(id: string): void {
   const item = itemOf(id);
   if (!current || !item) return;
   if (item.soon) {
-    toast(`${item.label} is not available yet: ${item.soon}`);
+    toast(t("{label} is not available yet: {soon}", { label: t(item.label), soon: t(item.soon) }));
     return;
   }
   const name = current.nameEdited ? current.name : defaultName(item.label, useStore.getState().parts.map((p) => p.name));
@@ -289,7 +290,7 @@ export async function choosePicture(): Promise<void> {
     setSession({ triangles: null });
     redrawPickedTile(0);
   } catch (err) {
-    toast(errorMessage(err, "Could not read the picture"), "error");
+    toast(errorMessage(err, t("Could not read the picture")), "error");
   }
 }
 
@@ -380,19 +381,19 @@ export async function createPart(): Promise<void> {
   const { params, errors } = parseValues(item, current.values);
   const wrong = item.params.find((p) => errors[p.key]);
   if (wrong) {
-    toast(`${wrong.label}: ${errors[wrong.key]}`, "warn");
+    toast(`${t(wrong.label)}: ${errors[wrong.key]}`, "warn");
     return;
   }
   const parts = item.input === "parts" ? selectedParts() : [];
   if (item.input === "parts" && parts.length === 0) {
-    toast(`Select the part to make the ${item.label.toLowerCase()} from first: click it in the parts list.`, "warn");
+    toast(t("Select the part to make the {label} from first: click it in the parts list.", { label: mid(t(item.label)) }), "warn");
     return;
   }
   stopPreview();
   const name = current.name.trim() || item.label;
   const job = nextJob();
   useLibrary.setState({ busy: { job, cancelling: false, fraction: 0 } });
-  const task = startTask(`Creating ${name}`);
+  const task = startTask(t("Creating {name}", { name }));
   try {
     const built = await buildItem(item.id, params, job, {
       parts: parts.map(partMesh),
@@ -409,11 +410,11 @@ export async function createPart(): Promise<void> {
     const [x, y] = store.platform;
     const matrix = built.world ? [...IDENTITY] : translation(x / 2, y / 2, 0);
     const source = sourceOf(parts) ?? undefined;
-    store.addParts([{ name, mesh: built.mesh, matrix, source }], `Create ${name}`);
+    store.addParts([{ name, mesh: built.mesh, matrix, source }], t("Create {name}", { name }));
     useLibrary.setState({ busy: null });
     closePartLibrary();
   } catch (err) {
-    if (err !== CANCELLED && isLibraryOpen()) toast(errorMessage(err, `Could not create ${name}`), "error");
+    if (err !== CANCELLED && isLibraryOpen()) toast(errorMessage(err, t("Could not create {name}", { name })), "error");
   } finally {
     task.end();
     if (state().busy?.job === job) useLibrary.setState({ busy: null });

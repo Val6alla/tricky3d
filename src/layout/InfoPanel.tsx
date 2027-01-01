@@ -4,6 +4,7 @@ import { computeAreasInBackground, infoRows, sameAreaWork, selectionText, type S
 import { cachedStats, loadStats } from "../meshCache";
 import { targetIds, useStore, type AppState, type MeshData, type Part } from "../store";
 import "./info.css";
+import { t, useLanguage } from "../texts";
 
 /** Meshes whose stats could not be measured (plain browser, or Rust failed): shown as "—", not retried. */
 const unavailable = new WeakSet<MeshData>();
@@ -48,13 +49,14 @@ function useFrameSlice(): Slice {
 }
 
 export function InfoPanel() {
+  const texts = useLanguage();
   const { targets, selected, total } = useFrameSlice();
   // Bumped when stats or a background area arrive; both live in caches outside React.
   const [version, bump] = useReducer((n: number) => n + 1, 0);
 
   // The heavy parts are cached: stats per mesh, bounds per Part object, exact areas per Part object
   // and per mesh + linear part. During a drag this redoes only what the new matrices affect.
-  const info = useMemo(() => infoRows(targets, statsOf), [targets, version]);
+  const info = useMemo(() => infoRows(targets, statsOf), [targets, version, texts]);
 
   useEffect(() => {
     let live = true;
@@ -84,10 +86,10 @@ export function InfoPanel() {
       <dl className="rpanel-info">
         {info.rows.map((row) => (
           <div key={row.label}>
-            <dt>{row.label}</dt>
+            <dt>{t(row.label)}</dt>
             <dd className={row.status === "value" ? "info-value" : undefined}>
               {row.warning && (
-                <span className="info-warning" role="img" title={row.warning} aria-label={row.warning}>
+                <span className="info-warning" role="img" title={t(row.warning)} aria-label={t(row.warning)}>
                   <TriangleAlert size={13} aria-hidden="true" />
                 </span>
               )}

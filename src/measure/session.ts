@@ -22,9 +22,10 @@ import { emptySession, LAST_TOOL_KEY, useMeasure, type MeasurePanelTab, type Mea
 import { DEFAULT_TOOL, clicksFor, toolById, toolForGroup, type MeasureTool, type ToolGroup } from "./tools";
 import type { Measurement } from "./types";
 import { CLOSE_LABEL_FIRST, isLabelOpen } from "../label/session";
+import { msg, t } from "../texts";
 
 /** Main-document commands that would move or change the parts refuse with this while the mode is open. */
-export const CLOSE_MEASURE_FIRST = "Close Measure first.";
+export const CLOSE_MEASURE_FIRST = msg("Close Measure first.");
 
 const state = () => useMeasure.getState();
 const session = () => useMeasure.getState().session;
@@ -88,7 +89,7 @@ export function openMeasure(tool: string = state().lastTool): void {
   if (isLibraryOpen()) return toast(CLOSE_LIBRARY_FIRST);
   if (isLabelOpen()) return toast(CLOSE_LABEL_FIRST);
   if (meshOperationRunning()) return toast(WAIT_MESSAGE);
-  if (browserOnly("Measuring")) return;
+  if (browserOnly(t("Measuring"))) return;
   const picked = toolById(tool) ? tool : DEFAULT_TOOL;
   useMeasure.setState({ session: emptySession(picked), busy: false });
   rememberTool(picked);
@@ -164,14 +165,14 @@ export function allMeasurements(parts: readonly Part[] = store().parts): { part:
 export function deleteMeasurement(id: string): void {
   const owner = store().parts.find((p) => p.measurements?.some((m) => m.id === id));
   if (!owner) return;
-  store().setMeasurements(new Map([[owner.id, (owner.measurements ?? []).filter((m) => m.id !== id)]]), "Delete measurement");
+  store().setMeasurements(new Map([[owner.id, (owner.measurements ?? []).filter((m) => m.id !== id)]]), msg("Delete measurement"));
   if (session()?.selected === id) setSession({ selected: null });
 }
 
 /** Reset: deletes every measurement of the project as one undo step, and the one in progress. */
 export function resetMeasurements(): void {
   const changes = new Map(store().parts.filter((p) => (p.measurements ?? []).length > 0).map((p) => [p.id, [] as Measurement[]]));
-  if (changes.size > 0) store().setMeasurements(changes, "Delete measurements");
+  if (changes.size > 0) store().setMeasurements(changes, msg("Delete measurements"));
   setSession({ picks: [], points: [], owner: null, selected: null });
 }
 
@@ -247,7 +248,7 @@ export async function measureClick(hit: MeasureHit): Promise<void> {
     }
     finish(tool, owner, picks);
   } catch (err) {
-    if (unchanged(current)) toast(errorMessage(err, "Could not measure there"), "warn");
+    if (unchanged(current)) toast(errorMessage(err, t("Could not measure there")), "warn");
   } finally {
     useMeasure.setState({ busy: false });
   }
@@ -258,7 +259,7 @@ function finish(tool: MeasureTool, owner: Part, picks: PendingFeature[]) {
   const { axes, diameter } = state().options;
   const measurement: Measurement = { id: `m${Date.now().toString(36)}${++measureSeq}`, tool: tool.id, features: picks.map((p) => p.feature), axes: [...axes], diameter };
   const now = store().parts.find((p) => p.id === owner.id) ?? owner;
-  store().setMeasurements(new Map([[owner.id, [...(now.measurements ?? []), measurement]]]), "Measure");
+  store().setMeasurements(new Map([[owner.id, [...(now.measurements ?? []), measurement]]]), msg("Measure"));
   setSession({ picks: [], points: [], owner: null, selected: measurement.id });
 }
 
@@ -286,7 +287,7 @@ export async function refreshResults(): Promise<void> {
       try {
         entry = { matrix: part.matrix, result: await measureEvaluate(tool.op, measurement.features, part.matrix), error: null };
       } catch (err) {
-        entry = { matrix: part.matrix, result: null, error: errorMessage(err, "Could not work it out") };
+        entry = { matrix: part.matrix, result: null, error: errorMessage(err, t("Could not work it out")) };
       }
       // The part may have moved again, or the mode closed, while Rust worked.
       const now = store().parts.find((p) => p.id === part.id);

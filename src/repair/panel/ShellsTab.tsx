@@ -14,6 +14,7 @@ import { selectTriangles } from "../session";
 import { useRepair } from "../store";
 import type { ShellRow } from "../types";
 import { cx } from "./controls";
+import { msg, t, tn } from "../../texts";
 
 export type ShellColumn = "triangles" | "area" | "bboxVolume" | "volume" | "watertight";
 
@@ -29,12 +30,12 @@ export const DEFAULT_SORT: ShellSort = { column: "triangles", descending: true }
 export const MAX_ROWS = 2000;
 
 export const COLUMNS: { id: ShellColumn; label: string; unit?: string; title: string }[] = [
-  { id: "triangles", label: "Triangles", title: "Triangles" },
-  { id: "area", label: "Area", unit: "cm²", title: "Area (cm²)" },
-  { id: "bboxVolume", label: "Box volume", unit: "cm³", title: "Bounding box volume (cm³)" },
-  { id: "volume", label: "Volume", unit: "cm³", title: "Volume (cm³); — for a shell that is not watertight" },
+  { id: "triangles", label: msg("Triangles"), title: msg("Triangles") },
+  { id: "area", label: msg("Area"), unit: "cm²", title: msg("Area (cm²)") },
+  { id: "bboxVolume", label: msg("Box volume"), unit: "cm³", title: msg("Bounding box volume (cm³)") },
+  { id: "volume", label: msg("Volume"), unit: "cm³", title: msg("Volume (cm³); — for a shell that is not watertight") },
   // A soft hyphen lets the header break as "Water-tight" in a narrow panel.
-  { id: "watertight", label: "Water­tight", title: "Watertight: every edge of the shell has exactly two triangles" },
+  { id: "watertight", label: msg("Water­tight"), title: msg("Watertight: every edge of the shell has exactly two triangles") },
 ];
 
 function sortValue(row: ShellRow, column: ShellColumn): number | null {
@@ -98,8 +99,8 @@ export function shellCells(row: ShellRow): string[] {
 /** "27 shells, 3 not watertight". */
 export function shellsSummary(rows: readonly ShellRow[]): string {
   const open = rows.filter((r) => !r.watertight).length;
-  const shells = `${formatCount(rows.length)} ${rows.length === 1 ? "shell" : "shells"}`;
-  return open === 0 ? shells : `${shells}, ${formatCount(open)} not watertight`;
+  const shells = tn("{n} shell", "{n} shells", rows.length, { n: formatCount(rows.length) });
+  return open === 0 ? shells : t("{shells}, {open} not watertight", { shells, open: formatCount(open) });
 }
 
 const NO_ROWS: ReadonlySet<number> = new Set();
@@ -184,7 +185,7 @@ export function ShellsTab({ active }: { active: boolean }) {
           setCursor(null);
         },
         (err: unknown) => {
-          if (request.current === id) setFailure({ mesh: m, message: errorMessage(err, "Could not list the shells") });
+          if (request.current === id) setFailure({ mesh: m, message: errorMessage(err, t("Could not list the shells")) });
         },
       )
       .finally(() => {
@@ -218,29 +219,29 @@ export function ShellsTab({ active }: { active: boolean }) {
   }
 
   let note: string;
-  if (!desktop) note = "The shell list needs the tricky3D desktop app.";
+  if (!desktop) note = t("The shell list needs the tricky3D desktop app.");
   else if (failure && failure.mesh === mesh) note = failure.message;
-  else if (loading) note = "Listing the shells…";
+  else if (loading) note = t("Listing the shells…");
   else if (!list) note = "";
-  else if (!current) note = busy ? "The working copy is changing; the list follows when the repair is done." : "Listing the shells…";
-  else note = shellsSummary(list.rows) + (order.length > MAX_ROWS ? `. The first ${formatCount(MAX_ROWS)} in this order are listed.` : ".");
+  else if (!current) note = busy ? t("The working copy is changing; the list follows when the repair is done.") : t("Listing the shells…");
+  else note = order.length > MAX_ROWS ? t("{shells}. The first {n} in this order are listed.", { shells: shellsSummary(list.rows), n: formatCount(MAX_ROWS) }) : `${shellsSummary(list.rows)}.`;
 
   return (
     <div className="rp-body">
       <div className="rp-row">
-        <label className="clip-check" title="Clicking a row selects that shell's triangles">
+        <label className="clip-check" title={t("Clicking a row selects that shell's triangles")}>
           <input type="checkbox" checked={autoSelect} onChange={(e) => useRepair.getState().setShellsAutoSelect(e.target.checked)} />
-          Auto-select
+          {t("Auto-select")}
         </label>
         <button
           type="button"
           className="clip-btn rp-push"
-          title="List the shells of the working copy again"
+          title={t("List the shells of the working copy again")}
           disabled={!desktop || !mesh || loading !== null}
           onClick={() => mesh && load(mesh)}
         >
           <RefreshCw size={13} aria-hidden="true" />
-          Refresh
+          {t("Refresh")}
         </button>
       </div>
       {note && <p className="rpanel-muted">{note}</p>}
@@ -298,7 +299,7 @@ export function ShellTable({ rows, order, sort, picked, cursor, stale, onSort, o
       <table
         className={cx("rp-shells", stale && "is-stale")}
         role="grid"
-        aria-label="Shells"
+        aria-label={t("Shells")}
         aria-rowcount={rows.length + 1}
         aria-activedescendant={cursor !== null ? rowId(cursor) : undefined}
         tabIndex={0}
@@ -311,8 +312,8 @@ export function ShellTable({ rows, order, sort, picked, cursor, stale, onSort, o
               const Arrow = sort.descending ? ArrowDown : ArrowUp;
               return (
                 <th key={c.id} scope="col" aria-sort={sorted ? (sort.descending ? "descending" : "ascending") : "none"}>
-                  <button type="button" title={`${c.title}. Click to sort.`} onClick={() => onSort(c.id)}>
-                    <span className="rp-th-label">{c.label}</span>
+                  <button type="button" title={t("{title}. Click to sort.", { title: t(c.title) })} onClick={() => onSort(c.id)}>
+                    <span className="rp-th-label">{t(c.label)}</span>
                     {/* The arrow goes on the unit line, so sorting does not widen the column. */}
                     <span className="rp-th-unit">
                       {sorted && <Arrow size={10} aria-hidden="true" />}

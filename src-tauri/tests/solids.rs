@@ -50,7 +50,7 @@ fn at(i: usize) -> [f64; 16] {
     trs([100.0 * i as f64 + 0.123, 7.0, 3.0], 0.0, 0.0, [1.0; 3])
 }
 
-fn run(tool: Value, meshes: &[Mesh]) -> Result<Bundle, String> {
+fn run(tool: Value, meshes: &[Mesh]) -> Result<Bundle, tricky3d_lib::texts::Text> {
     let out: Vec<OutMesh> = meshes
         .iter()
         .enumerate()
@@ -92,7 +92,7 @@ fn note(b: &Bundle, source: usize) -> String {
         .unwrap()
         .iter()
         .filter(|n| n["source"] == json!(source))
-        .map(|n| n["text"].as_str().unwrap())
+        .map(|n| common::english(&n["text"]))
         .collect()
 }
 

@@ -1,6 +1,7 @@
 // Names made from a pattern: Rename by pattern and Export many parts at once.
 import { partBounds } from "../mesh";
 import type { Part } from "../store";
+import { msg, t } from "../texts";
 
 export interface NamePattern {
   pattern: string;
@@ -13,7 +14,7 @@ export interface NamePattern {
 
 export const DEFAULT_PATTERN: NamePattern = { pattern: "{name}", start: 1, find: "", replace: "" };
 
-export const PATTERN_HELP = "{name} is the part's name, {n} a number, {nnn} the number with three digits, {group} its group, {size} its size in mm. Anything else stays as written.";
+export const PATTERN_HELP = msg("{name} is the part's name, {n} a number, {nnn} the number with three digits, {group} its group, {size} its size in mm. Anything else stays as written.");
 
 const sizeText = (p: Part): string => {
   const box = partBounds(p);
@@ -22,10 +23,10 @@ const sizeText = (p: Part): string => {
 
 /** What is wrong with the pattern, or null. */
 export function patternProblem({ pattern, start }: NamePattern): string | null {
-  if (pattern.trim() === "") return "Type a pattern.";
-  if (!Number.isInteger(start) || start < 0) return "The first number must be a whole number, 0 or more.";
+  if (pattern.trim() === "") return t("Type a pattern.");
+  if (!Number.isInteger(start) || start < 0) return t("The first number must be a whole number, 0 or more.");
   const unknown = [...pattern.matchAll(/\{([^{}]*)\}/g)].find(([, word]) => !/^(name|group|size|n+)$/.test(word));
-  return unknown ? `${unknown[0]} is not known. Use {name}, {n}, {group} or {size}.` : null;
+  return unknown ? t("{unknown} is not known. Use {name}, {n}, {group} or {size}.", { unknown: unknown[0] }) : null;
 }
 
 /** The name `p` makes for each part, numbered in the order given. A name that comes out empty stays the old one. */

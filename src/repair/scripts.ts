@@ -10,13 +10,15 @@ import { toast } from "../ui";
 import { exportScriptFile, fetchCatalog, importScriptFile, loadStoredScripts, saveStoredScripts } from "./ipc";
 import { useRepair } from "./store";
 import type { ActionId, ActionSpec, Catalog, ParamSpec, ParamValue, RepairScript, ScriptStep, StoredScripts } from "./types";
+import { scriptName } from "./format";
+import { msg, t } from "../texts";
 
 /** Ids of built-in scripts start with this; the user's own with OWN_PREFIX. */
 export const BUILTIN_PREFIX = "builtin.";
 export const OWN_PREFIX = "own.";
 
 /** The name a new script gets when none is typed. */
-export const NEW_SCRIPT_NAME = "New script";
+export const NEW_SCRIPT_NAME = msg("New script");
 
 // ---------------------------------------------------------------------------------------------
 // Catalog lookups (pure)
@@ -232,12 +234,12 @@ function paramProblem(spec: ParamSpec, value: unknown): string | null {
       const ok = typeof value === "number" && Number.isFinite(value) && (spec.min === undefined || value >= spec.min);
       if (ok) return null;
       const unit = spec.unit ? ` ${spec.unit}` : "";
-      return spec.min === undefined ? `${spec.label} must be a number` : `${spec.label} must be a number of ${spec.min}${unit} or more`;
+      return spec.min === undefined ? t("{label} must be a number", { label: t(spec.label) }) : t("{label} must be a number of {min}{unit} or more", { label: t(spec.label), min: spec.min, unit });
     }
     case "bool":
-      return typeof value === "boolean" ? null : `${spec.label} must be Yes or No`;
+      return typeof value === "boolean" ? null : t("{label} must be Yes or No", { label: t(spec.label) });
     case "choice":
-      return typeof value === "string" && (spec.choices ?? []).some((c) => c.id === value) ? null : `${spec.label} is not one of its choices`;
+      return typeof value === "string" && (spec.choices ?? []).some((c) => c.id === value) ? null : t("{label} is not one of its choices", { label: t(spec.label) });
   }
 }
 
@@ -252,16 +254,16 @@ export function scriptProblems(script: RepairScript, catalog: Catalog): string[]
     const n = i + 1;
     const spec = actionSpec(catalog, step.type);
     if (!spec) {
-      problems.push(`Step ${n} uses an action tricky3D does not know (${String(step.type)}).`);
+      problems.push(t("Step {step} uses an action tricky3D does not know ({type}).", { step: n, type: String(step.type) }));
       return;
     }
     if (!step.enabled) return;
-    if (!spec.implemented) problems.push(`Step ${n}, ${spec.label}, is not available yet.`);
-    else if (spec.needsSelection) problems.push(`Step ${n}, ${spec.label}, needs selected triangles, which a script does not have.`);
+    if (!spec.implemented) problems.push(t("Step {step}, {action}, is not available yet.", { step: n, action: t(spec.label) }));
+    else if (spec.needsSelection) problems.push(t("Step {step}, {action}, needs selected triangles, which a script does not have.", { step: n, action: t(spec.label) }));
     for (const p of spec.params) {
       if (!(p.id in step.params)) continue;
       const problem = paramProblem(p, step.params[p.id]);
-      if (problem) problems.push(`Step ${n}, ${spec.label}: ${problem}.`);
+      if (problem) problems.push(t("Step {step}, {action}: {problem}.", { step: n, action: t(spec.label), problem }));
     }
   });
   return problems;
@@ -331,13 +333,13 @@ export function loadScripts(): Promise<boolean> {
         writable = true;
       } catch (err) {
         writable = false;
-        toast(errorMessage(err, "Could not read your repair scripts"), "error");
+        toast(errorMessage(err, t("Could not read your repair scripts")), "error");
       }
       const clean = cleanStored(stored, catalog);
       useRepair.setState({ catalog, ownScripts: clean.scripts, order: clean.order });
       return true;
     } catch (err) {
-      toast(errorMessage(err, "Could not load the repair actions"), "error");
+      toast(errorMessage(err, t("Could not load the repair actions")), "error");
       return false;
     } finally {
       loading = null;
@@ -353,14 +355,14 @@ export function loadScripts(): Promise<boolean> {
 function persist(): Promise<boolean> {
   const turn = saving.then(async () => {
     if (!writable) {
-      toast("Your repair scripts file could not be read, so changes to scripts are not saved.", "warn");
+      toast(t("Your repair scripts file could not be read, so changes to scripts are not saved."), "warn");
       return false;
     }
     try {
       await saveStoredScripts({ scripts: repair().ownScripts, order: allScripts().map((s) => s.id) });
       return true;
     } catch (err) {
-      toast(errorMessage(err, "Could not save the repair scripts"), "error");
+      toast(errorMessage(err, t("Could not save the repair scripts")), "error");
       return false;
     }
   });
@@ -466,7 +468,7 @@ export async function importScript(): Promise<RepairScript | null> {
   try {
     imported = await importScriptFile();
   } catch (err) {
-    toast(errorMessage(err, "Could not import the script"), "error");
+    toast(errorMessage(err, t("Could not import the script")), "error");
     return null;
   }
   if (!imported) return null;
@@ -485,15 +487,15 @@ export async function importScript(): Promise<RepairScript | null> {
   useRepair.setState({ editingScriptId: script.id });
   await persist();
   for (const w of imported.warnings) toast(w, "warn");
-  toast(`Imported "${script.name}".`);
+  toast(t("Imported \"{script}\".", { script: scriptName(script) }));
   return script;
 }
 
 /** The export button: writes the script as a .json file chosen in the save dialog. */
 export async function exportScript(script: RepairScript): Promise<void> {
   try {
-    if (await exportScriptFile(script)) toast(`Exported "${script.name}".`);
+    if (await exportScriptFile(script)) toast(t("Exported \"{script}\".", { script: scriptName(script) }));
   } catch (err) {
-    toast(errorMessage(err, `Could not export "${script.name}"`), "error");
+    toast(errorMessage(err, t("Could not export \"{script}\"", { script: scriptName(script) })), "error");
   }
 }

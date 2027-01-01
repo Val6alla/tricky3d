@@ -17,6 +17,8 @@
 pub(crate) mod field;
 pub(crate) mod tidy;
 
+use crate::texts::{self, Text};
+use crate::{msg, text};
 use serde::{Deserialize, Serialize};
 
 use self::field::{Offset, Surface};
@@ -75,21 +77,29 @@ pub const MAX_THICKNESS: f64 = 1000.0;
 /// Most grid points sampled: the inside map and the solid each hold a bit per point.
 pub const MAX_POINTS: f64 = 4.0e9;
 
+pub(crate) fn thickness_fits(t: f64) -> bool {
+    t.is_finite() && t > 0.0 && t <= MAX_THICKNESS
+}
+
 /// The sentence for settings the dialog should not have let through; None when they are fine.
-pub fn settings_problem(s: &ShellSettings) -> Option<String> {
+pub fn settings_problem(s: &ShellSettings) -> Option<Text> {
     let (t, h) = (s.thickness, s.accuracy);
-    if !(t.is_finite() && t > 0.0 && t <= MAX_THICKNESS) {
-        return Some(format!(
-            "Enter a shell thickness greater than 0 and up to {MAX_THICKNESS} mm."
+    if !thickness_fits(t) {
+        return Some(text!(
+            "Enter a shell thickness greater than 0 and up to {max_thickness} mm.",
+            max_thickness = MAX_THICKNESS
         ));
     }
     if !(h.is_finite() && h >= MIN_CELL) {
-        return Some(format!("Enter an accuracy of at least {MIN_CELL} mm."));
+        return Some(text!(
+            "Enter an accuracy of at least {min_cell} mm.",
+            min_cell = MIN_CELL
+        ));
     }
     if h > t / 2.0 {
-        return Some(format!(
-            "Enter an accuracy of at most half the thickness ({} mm).",
-            round_mm(t / 2.0)
+        return Some(text!(
+            "Enter an accuracy of at most half the thickness ({size} mm).",
+            size = round_mm(t / 2.0)
         ));
     }
     None
@@ -100,7 +110,7 @@ pub fn settings_problem(s: &ShellSettings) -> Option<String> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shell {
     pub mesh: Option<Mesh>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Text>,
 }
 
 /// Generates the shell of `mesh`, a closed and oriented part in world space (the caller checks).
@@ -139,7 +149,7 @@ pub fn generate(mesh: &Mesh, s: &ShellSettings, control: &mut Control) -> Repair
             warnings,
         });
     };
-    control.stage("Tidying the mesh");
+    control.stage(msg!("Tidying the mesh"));
     let settings = tidy::Settings {
         cell: h,
         offset,
@@ -149,11 +159,10 @@ pub fn generate(mesh: &Mesh, s: &ShellSettings, control: &mut Control) -> Repair
     };
     let tidied = tidy::tidy(made, &surface, &settings, &mut control.sub(0.75, 0.85))?;
     if tidied.untouched && s.smooth {
-        warnings.push(
+        warnings.push(text!(
             "The result could not be smoothed without its triangles crossing, so it is left as \
              built."
-                .into(),
-        );
+        ));
     }
     let made = tidied.mesh;
     if matches!(offset, Offset::Inner(_))
@@ -172,11 +181,14 @@ pub fn generate(mesh: &Mesh, s: &ShellSettings, control: &mut Control) -> Repair
         ShellKind::OuterOffset | ShellKind::InnerOffset | ShellKind::HollowingShell => made,
         ShellKind::HollowPart | ShellKind::HollowPartImproved => {
             super::concat(&[mesh, &turned(made)]).map_err(|reason| {
-                RepairError::Failed(format!("Could not generate the shell: {reason}."))
+                RepairError::Failed(text!(
+                    "Could not generate the shell: {reason}.",
+                    reason = reason
+                ))
             })?
         }
     };
-    control.stage("Checking the result");
+    control.stage(msg!("Checking the result"));
     let checked = verify(&result, first_new, &mut control.sub(0.85, 1.0))?;
     let result = match s.kind {
         ShellKind::HollowingShell => turned(result),
@@ -186,11 +198,10 @@ pub fn generate(mesh: &Mesh, s: &ShellSettings, control: &mut Control) -> Repair
         return Err(RepairError::Failed(problem));
     }
     if checked.old_crossings {
-        warnings.push(
+        warnings.push(text!(
             "The original part has triangles that cross each other, and the result keeps them. \
              Repair the part to remove them."
-                .into(),
-        );
+        ));
     }
     control.progress(1.0);
     Ok(Shell {
@@ -244,7 +255,7 @@ pub(crate) fn cavity(
             warnings: vec![nothing_left(ShellKind::HollowPart, t)],
         });
     };
-    control.stage("Tidying the mesh");
+    control.stage(msg!("Tidying the mesh"));
     let settings = tidy::Settings {
         cell: h,
         offset,
@@ -255,11 +266,10 @@ pub(crate) fn cavity(
     let tidied = tidy::tidy(made, &surface, &settings, &mut control.sub(0.7, 0.85))?;
     let mut warnings = Vec::new();
     if tidied.untouched && smooth > 0 {
-        warnings.push(
+        warnings.push(text!(
             "The cavity could not be smoothed without its triangles crossing, so it is left as \
              built."
-                .into(),
-        );
+        ));
     }
     let made = tidied.mesh;
     let thin = thin_walls(&surface, &made, t, h, control.cancel_flag()).map(|thin| {
@@ -267,9 +277,13 @@ pub(crate) fn cavity(
         (thin, text)
     });
     control.check()?;
-    control.stage("Checking the result");
-    let whole = super::concat(&[mesh, &turned(made.clone())])
-        .map_err(|reason| RepairError::Failed(format!("Could not hollow the part: {reason}.")))?;
+    control.stage(msg!("Checking the result"));
+    let whole = super::concat(&[mesh, &turned(made.clone())]).map_err(|reason| {
+        RepairError::Failed(text!(
+            "Could not hollow the part: {reason}.",
+            reason = reason
+        ))
+    })?;
     let checked = verify(&whole, mesh.triangle_count(), &mut control.sub(0.85, 1.0))?;
     if let Some(problem) = checked.problem() {
         return Err(RepairError::Failed(problem));
@@ -288,8 +302,8 @@ pub(crate) struct Cavity {
     /// The cavity's surface, facing out of the cavity solid; None when no cavity fits.
     pub mesh: Option<Mesh>,
     /// Where the walls are too thin to hollow, and the sentence saying so.
-    pub thin: Option<(ThinWalls, String)>,
-    pub warnings: Vec<String>,
+    pub thin: Option<(ThinWalls, Text)>,
+    pub warnings: Vec<Text>,
 }
 
 /// The offset surface, facing out of the offset solid; None when the solid is empty. Also Modify's
@@ -303,7 +317,7 @@ pub(crate) fn offset_surface(
     control: &mut Control,
 ) -> RepairResult<Option<Mesh>> {
     let grid = Grid::new(bounds, cell);
-    control.stage("Finding the inside");
+    control.stage(msg!("Finding the inside"));
     let inside = grid.classify(
         surface.points(),
         surface.triangles(),
@@ -312,14 +326,14 @@ pub(crate) fn offset_surface(
     );
     control.check()?;
     control.progress(0.2);
-    control.stage("Measuring distances");
+    control.stage(msg!("Measuring distances"));
     let mut solid = field::solid(&grid, &inside, surface, offset, &mut control.sub(0.2, 0.75))?;
     drop(inside);
     if improved {
         solid = field::open(&grid, &solid, control.cancel_flag());
         control.check()?;
     }
-    control.stage("Building the surface");
+    control.stage(msg!("Building the surface"));
     // Every grid edge the surface crosses lies within a diagonal step of it.
     let cap = 2.0 * cell;
     let tolerance = 1e-4 * cell;
@@ -409,10 +423,10 @@ fn grid_points(bounds: &Aabb, cell: f64) -> f64 {
         .product()
 }
 
-fn too_fine(cell: f64) -> String {
-    format!(
-        "An accuracy of {} mm is too fine for a part this size. Enter a larger value.",
-        round_mm(cell)
+fn too_fine(cell: f64) -> Text {
+    text!(
+        "An accuracy of {size} mm is too fine for a part this size. Enter a larger value.",
+        size = round_mm(cell)
     )
 }
 
@@ -423,16 +437,16 @@ fn round_mm(x: f64) -> String {
     if s == "-0" { "0".into() } else { s.into() }
 }
 
-fn nothing_left(kind: ShellKind, t: f64) -> String {
+fn nothing_left(kind: ShellKind, t: f64) -> Text {
     let twice = round_mm(2.0 * t);
     match kind {
-        ShellKind::HollowPart | ShellKind::HollowPartImproved => format!(
-            "No cavity fits: every wall of the part is thinner than {twice} mm, twice the shell \
-             thickness. No part was made."
+        ShellKind::HollowPart | ShellKind::HollowPartImproved => text!(
+            "No cavity fits: every wall of the part is thinner than {twice} mm, twice the shell thickness. No part was made.",
+            twice = twice
         ),
-        _ => format!(
-            "Nothing is left of the part: every wall is thinner than {twice} mm, twice the shell \
-             thickness. No part was made."
+        _ => text!(
+            "Nothing is left of the part: every wall is thinner than {twice} mm, twice the shell thickness. No part was made.",
+            twice = twice
         ),
     }
 }
@@ -522,11 +536,11 @@ pub(crate) fn thin_walls(
 
 /// "Walls thinner than 4 mm stay solid: about 12 % of the surface, at the top of the part (X 0 to
 /// 20, Y 0 to 3, Z 15 to 20 mm)."
-fn thin_message(kind: ShellKind, t: f64, thin: &ThinWalls, part: &Aabb) -> String {
+fn thin_message(kind: ShellKind, t: f64, thin: &ThinWalls, part: &Aabb) -> Text {
     let what = match kind {
-        ShellKind::HollowPart | ShellKind::HollowPartImproved => "stay solid, with no cavity",
-        ShellKind::HollowingShell => "get no hollowing shell",
-        _ => "are left out of the inner offset",
+        ShellKind::HollowPart | ShellKind::HollowPartImproved => msg!("stay solid, with no cavity"),
+        ShellKind::HollowingShell => msg!("get no hollowing shell"),
+        _ => msg!("are left out of the inner offset"),
     };
     let percent = (thin.share * 100.0).round().max(1.0);
     let b = &thin.bounds;
@@ -534,23 +548,27 @@ fn thin_message(kind: ShellKind, t: f64, thin: &ThinWalls, part: &Aabb) -> Strin
     // Spread over most of the part's box in every direction, a box says nothing.
     let everywhere = (0..3).all(|k| b[1][k] - b[0][k] >= 0.8 * (part[1][k] - part[0][k]));
     if everywhere {
-        return format!(
-            "Walls thinner than {twice} mm (twice the shell thickness) {what}: about {percent} % \
-             of the surface, all over the part."
+        return text!(
+            "Walls thinner than {twice} mm (twice the shell thickness) {what}: about {percent} % of the surface, all over the part.",
+            twice = twice,
+            what = Text::from(what),
+            percent = percent
         );
     }
     // A tenth of a millimetre is plenty to say where.
     let at = |x: f64| round_mm((x * 10.0).round() / 10.0);
-    format!(
-        "Walls thinner than {twice} mm (twice the shell thickness) {what}: about {percent} % of \
-         the surface, {} (X {} to {}, Y {} to {}, Z {} to {} mm).",
-        side(thin.centre, part),
-        at(b[0][0]),
-        at(b[1][0]),
-        at(b[0][1]),
-        at(b[1][1]),
-        at(b[0][2]),
-        at(b[1][2]),
+    text!(
+        "Walls thinner than {twice} mm (twice the shell thickness) {what}: about {percent} % of the surface, {side} (X {x1} to {x2}, Y {y1} to {y2}, Z {z1} to {z2} mm).",
+        twice = twice,
+        what = Text::from(what),
+        percent = percent,
+        side = Text::from(side(thin.centre, part)),
+        x1 = at(b[0][0]),
+        x2 = at(b[1][0]),
+        y1 = at(b[0][1]),
+        y2 = at(b[1][1]),
+        z1 = at(b[0][2]),
+        z2 = at(b[1][2])
     )
 }
 
@@ -571,15 +589,15 @@ pub(crate) fn side(p: P3, part: &Aabb) -> &'static str {
         .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
         .unwrap_or((0, 0.0));
     if value.abs() < 0.3 {
-        return "in the middle of the part";
+        return msg!("in the middle of the part");
     }
     match (axis, value > 0.0) {
-        (0, true) => "toward the +X side of the part",
-        (0, false) => "toward the −X side of the part",
-        (1, true) => "toward the +Y side of the part",
-        (1, false) => "toward the −Y side of the part",
-        (_, true) => "at the top of the part",
-        (_, false) => "at the bottom of the part",
+        (0, true) => msg!("toward the +X side of the part"),
+        (0, false) => msg!("toward the −X side of the part"),
+        (1, true) => msg!("toward the +Y side of the part"),
+        (1, false) => msg!("toward the −Y side of the part"),
+        (_, true) => msg!("at the top of the part"),
+        (_, false) => msg!("at the bottom of the part"),
     }
 }
 
@@ -598,23 +616,19 @@ pub(crate) struct Verified {
 }
 
 impl Verified {
-    pub(crate) fn problem(&self) -> Option<String> {
+    pub(crate) fn problem(&self) -> Option<Text> {
         let mut what = Vec::new();
         if !self.closed {
-            what.push("is not closed");
+            what.push(Text::from(msg!("is not closed")));
         }
         if !self.oriented {
-            what.push("is not oriented");
+            what.push(Text::from(msg!("is not oriented")));
         }
         if self.new_crossings > 0 {
-            what.push("has crossing triangles");
+            what.push(Text::from(msg!("has crossing triangles")));
         }
         (!what.is_empty()).then(|| {
-            format!(
-                "Generate shell made a result that {}, so no part was added. Try a smaller \
-                 accuracy value.",
-                what.join(" and ")
-            )
+            text!("Generate shell made a result that {what}, so no part was added. Try a smaller accuracy value.", what = texts::join(what, texts::and))
         })
     }
 }
@@ -660,7 +674,7 @@ pub struct Estimate {
     /// More than 4 GB.
     pub heavy: bool,
     /// Past what a run may take: the sentence saying so.
-    pub refused: Option<String>,
+    pub refused: Option<Text>,
 }
 
 /// One part for the estimate: its world box size (mm), surface area (mm²) and triangles.

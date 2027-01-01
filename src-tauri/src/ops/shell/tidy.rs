@@ -24,6 +24,7 @@
 
 use super::field::{Offset, Surface, level};
 use crate::mesh::Mesh;
+use crate::msg;
 pub(super) use crate::ops::collapse::near_other_sheets;
 use crate::ops::collapse::{
     self, Plan, Quadric, Rules, Scratch, Work, centre, lock_round, longest_side, moved, rounded,
@@ -88,13 +89,13 @@ pub(crate) fn tidy(
         let mut part = control.sub(attempt as f64 * span, (attempt + 1) as f64 * span);
         let mut work = Work::new(&mesh, s.longest.min(MAX_EDGE * s.cell));
         if s.smooth > 0 {
-            part.stage("Smoothing");
+            part.stage(msg!("Smoothing"));
             smooth(&mut work, surface, s, &locked, &mut part.sub(0.0, 0.3))?;
         }
-        part.stage("Reducing triangles");
+        part.stage(msg!("Reducing triangles"));
         reduce(&mut work, surface, s, &locked, &mut part.sub(0.3, 0.8))?;
         let tidied = work.finish();
-        part.stage("Checking the tidied mesh");
+        part.stage(msg!("Checking the tidied mesh"));
         let pairs = tritri::intersecting_pairs(&tidied, &mut part.sub(0.8, 1.0))?;
         if pairs.is_empty() {
             return Ok(Tidied {

@@ -1,7 +1,8 @@
 // Saved settings ("Manage settings"): presets by scope (a packing method, an analysis, a mesh tool), then by name,
 // each the settings as the dialog had them. Every group keeps its own file in the app's settings folder
 // (src-tauri/src/jobs/arrange.rs): packing presets, analysis presets and mesh tool presets. Pure helpers plus the IPC.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../rust";
+import { msg } from "../texts";
 
 export type PresetValues = Record<string, unknown>;
 
@@ -17,7 +18,7 @@ export interface PresetStore {
 }
 
 export const PACKING_PRESETS: PresetStore = {
-  what: "packing presets",
+  what: msg("packing presets"),
   load: () => invoke<PresetMap>("packing_presets_load"),
   save: (presets) => invoke("packing_presets_save", { presets }),
 };
@@ -30,8 +31,8 @@ function group(name: "analysis" | "modify", what: string): PresetStore {
   };
 }
 
-export const ANALYSIS_PRESETS = group("analysis", "analysis presets");
-export const TOOL_PRESETS = group("modify", "mesh tool presets");
+export const ANALYSIS_PRESETS = group("analysis", msg("analysis presets"));
+export const TOOL_PRESETS = group("modify", msg("mesh tool presets"));
 
 /** `presets` with `values` saved as `name` in `scope`, replacing one of that name. */
 export function presetsWith(presets: PresetMap, scope: string, name: string, values: PresetValues): PresetMap {

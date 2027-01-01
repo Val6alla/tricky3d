@@ -11,8 +11,10 @@ use super::region::{P2, Region};
 use super::{Build, Spec};
 use crate::library::Polygon;
 use crate::mesh::{Mesh, cross, dot, sub};
+use crate::msg;
 use crate::repair::exact::P3;
 use crate::repair::{Control, RepairResult, tritri};
+use crate::texts::Text;
 
 /// How far the plate stands off the surface (the bridge's length), mm.
 pub(crate) const GAP: f64 = 1.0;
@@ -20,9 +22,9 @@ pub(crate) const GAP: f64 = 1.0;
 const MAX_LEAN_DEGREES: f64 = 70.0;
 
 pub(crate) const LEAN: &str =
-    "The tag leans too far over the surface. Drag its handle further away from the part.";
+    msg!("The tag leans too far over the surface. Drag its handle further away from the part.");
 pub(crate) const HITS_PART: &str =
-    "The tag runs into the part. Drag its handle to point the tag away from the surface.";
+    msg!("The tag runs into the part. Drag its handle to point the tag away from the surface.");
 
 /// The plate's size round a caption of `width` × `height`: margin, plate width and height, and
 /// the bridge's width and thickness.
@@ -44,7 +46,7 @@ pub(crate) fn attach(
     text: &Region,
     width: f64,
     control: &mut Control,
-) -> RepairResult<Result<Mesh, String>> {
+) -> RepairResult<Result<Mesh, Text>> {
     let d = spec.tag_direction.and_then(unit).unwrap_or(frame.w);
     if dot(d, frame.w) < MAX_LEAN_DEGREES.to_radians().cos() {
         return Ok(Err(LEAN.into()));

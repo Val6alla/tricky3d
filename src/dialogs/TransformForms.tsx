@@ -24,6 +24,7 @@ import {
   type Targets,
 } from "../transformTools";
 import { ToolForm } from "./ToolForm";
+import { msg, t, tn } from "../texts";
 
 const AXES = ["X", "Y", "Z"] as const;
 const AXIS_IDS = [0, 1, 2] as const;
@@ -77,7 +78,7 @@ export function TransformPanel({ mode }: { mode: TransformMode }) {
     return (
       <ToolForm onApply={() => {}} applyDisabled>
         {summary}
-        <p className="dlg-note">Select a shown, unlocked part first.</p>
+        <p className="dlg-note">{t("Select a shown, unlocked part first.")}</p>
       </ToolForm>
     );
   }
@@ -90,12 +91,12 @@ export function TransformPanel({ mode }: { mode: TransformMode }) {
 }
 
 function Summary({ selected, targets, box }: { selected: number; targets: Targets; box: Bounds | null }) {
-  const parts = selected === 1 ? "1 part selected" : `${selected} parts selected`;
+  const parts = selected === 1 ? t("1 part selected") : t("{n} parts selected", { n: selected });
   const out = targets.hidden + targets.locked;
-  const left = out === 0 ? "" : ` · ${leftOutParts(targets)} ${out === 1 ? "is" : "are"} left out`;
+  const left = out === 0 ? "" : ` · ${tn("{parts} is left out", "{parts} are left out", out, { parts: leftOutParts(targets) })}`;
   return (
-    <section className="dlg-section" aria-label="Selected parts">
-      <h3 className="dlg-section-title">Selected parts</h3>
+    <section className="dlg-section" aria-label={t("Selected parts")}>
+      <h3 className="dlg-section-title">{t("Selected parts")}</h3>
       <p className="dlg-muted">
         {parts}
         {left}
@@ -109,7 +110,7 @@ function Summary({ selected, targets, box }: { selected: number; targets: Target
             </span>
           ))}
           <span className="dlg-label">
-            Position <span className="dlg-unit">mm</span>
+            {t("Position")} <span className="dlg-unit">mm</span>
           </span>
           {box.min.map((v, i) => (
             <span key={i} className="tf-val">
@@ -117,7 +118,7 @@ function Summary({ selected, targets, box }: { selected: number; targets: Target
             </span>
           ))}
           <span className="dlg-label">
-            Size <span className="dlg-unit">mm</span>
+            {t("Size")} <span className="dlg-unit">mm</span>
           </span>
           {boxSize(box).map((v, i) => (
             <span key={i} className="tf-val">
@@ -139,7 +140,7 @@ interface Option<T> {
 /** A row of buttons of which exactly one is pressed. */
 function Segmented<T extends string | number>(props: { label: string; value: T; options: Option<T>[]; onChange(value: T): void }) {
   return (
-    <div className="tf-seg" role="group" aria-label={props.label}>
+    <div className="tf-seg" role="group" aria-label={t(props.label)}>
       {props.options.map((o) => (
         <button
           key={o.value}
@@ -148,7 +149,7 @@ function Segmented<T extends string | number>(props: { label: string; value: T; 
           aria-pressed={o.value === props.value}
           onClick={() => props.onChange(o.value)}
         >
-          {o.label}
+          {typeof o.label === "string" ? t(o.label) : o.label}
         </button>
       ))}
     </div>
@@ -213,9 +214,9 @@ function ErrorText({ id, error }: { id: string; error: string | null }) {
 type MoveKind = "by" | RefPoint;
 
 const MOVE_KINDS: { value: MoveKind; label: string; help: string }[] = [
-  { value: "by", label: "Relative translation", help: "Distances to move the selection along each axis." },
-  { value: "min", label: "Absolute translation", help: "The lowest corner of the selection's box goes to this point. Z 0 puts it on the platform." },
-  { value: "centre", label: "Absolute translation on part centre", help: "The centre of the selection's box goes to this point." },
+  { value: "by", label: msg("Relative translation"), help: msg("Distances to move the selection along each axis.") },
+  { value: "min", label: msg("Absolute translation"), help: msg("The lowest corner of the selection's box goes to this point. Z 0 puts it on the platform.") },
+  { value: "centre", label: msg("Absolute translation on part centre"), help: msg("The centre of the selection's box goes to this point.") },
 ];
 
 /** Kept while the app runs, so the way of moving picked once stays picked. */
@@ -254,29 +255,29 @@ function MoveForm({ ids, box, summary }: FormProps) {
   function ok() {
     const v = fields.map(valueOf) as Vec3;
     if (!v.every((x) => Number.isFinite(x))) {
-      setError("Enter a number for X, Y and Z.");
+      setError(t("Enter a number for X, Y and Z."));
       return;
     }
     if (v.some((x) => Math.abs(x) > MAX_MM)) {
-      setError(`Enter values from -${MAX_MM} to ${MAX_MM} mm.`);
+      setError(t("Enter values from -{max} to {max} mm.", { max: MAX_MM }));
       return;
     }
-    transformParts(ids, kind === "by" ? translationMatrix(v) : moveToDelta(box, kind, v), "Move");
+    transformParts(ids, kind === "by" ? translationMatrix(v) : moveToDelta(box, kind, v), msg("Move"));
   }
 
   /** The box's corner or centre to X 0, Y 0, at the height it is. */
   function toLeftFront(ref: RefPoint) {
-    transformParts(ids, moveToDelta(box, ref, [0, 0, refPoint(box, ref)[2]]), "Move");
+    transformParts(ids, moveToDelta(box, ref, [0, 0, refPoint(box, ref)[2]]), msg("Move"));
   }
 
   return (
     <ToolForm onApply={ok}>
       {summary}
-      <div role="radiogroup" aria-label="How to move" className="dlg-choices">
+      <div role="radiogroup" aria-label={t("How to move")} className="dlg-choices">
         {MOVE_KINDS.map((k) => (
           <label key={k.value} className="dlg-check">
             <input type="radio" name={radioName} checked={kind === k.value} onChange={() => switchKind(k.value)} />
-            <span className="dlg-check-label">{k.label}</span>
+            <span className="dlg-check-label">{t(k.label)}</span>
           </label>
         ))}
       </div>
@@ -297,22 +298,22 @@ function MoveForm({ ids, box, summary }: FormProps) {
           </label>
         ))}
       </div>
-      <p className="dlg-help tf-help">{MOVE_KINDS.find((k) => k.value === kind)?.help}</p>
+      <p className="dlg-help tf-help">{t(MOVE_KINDS.find((k) => k.value === kind)?.help ?? "")}</p>
       <ErrorText id={errorId} error={error} />
-      <section className="dlg-section" aria-label="Quick actions">
-        <h3 className="dlg-section-title">Quick actions</h3>
+      <section className="dlg-section" aria-label={t("Quick actions")}>
+        <h3 className="dlg-section-title">{t("Quick actions")}</h3>
         <div className="tf-quick">
-          <button type="button" className="dlg-btn" onClick={() => toLeftFront("min")} title="The box's left front corner goes to X 0, Y 0; Z stays.">
-            To left/front
+          <button type="button" className="dlg-btn" onClick={() => toLeftFront("min")} title={t("The box's left front corner goes to X 0, Y 0; Z stays.")}>
+            {t("To left/front")}
           </button>
-          <button type="button" className="dlg-btn" onClick={() => toLeftFront("centre")} title="The box's centre goes to X 0, Y 0; Z stays.">
-            Centre to left/front
+          <button type="button" className="dlg-btn" onClick={() => toLeftFront("centre")} title={t("The box's centre goes to X 0, Y 0; Z stays.")}>
+            {t("Centre to left/front")}
           </button>
-          <button type="button" className="dlg-btn" onClick={placeOnPlatform} title="Each part goes down or up until it rests on the platform.">
-            To platform
+          <button type="button" className="dlg-btn" onClick={placeOnPlatform} title={t("Each part goes down or up until it rests on the platform.")}>
+            {t("To platform")}
           </button>
-          <button type="button" className="dlg-btn" onClick={centreOnPlatform} title="The selection goes to the middle of the platform; Z stays.">
-            To platform centre
+          <button type="button" className="dlg-btn" onClick={centreOnPlatform} title={t("The selection goes to the middle of the platform; Z stays.")}>
+            {t("To platform centre")}
           </button>
         </div>
       </section>
@@ -348,20 +349,20 @@ function RotateForm({ ids, box, summary }: FormProps) {
   function ok() {
     const degrees = parse(angle);
     if (!Number.isFinite(degrees) || Math.abs(degrees) > MAX_DEGREES) {
-      setError(`Enter an angle from -${MAX_DEGREES} to ${MAX_DEGREES}°.`);
+      setError(t("Enter an angle from -{max} to {max}°.", { max: MAX_DEGREES }));
       return;
     }
     const centre: Vec3 = pivot === "centre" ? centreOf(box) : [0, 0, 0];
-    transformParts(ids, rotateDelta(axis, degrees, centre), "Rotate");
+    transformParts(ids, rotateDelta(axis, degrees, centre), msg("Rotate"));
   }
 
   return (
     <ToolForm onApply={ok}>
       {summary}
       <div className="tf-row">
-        <span className="dlg-label">Axis</span>
+        <span className="dlg-label">{t("Axis")}</span>
         <Segmented<Axis>
-          label="Axis"
+          label={t("Axis")}
           value={axis}
           options={AXIS_IDS.map((i) => ({ value: i, label: AXES[i], className: `tf-axis tf-axis-${AXES[i].toLowerCase()}` }))}
           onChange={setAxis}
@@ -369,7 +370,7 @@ function RotateForm({ ids, box, summary }: FormProps) {
       </div>
       <div className="tf-row">
         <label className="dlg-label" htmlFor={angleId}>
-          Angle
+          {t("Angle")}
         </label>
         <div className="tf-inline">
           <span className="tf-with-unit">
@@ -390,26 +391,26 @@ function RotateForm({ ids, box, summary }: FormProps) {
                 key={q.degrees}
                 type="button"
                 className="tf-chip"
-                aria-label={`${q.degrees} degrees`}
+                aria-label={t("{n} degrees", { n: q.degrees })}
                 onClick={() => {
                   editAngle(String(q.degrees));
                   angleRef.current?.focus();
                 }}
               >
-                {q.label}
+                {t(q.label)}
               </button>
             ))}
           </span>
         </div>
       </div>
       <label className="tf-row">
-        <span className="dlg-label">Pivot</span>
+        <span className="dlg-label">{t("Pivot")}</span>
         <select className="dlg-input" value={pivot} onChange={(e) => setPivot(e.target.value as Pivot)}>
-          <option value="centre">Selection centre</option>
-          <option value="origin">Origin (0, 0, 0)</option>
+          <option value="centre">{t("Selection centre")}</option>
+          <option value="origin">{t("Origin (0, 0, 0)")}</option>
         </select>
       </label>
-      <p className="dlg-help tf-help">Positive angles turn counter-clockwise, seen from the +{AXES[axis]} side.</p>
+      <p className="dlg-help tf-help">{t("Positive angles turn counter-clockwise, seen from the +{axis} side.", { axis: AXES[axis] })}</p>
       <ErrorText id={errorId} error={error} />
     </ToolForm>
   );
@@ -496,7 +497,7 @@ function ScaleForm({ ids, box, summary }: FormProps) {
     }
     // One applied scale also ends Scale mode, as a scale gizmo drag does; a refused one leaves it on.
     if (!applyScale(ids, scaleAbout(factors, centreOf(box)))) {
-      setProblem({ error: "That scale cannot be applied. Try a value closer to 100 %.", bad: [] });
+      setProblem({ error: t("That scale cannot be applied. Try a value closer to 100 %."), bad: [] });
     }
   }
 
@@ -516,23 +517,23 @@ function ScaleForm({ ids, box, summary }: FormProps) {
       onApply={ok}
       extra={
         <button type="button" className="dlg-btn" onClick={reset}>
-          Reset
+          {t("Reset")}
         </button>
       }
     >
       {summary}
       <Segmented
-        label="How to scale"
+        label={t("How to scale")}
         value={bySize ? "size" : "percent"}
         options={[
-          { value: "percent", label: "By percentage" },
-          { value: "size", label: "To size" },
+          { value: "percent", label: t("By percentage") },
+          { value: "size", label: t("To size") },
         ]}
         onChange={(v) => switchBy(v === "size")}
       />
       <label className="dlg-check">
         <input type="checkbox" checked={keep} onChange={(e) => switchKeep(e.target.checked)} />
-        <span className="dlg-check-label">Keep proportions</span>
+        <span className="dlg-check-label">{t("Keep proportions")}</span>
       </label>
       <div className="tf-table">
         <span />
@@ -542,7 +543,7 @@ function ScaleForm({ ids, box, summary }: FormProps) {
           </span>
         ))}
 
-        <span className="dlg-label">Scale {unit("%")}</span>
+        <span className="dlg-label">{t("Scale")} {unit("%")}</span>
         {AXIS_IDS.map((i) =>
           bySize ? (
             <span key={i} className="tf-val is-result">
@@ -551,7 +552,7 @@ function ScaleForm({ ids, box, summary }: FormProps) {
           ) : (
             <NumberInput
               key={i}
-              label={`Scale ${AXES[i]} percent`}
+              label={t("Scale {axis} percent", { axis: AXES[i] })}
               value={percent[i].text}
               onChange={(text) => editPercent(i, text)}
               invalid={invalid(i)}
@@ -561,19 +562,19 @@ function ScaleForm({ ids, box, summary }: FormProps) {
           ),
         )}
 
-        <span className="dlg-label">Size now {unit("mm")}</span>
+        <span className="dlg-label">{t("Size now")} {unit("mm")}</span>
         {AXIS_IDS.map((i) => (
           <span key={i} className="tf-val">
             {format(current[i])}
           </span>
         ))}
 
-        <span className="dlg-label">New size {unit("mm")}</span>
+        <span className="dlg-label">{t("New size")} {unit("mm")}</span>
         {AXIS_IDS.map((i) =>
           bySize ? (
             <NumberInput
               key={i}
-              label={`New size ${AXES[i]} mm`}
+              label={t("New size {axis} mm", { axis: AXES[i] })}
               value={size[i].text}
               onChange={(text) => editSize(i, text)}
               invalid={invalid(i)}

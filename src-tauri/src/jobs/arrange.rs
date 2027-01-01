@@ -1,6 +1,8 @@
 //! Arrange (src/arrange/ipc.ts): Align, Duplicate, Lay flat, Rotate to smallest box, Orient and
 //! Pack. One command for all of them; the answer is new matrices, never meshes.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::cell::Cell;
 use std::path::Path;
 use std::time::Instant;
@@ -109,9 +111,14 @@ pub fn arrange(
     bundle: Bundle,
     jobs: &RepairJobs,
     emit: &mut dyn FnMut(&ArrangeProgress),
-) -> Result<Vec<u8>, String> {
-    const ACTION: &str = "Could not arrange the parts";
-    let damaged = || format!("{ACTION}: the request from the window is damaged.");
+) -> Result<Vec<u8>, Text> {
+    const ACTION: &str = msg!("Could not arrange the parts");
+    let damaged = || {
+        text!(
+            "{failed}: the request from the window is damaged.",
+            failed = Text::from(ACTION)
+        )
+    };
     let job = bundle
         .meta
         .get("job")
@@ -133,7 +140,13 @@ pub fn arrange(
         .into_iter()
         .enumerate()
         .map(|(n, m)| {
-            let (name, matrix) = checked_part(&m, n).map_err(|r| format!("{ACTION}: {r}."))?;
+            let (name, matrix) = checked_part(&m, n).map_err(|r| {
+                text!(
+                    "{failed}: {reason}.",
+                    failed = Text::from(ACTION),
+                    reason = r
+                )
+            })?;
             let target = m
                 .info
                 .get("target")
@@ -158,7 +171,7 @@ pub fn arrange(
                 rotation,
             })
         })
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect::<Result<Vec<_>, Text>>()?;
     let running = jobs.start(job);
     let cancel = running.cancel_flag();
     let best = Cell::new(None);
@@ -172,12 +185,15 @@ pub fn arrange(
     let mut control = Control::new(cancel, |f| events.send(f));
     let mut out = Map::new();
     let targets: Vec<&Part> = parts.iter().filter(|p| p.target).collect();
-    let boxes = |list: &[&Part]| -> Result<Vec<Aabb>, String> {
+    let boxes = |list: &[&Part]| -> Result<Vec<Aabb>, Text> {
         list.iter()
             .map(|p| {
-                p.world
-                    .bounds()
-                    .ok_or_else(|| format!("{ACTION}: a part has no geometry."))
+                p.world.bounds().ok_or_else(|| {
+                    text!(
+                        "{failed}: a part has no geometry.",
+                        failed = Text::from(ACTION)
+                    )
+                })
             })
             .collect()
     };
@@ -218,8 +234,12 @@ pub fn arrange(
             let [part] = targets.as_slice() else {
                 return Err(damaged());
             };
-            let turn = orient::lay_flat_at(&part.world, point, normal)
-                .ok_or_else(|| format!("{ACTION}: the part has no geometry."))?;
+            let turn = orient::lay_flat_at(&part.world, point, normal).ok_or_else(|| {
+                text!(
+                    "{failed}: the part has no geometry.",
+                    failed = Text::from(ACTION)
+                )
+            })?;
             out.insert(
                 "matrices".into(),
                 json!([matrix_json(&turn.apply(&part.matrix))]),
@@ -237,7 +257,12 @@ pub fn arrange(
                     Some(axes) => orient::min_box(&p.world, axes),
                     None => orient::lay_flat_auto(&p.world),
                 }
-                .ok_or_else(|| format!("{ACTION}: a part has no geometry."))?;
+                .ok_or_else(|| {
+                    text!(
+                        "{failed}: a part has no geometry.",
+                        failed = Text::from(ACTION)
+                    )
+                })?;
                 matrices.push(matrix_json(&turn.apply(&p.matrix)));
                 control.progress((i + 1) as f64 / targets.len() as f64);
             }
@@ -297,10 +322,12 @@ fn pack_parts(
     watch: &Watch,
     control: &mut Control,
     out: &mut Map<String, Value>,
-) -> Result<(), String> {
+) -> Result<(), Text> {
     let targets: Vec<&Part> = parts.iter().filter(|p| p.target).collect();
     if targets.is_empty() {
-        return Err("Could not pack the parts: there are no parts to pack.".into());
+        return Err(text!(
+            "Could not pack the parts: there are no parts to pack."
+        ));
     }
     let items: Vec<Item> = targets
         .iter()
@@ -341,12 +368,14 @@ fn pack_parts(
         collide::collisions(&bodies, &moved, &mut control.sub(0.85, 1.0)).map_err(run_error)?;
     if let Some(&(a, b)) = hits.first() {
         let more = match hits.len() {
-            1 => String::new(),
-            n => format!(" ({n} pairs in all)"),
+            1 => Text::default(),
+            n => text!(" ({n} pairs in all)", n = n),
         };
-        return Err(format!(
-            "Packing failed: \"{}\" and \"{}\" would collide{more}. Nothing was changed.",
-            names[a], names[b]
+        return Err(text!(
+            "Packing failed: \"{one}\" and \"{other}\" would collide{more}. Nothing was changed.",
+            one = names[a],
+            other = names[b],
+            more = more
         ));
     }
     let volume: f64 = items
@@ -385,39 +414,46 @@ pub const PRESETS_FILE: &str = "packing-presets.json";
 /// tool), then by name, as the packing presets do by method.
 pub fn preset_file(group: &str) -> Option<(&'static str, &'static str)> {
     match group {
-        "analysis" => Some(("analysis-presets.json", "analysis presets")),
-        "modify" => Some(("mesh-tool-presets.json", "mesh tool presets")),
+        "analysis" => Some(("analysis-presets.json", msg!("analysis presets"))),
+        "modify" => Some(("mesh-tool-presets.json", msg!("mesh tool presets"))),
         _ => None,
     }
 }
 
 /// `packing_presets_load`: the presets file in `dir`; empty before anything was saved there.
-pub fn load_presets(dir: &Path) -> Result<Map<String, Value>, String> {
-    load_preset_file(dir, PRESETS_FILE, "packing presets")
+pub fn load_presets(dir: &Path) -> Result<Map<String, Value>, Text> {
+    load_preset_file(dir, PRESETS_FILE, msg!("packing presets"))
 }
 
 /// `packing_presets_save`: see `save_preset_file`.
-pub fn save_presets(dir: &Path, presets: &Map<String, Value>) -> Result<(), String> {
-    save_preset_file(dir, PRESETS_FILE, "packing presets", presets)
+pub fn save_presets(dir: &Path, presets: &Map<String, Value>) -> Result<(), Text> {
+    save_preset_file(dir, PRESETS_FILE, msg!("packing presets"), presets)
 }
 
 /// The presets file `file` in `dir`; empty before anything was saved there. `what` names its
 /// contents in messages ("packing presets").
-pub fn load_preset_file(dir: &Path, file: &str, what: &str) -> Result<Map<String, Value>, String> {
+pub fn load_preset_file(
+    dir: &Path,
+    file: &str,
+    what: &'static str,
+) -> Result<Map<String, Value>, Text> {
     let text = match std::fs::read_to_string(dir.join(file)) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
         Err(e) => {
-            return Err(format!(
-                "Could not read your {what}: {}.",
-                formats::read_error(&e)
+            return Err(text!(
+                "{failed}: {reason}.",
+                failed = text!("Could not read your {what}", what = Text::from(what)),
+                reason = formats::read_error(&e)
             ));
         }
     };
     match serde_json::from_str::<Value>(&text) {
         Ok(Value::Object(all)) if all.values().all(Value::is_object) => Ok(all),
-        _ => Err(format!(
-            "Could not read your {what}: {file} in the settings folder is damaged."
+        _ => Err(text!(
+            "Could not read your {what}: {file} in the settings folder is damaged.",
+            what = Text::from(what),
+            file = file
         )),
     }
 }
@@ -427,14 +463,20 @@ pub fn load_preset_file(dir: &Path, file: &str, what: &str) -> Result<Map<String
 pub fn save_preset_file(
     dir: &Path,
     file: &str,
-    what: &str,
+    what: &'static str,
     presets: &Map<String, Value>,
-) -> Result<(), String> {
-    let fail = |reason: String| format!("Could not save your {what}: {reason}.");
+) -> Result<(), Text> {
+    let fail = |reason: Text| {
+        text!(
+            "Could not save your {what}: {reason}.",
+            what = Text::from(what),
+            reason = reason
+        )
+    };
     if !presets.values().all(Value::is_object) {
-        return Err(fail("they arrived in the wrong form".into()));
+        return Err(fail(text!("they arrived in the wrong form")));
     }
-    let mut text = serde_json::to_string_pretty(presets).map_err(|e| fail(e.to_string()))?;
+    let mut text = serde_json::to_string_pretty(presets).map_err(|e| fail(e.to_string().into()))?;
     text.push('\n');
     std::fs::create_dir_all(dir).map_err(|e| fail(formats::write_error(&e)))?;
     write_text(&dir.join(file), &text).map_err(|e| fail(formats::write_error(&e)))

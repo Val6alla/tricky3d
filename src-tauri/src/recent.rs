@@ -4,6 +4,8 @@
 //! put a path of its own choosing on it; opening an entry grants that file again. A file that is
 //! no longer there drops off the list the next time it is read.
 
+use crate::text;
+use crate::texts::Text;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -42,8 +44,8 @@ fn read(dir: &Path) -> Vec<Entry> {
         .unwrap_or_default()
 }
 
-fn write(dir: &Path, files: &[Entry]) -> Result<(), String> {
-    fs::create_dir_all(dir).map_err(|e| format!("Could not keep the recent files: {e}."))?;
+fn write(dir: &Path, files: &[Entry]) -> Result<(), Text> {
+    fs::create_dir_all(dir).map_err(|e| text!("Could not keep the recent files: {e}.", e = e))?;
     let stored = Stored {
         files: files.to_vec(),
     };
@@ -53,11 +55,11 @@ fn write(dir: &Path, files: &[Entry]) -> Result<(), String> {
         w.write_all(&json)?;
         Ok(w)
     })
-    .map_err(|e| format!("Could not keep the recent files: {e}."))
+    .map_err(|e| text!("Could not keep the recent files: {e}.", e = e))
 }
 
 /// Puts `path` first (once), keeping at most MAX.
-pub fn add(dir: &Path, path: &Path, kind: Kind) -> Result<(), String> {
+pub fn add(dir: &Path, path: &Path, kind: Kind) -> Result<(), Text> {
     let mut files = read(dir);
     // Compared as paths: the same file written with "/" or "\" is one entry.
     files.retain(|e| e.path.as_path() != path);

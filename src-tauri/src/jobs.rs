@@ -1,6 +1,8 @@
 //! The work behind each Tauri command as plain functions. src/commands.rs only moves it onto a
 //! background thread and converts IPC types, so tests run exactly what the app runs.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
@@ -51,7 +53,7 @@ pub use modify::{MODIFY_PROGRESS, ModifyProgress, modify_run};
 pub use solids::{SHAPE_PROGRESS, ShapeProgress, lighten, shape_run};
 
 /// `import_mesh`: reads, welds and measures a file; returns the bundle described in src/io/ipc.ts.
-pub fn import_mesh(path: &Path, merge: bool, progress: &mut Progress) -> Result<Vec<u8>, String> {
+pub fn import_mesh(path: &Path, merge: bool, progress: &mut Progress) -> Result<Vec<u8>, Text> {
     let options = formats::ImportOptions { merge, units: None };
     import_mesh_with(path, &options, progress)
 }
@@ -64,7 +66,7 @@ pub fn import_mesh_with(
     path: &Path,
     options: &formats::ImportOptions,
     progress: &mut Progress,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, Text> {
     let imported = formats::import_with(path, options, progress)?;
     let analyses = analyze_all(imported.parts.iter().map(|p| &p.mesh), progress);
     let mut meta = Map::new();
@@ -120,7 +122,7 @@ pub fn import_mesh_with(
 }
 
 /// `open_project`: reads a project 3MF with its parts' display fields and the platform size.
-pub fn open_project(path: &Path, progress: &mut Progress) -> Result<Vec<u8>, String> {
+pub fn open_project(path: &Path, progress: &mut Progress) -> Result<Vec<u8>, Text> {
     open_project_with_sources(path, progress).map(|(bytes, _)| bytes)
 }
 
@@ -149,7 +151,7 @@ fn paint_out(paint: &Option<Paint>) -> Extra<'_> {
 pub fn open_project_with_sources(
     path: &Path,
     progress: &mut Progress,
-) -> Result<(Vec<u8>, Vec<PathBuf>), String> {
+) -> Result<(Vec<u8>, Vec<PathBuf>), Text> {
     let project = project::open_file(path, progress)?;
     let sources: Vec<PathBuf> = project
         .parts
@@ -244,11 +246,16 @@ fn analyze_all<'a>(
     out
 }
 
-fn export_format(meta: &Map<String, Value>, file: &str) -> Result<ExportFormat, String> {
+fn export_format(meta: &Map<String, Value>, file: &str) -> Result<ExportFormat, Text> {
     meta.get("format")
         .and_then(Value::as_str)
         .and_then(ExportFormat::parse)
-        .ok_or_else(|| format!("Could not write \"{file}\": the export format is unknown."))
+        .ok_or_else(|| {
+            text!(
+                "Could not write \"{file}\": the export format is unknown.",
+                file = file
+            )
+        })
 }
 
 /// True when anything has the name `path`, a folder or a broken link too: writing would replace it.
@@ -261,7 +268,7 @@ fn is_there(path: &Path) -> bool {
 /// dialog asked before it gave the name of a file that is there, but knows nothing of the files
 /// colours go to beside it (formats::companion_names): unless the meta says `replace`, it writes
 /// nothing while any of those is there and returns their names, so the window can ask.
-pub fn export_mesh(bundle: Bundle) -> Result<Vec<String>, String> {
+pub fn export_mesh(bundle: Bundle) -> Result<Vec<String>, Text> {
     let path = path_field(&bundle.meta)?;
     let file = display_name(&path);
     let format = export_format(&bundle.meta, &file)?;
@@ -359,7 +366,7 @@ pub fn export_each(
     bundle: Bundle,
     cancel: &AtomicBool,
     report: &mut dyn FnMut(f64),
-) -> Result<EachResult, String> {
+) -> Result<EachResult, Text> {
     let path = path_field(&bundle.meta)?;
     let file = display_name(&path);
     let format = export_format(&bundle.meta, &file)?;
@@ -368,7 +375,12 @@ pub fn export_each(
     let folder = path
         .parent()
         .filter(|f| !f.as_os_str().is_empty())
-        .ok_or_else(|| format!("Could not export next to \"{file}\": it names no folder."))?;
+        .ok_or_else(|| {
+            text!(
+                "Could not export next to \"{file}\": it names no folder.",
+                file = file
+            )
+        })?;
     let parts = parts_from(&bundle, &file)?;
     // A shell on its own has no colours: which triangles it took is not kept.
     let split: Vec<(String, Matrix, std::borrow::Cow<Mesh>, Option<Look>)> = parts
@@ -495,14 +507,14 @@ pub fn export_each(
 
 /// `save_project`: writes a project 3MF, each part where it sits on the platform with its matrix
 /// kept in the metadata (src/project.rs).
-pub fn save_project(bundle: Bundle) -> Result<(), String> {
+pub fn save_project(bundle: Bundle) -> Result<(), Text> {
     let path = path_field(&bundle.meta)?;
     save_project_to(&path, &bundle)
 }
 
 /// Writes the project in `bundle` to `path` (the bundle's own path is not looked at): Save, and
 /// autosave into the app's data folder.
-pub fn save_project_to(path: &Path, bundle: &Bundle) -> Result<(), String> {
+pub fn save_project_to(path: &Path, bundle: &Bundle) -> Result<(), Text> {
     let path = path.to_path_buf();
     let file = display_name(&path);
     let platform = bundle
@@ -522,7 +534,12 @@ pub fn save_project_to(path: &Path, bundle: &Bundle) -> Result<(), String> {
                 _ => None,
             }
         })
-        .ok_or_else(|| format!("Could not save \"{file}\": the platform size is not valid."))?;
+        .ok_or_else(|| {
+            text!(
+                "Could not save \"{file}\": the platform size is not valid.",
+                file = file
+            )
+        })?;
     let parts = parts_from(bundle, &file)?;
     let out: Vec<PartOut> = parts
         .iter()
@@ -571,8 +588,8 @@ pub fn save_project_to(path: &Path, bundle: &Bundle) -> Result<(), String> {
 
 /// `find_pieces`: meta {pieces: LoosePiece[] (src/repair/types.ts)} and one mesh, a part's; each piece
 /// where it is in that mesh now, or null when it is gone or joined.
-pub fn find_pieces(bundle: Bundle) -> Result<Vec<Option<shape::Loose>>, String> {
-    let damaged = || "Could not check the loose pieces: the request is damaged.".to_string();
+pub fn find_pieces(bundle: Bundle) -> Result<Vec<Option<shape::Loose>>, Text> {
+    let damaged = || text!("Could not check the loose pieces: the request is damaged.");
     let wanted: Vec<shape::Wanted> = (bundle.meta.get("pieces"))
         .and_then(|p| serde_json::from_value(p.clone()).ok())
         .ok_or_else(damaged)?;
@@ -585,38 +602,40 @@ pub fn find_pieces(bundle: Bundle) -> Result<Vec<Option<shape::Loose>>, String> 
 }
 
 /// `mesh_stats`: measures each mesh in order.
-pub fn mesh_stats(bundle: Bundle) -> Result<Vec<MeshStats>, String> {
+pub fn mesh_stats(bundle: Bundle) -> Result<Vec<MeshStats>, Text> {
     bundle
         .meshes
         .iter()
         .map(|m| {
-            m.mesh
-                .check()
-                .map_err(|reason| format!("Could not measure the part: {reason}."))?;
+            m.mesh.check().map_err(|reason| {
+                text!("Could not measure the part: {reason}.", reason = reason)
+            })?;
             Ok(stats(&m.mesh))
         })
         .collect()
 }
 
-fn path_field(meta: &Map<String, Value>) -> Result<PathBuf, String> {
+fn path_field(meta: &Map<String, Value>) -> Result<PathBuf, Text> {
     match meta.get("path").and_then(Value::as_str) {
         Some(path) if !path.trim().is_empty() => Ok(PathBuf::from(path)),
-        _ => Err("Could not save: no file was chosen.".into()),
+        _ => Err(text!("Could not save: no file was chosen.")),
     }
 }
 
 /// (name, matrix, mesh) per part of a bundle, each mesh checked.
-fn parts_from<'b>(
-    bundle: &'b Bundle,
-    file: &str,
-) -> Result<Vec<(String, Matrix, &'b Mesh)>, String> {
+fn parts_from<'b>(bundle: &'b Bundle, file: &str) -> Result<Vec<(String, Matrix, &'b Mesh)>, Text> {
     bundle
         .meshes
         .iter()
         .enumerate()
         .map(|(n, m)| {
-            let (name, matrix) = checked_part(m, n)
-                .map_err(|reason| format!("Could not write \"{file}\": {reason}."))?;
+            let (name, matrix) = checked_part(m, n).map_err(|reason| {
+                text!(
+                    "Could not write \"{file}\": {reason}.",
+                    file = file,
+                    reason = reason
+                )
+            })?;
             Ok((name, matrix, &m.mesh))
         })
         .collect()
@@ -624,11 +643,17 @@ fn parts_from<'b>(
 
 /// A bundle mesh's part name and matrix (missing = identity), after `Mesh::check`. The error is a
 /// reason clause naming the part, for the caller's sentence.
-fn checked_part(m: &InMesh, n: usize) -> Result<(String, Matrix), String> {
+fn checked_part(m: &InMesh, n: usize) -> Result<(String, Matrix), Text> {
     let name = formats::clean_name(m.info.get("name").and_then(Value::as_str))
         .unwrap_or_else(|| format!("Part {}", n + 1));
-    let damaged = |reason: &str| format!("the data for \"{name}\" is damaged ({reason})");
-    m.mesh.check().map_err(|reason| damaged(&reason))?;
+    let damaged = |reason: Text| {
+        text!(
+            "the data for \"{name}\" is damaged ({reason})",
+            name = name,
+            reason = reason
+        )
+    };
+    m.mesh.check().map_err(damaged)?;
     let matrix = match m.info.get("matrix") {
         None | Some(Value::Null) => IDENTITY,
         Some(Value::Array(values)) => {
@@ -638,9 +663,9 @@ fn checked_part(m: &InMesh, n: usize) -> Result<(String, Matrix), String> {
                 .collect();
             values
                 .and_then(|v| Matrix::try_from(v.as_slice()).ok())
-                .ok_or_else(|| damaged("its matrix is not 16 numbers"))?
+                .ok_or_else(|| damaged(msg!("its matrix is not 16 numbers").into()))?
         }
-        Some(_) => return Err(damaged("its matrix is not 16 numbers")),
+        Some(_) => return Err(damaged(msg!("its matrix is not 16 numbers").into())),
     };
     Ok((name, matrix))
 }
@@ -651,7 +676,7 @@ fn checked_part(m: &InMesh, n: usize) -> Result<(String, Matrix), String> {
 
 /// Every mesh of an operation's bundle in world space: checked, then its matrix baked in.
 /// `action` starts the error sentence, such as "Could not split the part".
-fn world_meshes(bundle: Bundle, action: &str, join: bool) -> Result<Vec<Mesh>, String> {
+fn world_meshes(bundle: Bundle, action: &'static str, join: bool) -> Result<Vec<Mesh>, Text> {
     world_meshes_with(bundle, action, |_, baked| {
         join.then(|| join_coincident(baked)).flatten()
     })
@@ -660,16 +685,21 @@ fn world_meshes(bundle: Bundle, action: &str, join: bool) -> Result<Vec<Mesh>, S
 /// The parts in world space; `join` gets a part and what its matrix made of it, and may join vertices of that.
 fn world_meshes_with(
     bundle: Bundle,
-    action: &str,
+    action: &'static str,
     join: impl Fn(&Mesh, &Mesh) -> Option<Mesh>,
-) -> Result<Vec<Mesh>, String> {
+) -> Result<Vec<Mesh>, Text> {
     bundle
         .meshes
         .into_iter()
         .enumerate()
         .map(|(n, m)| {
-            let (_, matrix) =
-                checked_part(&m, n).map_err(|reason| format!("{action}: {reason}."))?;
+            let (_, matrix) = checked_part(&m, n).map_err(|reason| {
+                text!(
+                    "{failed}: {reason}.",
+                    failed = Text::from(action),
+                    reason = reason
+                )
+            })?;
             // The window's arrays already are world space for an identity matrix: no copy.
             if matrix == IDENTITY {
                 return Ok(m.mesh);
@@ -684,9 +714,9 @@ fn world_meshes_with(
 /// with two or more, in input order then shell order (largest first), info {"source": i, "stats"}
 /// plus problem edges. An input with one shell returns none. With {"keepCavities": true} a cavity stays with the
 /// shell round it (`ops::shells::split_bodies`).
-pub fn split_shells(bundle: Bundle) -> Result<Vec<u8>, String> {
+pub fn split_shells(bundle: Bundle) -> Result<Vec<u8>, Text> {
     let keep_cavities = bundle.meta.get("keepCavities").and_then(Value::as_bool);
-    let meshes = world_meshes(bundle, "Could not split the part", false)?;
+    let meshes = world_meshes(bundle, msg!("Could not split the part"), false)?;
     let mut counts = Vec::with_capacity(meshes.len());
     let mut results = Vec::new();
     let keep_cavities = keep_cavities == Some(true);
@@ -710,14 +740,23 @@ pub fn split_shells(bundle: Bundle) -> Result<Vec<u8>, String> {
 /// in the given order without welding one to another, info {"stats"} plus problem edges. Within
 /// an input, vertices its bake moved onto one position are joined (`join_coincident`), so the
 /// result holds each part as import would have read it from a file in world space.
-pub fn merge_meshes(bundle: Bundle) -> Result<Vec<u8>, String> {
-    const ACTION: &str = "Could not merge the parts";
+pub fn merge_meshes(bundle: Bundle) -> Result<Vec<u8>, Text> {
+    const ACTION: &str = msg!("Could not merge the parts");
     if bundle.meshes.len() < 2 {
-        return Err(format!("{ACTION}: at least two parts are needed."));
+        return Err(text!(
+            "{failed}: at least two parts are needed.",
+            failed = Text::from(ACTION)
+        ));
     }
     let meshes = world_meshes(bundle, ACTION, true)?;
     let refs: Vec<&Mesh> = meshes.iter().collect();
-    let merged = ops::concat(&refs).map_err(|reason| format!("{ACTION}: {reason}."))?;
+    let merged = ops::concat(&refs).map_err(|reason| {
+        text!(
+            "{failed}: {reason}.",
+            failed = Text::from(ACTION),
+            reason = reason
+        )
+    })?;
     drop(meshes); // Before measuring and encoding: a big merge would otherwise be held twice.
     Ok(encode_results(&Map::new(), &[(Map::new(), merged)]))
 }
@@ -733,9 +772,14 @@ pub fn cut_meshes(
     bundle: Bundle,
     jobs: &RepairJobs,
     emit: &mut dyn FnMut(&ShapeProgress),
-) -> Result<Vec<u8>, String> {
-    const ACTION: &str = "Could not cut the part";
-    let invalid = || format!("{ACTION}: the cut settings are not valid.");
+) -> Result<Vec<u8>, Text> {
+    const ACTION: &str = msg!("Could not cut the part");
+    let invalid = || {
+        text!(
+            "{failed}: the cut settings are not valid.",
+            failed = Text::from(ACTION)
+        )
+    };
     let (plane, cap, gap) = cut_settings(&bundle.meta).ok_or_else(invalid)?;
     let job = bundle
         .meta
@@ -815,9 +859,10 @@ fn cut_settings(meta: &Map<String, Value>) -> Option<(ops::cut::Plane, bool, f64
 /// `analyze_meshes`: stats and problem edges for meshes that already are world space (any matrix
 /// is ignored), such as a boolean's result. Per input info {"stats"} plus problem edges, with
 /// empty positions and indices: the window keeps its own arrays.
-pub fn analyze_meshes(bundle: Bundle) -> Result<Vec<u8>, String> {
+pub fn analyze_meshes(bundle: Bundle) -> Result<Vec<u8>, Text> {
     for (n, m) in bundle.meshes.iter().enumerate() {
-        checked_part(m, n).map_err(|reason| format!("Could not measure the part: {reason}."))?;
+        checked_part(m, n)
+            .map_err(|reason| text!("Could not measure the part: {reason}.", reason = reason))?;
     }
     let analyses = analyze_all(
         bundle.meshes.iter().map(|m| &m.mesh),
@@ -1020,7 +1065,7 @@ pub fn repair_catalog() -> defaults::Catalog {
 /// A repair_run request, checked.
 struct RunRequest {
     job: u64,
-    label: String,
+    label: Text,
     /// The enabled steps as actions, each with its label.
     actions: Vec<(Action, String)>,
     with_status: bool,
@@ -1035,9 +1080,8 @@ struct RunRequest {
 /// Reads and checks a repair_run request: meta {job, label, actions, withStatus, checkShape,
 /// withOrigin}, one mesh with `extra.selection`. Every enabled step is parsed here, so a bad one fails the run before
 /// anything runs.
-fn run_request(bundle: Bundle) -> Result<RunRequest, String> {
-    let damaged =
-        || "Could not run the repair: the request from the window is damaged.".to_string();
+fn run_request(bundle: Bundle) -> Result<RunRequest, Text> {
+    let damaged = || text!("Could not run the repair: the request from the window is damaged.");
     let Bundle { meta, meshes } = bundle;
     let job = meta
         .get("job")
@@ -1047,7 +1091,7 @@ fn run_request(bundle: Bundle) -> Result<RunRequest, String> {
         .get("label")
         .and_then(Value::as_str)
         .and_then(|l| formats::clean_name(Some(l)))
-        .unwrap_or_else(|| "the repair".into());
+        .map_or_else(|| text!("the repair"), Text::from);
     let flag = |name: &str| match meta.get(name) {
         None | Some(Value::Null) => Ok(false),
         Some(v) => v.as_bool().ok_or_else(damaged),
@@ -1065,11 +1109,8 @@ fn run_request(bundle: Bundle) -> Result<RunRequest, String> {
         let step = Step::deserialize(value).map_err(|_| {
             let name = value.get("type").and_then(Value::as_str);
             match name.filter(|&name| ActionId::deserialize(&json!(name)).is_err()) {
-                Some(name) => format!(
-                    "Could not run {label}: step {} is \"{name}\", which tricky3D does not know.",
-                    n + 1
-                ),
-                None => format!("Could not run {label}: step {} is damaged.", n + 1),
+                Some(name) => text!("Could not run {label}: step {number} is \"{name}\", which tricky3D does not know.", label = label, number = n + 1, name = name),
+                None => text!("Could not run {label}: step {number} is damaged.", label = label, number = n + 1),
             }
         })?;
         steps.push(step);
@@ -1079,7 +1120,11 @@ fn run_request(bundle: Bundle) -> Result<RunRequest, String> {
         return Err(damaged());
     };
     input.mesh.check().map_err(|reason| {
-        format!("Could not run {label}: the working copy is damaged ({reason}).")
+        text!(
+            "Could not run {label}: the working copy is damaged ({reason}).",
+            label = label,
+            reason = reason
+        )
     })?;
     let triangles = input.mesh.triangle_count();
     let selection = match input.extra("selection") {
@@ -1091,8 +1136,9 @@ fn run_request(bundle: Bundle) -> Result<RunRequest, String> {
             ids.clone()
         }
         Some(_) => {
-            return Err(format!(
-                "Could not run {label}: the selection does not fit the working copy."
+            return Err(text!(
+                "Could not run {label}: the selection does not fit the working copy.",
+                label = label
             ));
         }
     };
@@ -1100,9 +1146,14 @@ fn run_request(bundle: Bundle) -> Result<RunRequest, String> {
     for (n, step) in steps.iter().enumerate().filter(|(_, s)| s.enabled) {
         let action = scripts::parse_action(step).map_err(|reason| {
             if steps.len() == 1 {
-                format!("{reason}.")
+                text!("{reason}.", reason = reason)
             } else {
-                format!("{reason} (step {} of {label}).", n + 1)
+                text!(
+                    "{reason} (step {number} of {label}).",
+                    reason = reason,
+                    number = n + 1,
+                    label = label
+                )
             }
         })?;
         actions.push((action, defaults::label_of(step.action).to_string()));
@@ -1131,7 +1182,7 @@ pub fn repair_run(
     bundle: Bundle,
     jobs: &RepairJobs,
     emit: &mut dyn FnMut(&RepairProgress),
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, Text> {
     let request = run_request(bundle)?;
     let running = jobs.start(request.job);
     // Windows would slow the run down as soon as the user switches to another app.
@@ -1154,7 +1205,7 @@ pub fn repair_run(
         let events = RefCell::new(ProgressEvents::new(request.job, &request.actions, emit));
         let last = request.actions.len();
         if checked {
-            events.borrow_mut().labels.push("Check the shape");
+            events.borrow_mut().labels.push(msg!("Check the shape"));
         }
         let outcome = repair::run_script(
             &request.actions,
@@ -1177,9 +1228,10 @@ pub fn repair_run(
     if outcome.changed {
         // A broken action must not hand the window indices it would choke on.
         outcome.mesh.check().map_err(|reason| {
-            format!(
-                "Could not run {}: a repair action produced a damaged mesh ({reason}).",
-                request.label
+            text!(
+                "Could not run {label}: a repair action produced a damaged mesh ({reason}).",
+                label = request.label,
+                reason = reason
             )
         })?;
     }
@@ -1203,7 +1255,7 @@ pub fn repair_run(
 }
 
 /// The command's error for a run that did not finish: CANCELLED, or the action's own sentence.
-fn run_error(e: RepairError) -> String {
+fn run_error(e: RepairError) -> Text {
     match e {
         RepairError::Cancelled => CANCELLED.into(),
         RepairError::Failed(message) => message,
@@ -1218,11 +1270,11 @@ fn run_response(
     shape: Option<&Shape>,
     with_origin: bool,
     cancel: &AtomicBool,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, Text> {
     // Every warning of the run once, in order; the reports carry them per action too.
-    let mut warnings: Vec<&str> = Vec::new();
+    let mut warnings: Vec<&Text> = Vec::new();
     for w in outcome.reports.iter().flat_map(|r| &r.warnings) {
-        if !warnings.contains(&w.as_str()) {
+        if !warnings.contains(&w) {
             warnings.push(w);
         }
     }
@@ -1360,13 +1412,16 @@ impl<'a> ProgressEvents<'a> {
 
 /// `repair_check`: whether each mesh is closed and oriented, with the counts its damage badge
 /// names, in order.
-pub fn repair_check(bundle: Bundle) -> Result<Vec<RepairCheck>, String> {
+pub fn repair_check(bundle: Bundle) -> Result<Vec<RepairCheck>, Text> {
     bundle
         .meshes
         .iter()
         .map(|m| {
             m.mesh.check().map_err(|reason| {
-                format!("Could not check the part: its data is damaged ({reason}).")
+                text!(
+                    "Could not check the part: its data is damaged ({reason}).",
+                    reason = reason
+                )
             })?;
             let s = repair::silent(|c| status::analyze(&m.mesh, c))
                 .map_err(run_error)?
@@ -1408,9 +1463,14 @@ pub fn library_build(
     bundle: Bundle,
     jobs: &RepairJobs,
     emit: &mut dyn FnMut(&LibraryProgress),
-) -> Result<Vec<u8>, String> {
-    const ACTION: &str = "Could not make the part";
-    let damaged = || format!("{ACTION}: the request from the window is damaged.");
+) -> Result<Vec<u8>, Text> {
+    const ACTION: &str = msg!("Could not make the part");
+    let damaged = || {
+        text!(
+            "{failed}: the request from the window is damaged.",
+            failed = Text::from(ACTION)
+        )
+    };
     let meta = &bundle.meta;
     let id = meta
         .get("id")
@@ -1522,7 +1582,7 @@ impl Fonts {
     }
 
     /// The bytes and face index of the font `id`: the bundled one, or one `list` found.
-    pub fn data(&self, id: &str) -> Result<(Vec<u8>, u32), String> {
+    pub fn data(&self, id: &str) -> Result<(Vec<u8>, u32), Text> {
         if id == crate::label::BUNDLED_ID {
             return Ok((crate::label::font::BUNDLED.to_vec(), 0));
         }
@@ -1533,7 +1593,7 @@ impl Fonts {
             .as_ref()
             .and_then(|fonts| fonts.iter().find(|f| f.0.id == id).map(|f| f.1.clone()))
             .ok_or_else(|| {
-                "That font is not available any more. Pick another in Font › ….".to_string()
+                text!("That font is not available any more. Pick another in Font › ….")
             })?;
         Ok((crate::label::font::load(&source)?, source.index))
     }
@@ -1592,7 +1652,7 @@ fn sizing_shape(
     request: &ShapeRequest,
     picture: Option<&crate::library::Picture>,
     fonts: &Fonts,
-) -> Result<crate::label::Shape, String> {
+) -> Result<crate::label::Shape, Text> {
     crate::label::sizing_shape(
         request.kind,
         &request.text,
@@ -1607,9 +1667,9 @@ fn sizing_shape(
 /// `label_shape`: meta {kind, text, entries, font, fontSize, threshold}, and for an Image label
 /// the picture. The label's flat shape at unit height (a list's widest entry), for the window to
 /// draw while it is placed.
-pub fn label_shape(bundle: Bundle, fonts: &Fonts) -> Result<crate::label::ShapeReply, String> {
+pub fn label_shape(bundle: Bundle, fonts: &Fonts) -> Result<crate::label::ShapeReply, Text> {
     let request: ShapeRequest = serde_json::from_value(Value::Object(bundle.meta))
-        .map_err(|_| "The label request from the window is damaged.".to_string())?;
+        .map_err(|_| text!("The label request from the window is damaged."))?;
     let picture = bundle.meshes.first().and_then(picture_of);
     sizing_shape(&request, picture.as_ref(), fonts)?.reply()
 }
@@ -1618,9 +1678,14 @@ pub fn label_shape(bundle: Bundle, fonts: &Fonts) -> Result<crate::label::ShapeR
 /// the part as a bundle mesh with info {name, matrix}, then an Image label's picture if it has
 /// one (without one the label is sized as a square). The label's starting height and the part's
 /// thickness under the point (src/label/fit.rs).
-pub fn label_fit(bundle: Bundle, fonts: &Fonts) -> Result<crate::label::fit::Fit, String> {
-    const ACTION: &str = "Could not size the label";
-    let damaged = || format!("{ACTION}: the request from the window is damaged.");
+pub fn label_fit(bundle: Bundle, fonts: &Fonts) -> Result<crate::label::fit::Fit, Text> {
+    const ACTION: &str = msg!("Could not size the label");
+    let damaged = || {
+        text!(
+            "{failed}: the request from the window is damaged.",
+            failed = Text::from(ACTION)
+        )
+    };
     let request: ShapeRequest =
         serde_json::from_value(Value::Object(bundle.meta.clone())).map_err(|_| damaged())?;
     let vector = |key: &str| -> Option<[f64; 3]> {
@@ -1670,9 +1735,14 @@ pub fn label_apply(
     fonts: &Fonts,
     jobs: &RepairJobs,
     emit: &mut dyn FnMut(&LabelProgress),
-) -> Result<Vec<u8>, String> {
-    const ACTION: &str = "Could not add the labels";
-    let damaged = || format!("{ACTION}: the request from the window is damaged.");
+) -> Result<Vec<u8>, Text> {
+    const ACTION: &str = msg!("Could not add the labels");
+    let damaged = || {
+        text!(
+            "{failed}: the request from the window is damaged.",
+            failed = Text::from(ACTION)
+        )
+    };
     let specs: Vec<crate::label::Spec> = bundle
         .meta
         .get("labels")
@@ -1724,7 +1794,7 @@ pub fn label_apply(
     };
     // A list reads its font once per entry: keep the bytes of the fonts already read.
     let cache: RefCell<HashMap<String, (Vec<u8>, u32)>> = RefCell::new(HashMap::new());
-    let font = |id: &str| -> Result<(Vec<u8>, u32), String> {
+    let font = |id: &str| -> Result<(Vec<u8>, u32), Text> {
         if let Some(hit) = cache.borrow().get(id) {
             return Ok(hit.clone());
         }
@@ -1763,14 +1833,20 @@ pub fn label_apply(
 pub const MAX_CSV_BYTES: u64 = 16 << 20;
 
 /// A list label's CSV file, read and split into rows of cells.
-pub fn read_csv(path: &Path) -> Result<Vec<Vec<String>>, String> {
+pub fn read_csv(path: &Path) -> Result<Vec<Vec<String>>, Text> {
     let name = display_name(path);
-    let fail = |reason: String| format!("Could not read \"{name}\": {reason}.");
+    let fail = |reason: Text| {
+        text!(
+            "Could not read \"{name}\": {reason}.",
+            name = name,
+            reason = reason
+        )
+    };
     let size = std::fs::metadata(path)
         .map_err(|e| fail(formats::read_error(&e)))?
         .len();
     if size > MAX_CSV_BYTES {
-        return Err(fail("the file is larger than 16 MB".into()));
+        return Err(fail(text!("the file is larger than 16 MB")));
     }
     let bytes = std::fs::read(path).map_err(|e| fail(formats::read_error(&e)))?;
     // Spreadsheets on Windows may still write the old Western code page: read those bytes as it.
@@ -1810,15 +1886,20 @@ fn field<T: serde::de::DeserializeOwned>(meta: &Map<String, Value>, key: &str) -
 }
 
 /// What a squashed-flat part (no inverse) gives the measure commands.
-const FLAT: &str = "The part is squashed flat, so nothing on it can be measured.";
+const FLAT: &str = msg!("The part is squashed flat, so nothing on it can be measured.");
 
 /// `measure_pick`: what a click picks. Meta {meshKey, kind, triangle, hit: world [x, y, z], matrix:
 /// the clicked part's, owner: the matrix of the part the measurement belongs to, snap, tolerance:
 /// world mm, clip: world planes}; one mesh, the clicked part's own (part-local), kept in `cache`
 /// under `meshKey`, or one without triangles to use the one kept (MESH_NEEDED when there is none).
-pub fn measure_pick(bundle: Bundle, cache: &measure::MeasureCache) -> Result<PickReply, String> {
-    const ACTION: &str = "Could not measure there";
-    let damaged = || format!("{ACTION}: the request from the window is damaged.");
+pub fn measure_pick(bundle: Bundle, cache: &measure::MeasureCache) -> Result<PickReply, Text> {
+    const ACTION: &str = msg!("Could not measure there");
+    let damaged = || {
+        text!(
+            "{failed}: the request from the window is damaged.",
+            failed = Text::from(ACTION)
+        )
+    };
     let Bundle { meta, meshes } = bundle;
     let mut meshes = meshes.into_iter();
     let (Some(input), None) = (meshes.next(), meshes.next()) else {
@@ -1829,10 +1910,13 @@ pub fn measure_pick(bundle: Bundle, cache: &measure::MeasureCache) -> Result<Pic
         .and_then(Value::as_u64)
         .ok_or_else(damaged)?;
     let index = if input.mesh.triangle_count() > 0 {
-        input
-            .mesh
-            .check()
-            .map_err(|reason| format!("{ACTION}: the part is damaged ({reason})."))?;
+        input.mesh.check().map_err(|reason| {
+            text!(
+                "{failed}: the part is damaged ({reason}).",
+                failed = Text::from(ACTION),
+                reason = reason
+            )
+        })?;
         let index = Arc::new(measure::MeshIndex::new(input.mesh));
         cache.put(key, index.clone());
         index
@@ -1890,18 +1974,20 @@ pub fn measure_pick(bundle: Bundle, cache: &measure::MeasureCache) -> Result<Pic
 }
 
 /// `measure_fit`: the 3-point circle or 4-point sphere through points (each a point feature).
-pub fn measure_fit(kind: &str, points: &[measure::Feature]) -> Result<measure::Feature, String> {
+pub fn measure_fit(kind: &str, points: &[measure::Feature]) -> Result<measure::Feature, Text> {
     let at: Vec<[f64; 3]> = points
         .iter()
         .map(|f| match f {
             measure::Feature::Point { p } => Ok(*p),
-            _ => Err("A circle or sphere is fitted to points only.".to_string()),
+            _ => Err(text!("A circle or sphere is fitted to points only.")),
         })
         .collect::<Result<_, _>>()?;
     match (kind, at.as_slice()) {
         ("circle3", &[a, b, c]) => measure::circle_through([a, b, c]),
         ("sphere4", &[a, b, c, d]) => measure::sphere_through([a, b, c, d]),
-        _ => Err("Pick three points for a circle, or four for a sphere.".into()),
+        _ => Err(text!(
+            "Pick three points for a circle, or four for a sphere."
+        )),
     }
 }
 
@@ -1936,9 +2022,14 @@ pub fn platform_stats(
     bundle: Bundle,
     jobs: &RepairJobs,
     emit: &mut dyn FnMut(&StatsProgress),
-) -> Result<StatsReply, String> {
-    const ACTION: &str = "Could not work out the platform statistics";
-    let damaged = || format!("{ACTION}: the request from the window is damaged.");
+) -> Result<StatsReply, Text> {
+    const ACTION: &str = msg!("Could not work out the platform statistics");
+    let damaged = || {
+        text!(
+            "{failed}: the request from the window is damaged.",
+            failed = Text::from(ACTION)
+        )
+    };
     let job = bundle
         .meta
         .get("job")
@@ -1960,7 +2051,13 @@ pub fn platform_stats(
         .ok_or_else(damaged)?;
     let mut parts = Vec::with_capacity(bundle.meshes.len());
     for (n, m) in bundle.meshes.iter().enumerate() {
-        let (_, matrix) = checked_part(m, n).map_err(|reason| format!("{ACTION}: {reason}."))?;
+        let (_, matrix) = checked_part(m, n).map_err(|reason| {
+            text!(
+                "{failed}: {reason}.",
+                failed = Text::from(ACTION),
+                reason = reason
+            )
+        })?;
         parts.push((matrix, &m.mesh));
     }
     let running = jobs.start(job);
@@ -2027,9 +2124,14 @@ pub fn shell_generate(
     bundle: Bundle,
     jobs: &RepairJobs,
     emit: &mut dyn FnMut(&ShellProgress),
-) -> Result<Vec<u8>, String> {
-    const ACTION: &str = "Could not generate the shell";
-    let damaged = || format!("{ACTION}: the request from the window is damaged.");
+) -> Result<Vec<u8>, Text> {
+    const ACTION: &str = msg!("Could not generate the shell");
+    let damaged = || {
+        text!(
+            "{failed}: the request from the window is damaged.",
+            failed = Text::from(ACTION)
+        )
+    };
     let job = bundle
         .meta
         .get("job")
@@ -2065,7 +2167,7 @@ pub fn shell_generate(
     // The check takes a tenth of each part's share, the shell the rest.
     let mut refused = Vec::new();
     for (i, mesh) in meshes.iter().enumerate() {
-        events.borrow_mut().stage(i, "Checking the part");
+        events.borrow_mut().stage(i, msg!("Checking the part"));
         let mut control = Control::new(cancel, |f| events.borrow_mut().progress(i, 0.1 * f));
         let s = status::analyze(mesh, &mut control)
             .map_err(run_error)?
@@ -2175,31 +2277,43 @@ pub fn shell_estimate(
 
 /// `export_text`: writes `text` (UTF-8) to `path`, a file the user picked in a save dialog: the
 /// platform statistics' Export to CSV. The grant is checked by the command.
-pub fn export_text(path: &Path, text: &str) -> Result<(), String> {
+pub fn export_text(path: &Path, text: &str) -> Result<(), Text> {
     export_bytes(path, text.as_bytes())
 }
 
 /// Writes a whole file the user picked, or leaves what was there.
-pub fn export_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub fn export_bytes(path: &Path, bytes: &[u8]) -> Result<(), Text> {
     let file = display_name(path);
     formats::write_atomic(path, |mut w| {
         w.write_all(bytes)?;
         Ok(w)
     })
-    .map_err(|e| format!("Could not write \"{file}\": {}.", formats::write_error(&e)))
+    .map_err(|e| {
+        text!(
+            "Could not write \"{file}\": {reason}.",
+            file = file,
+            reason = formats::write_error(&e)
+        )
+    })
 }
 
 /// `repair_shells`: the Shells tab of one working copy. Meta {rows}; mesh 0 has empty arrays and
 /// `extra.shellOf`, the row of each triangle.
-pub fn repair_shells(bundle: Bundle) -> Result<Vec<u8>, String> {
-    const ACTION: &str = "Could not list the shells";
+pub fn repair_shells(bundle: Bundle) -> Result<Vec<u8>, Text> {
+    const ACTION: &str = msg!("Could not list the shells");
     let [input] = bundle.meshes.as_slice() else {
-        return Err(format!("{ACTION}: the request from the window is damaged."));
+        return Err(text!(
+            "{failed}: the request from the window is damaged.",
+            failed = Text::from(ACTION)
+        ));
     };
-    input
-        .mesh
-        .check()
-        .map_err(|reason| format!("{ACTION}: the working copy is damaged ({reason})."))?;
+    input.mesh.check().map_err(|reason| {
+        text!(
+            "{failed}: the working copy is damaged ({reason}).",
+            failed = Text::from(ACTION),
+            reason = reason
+        )
+    })?;
     let (rows, shell_of) = shells::shell_table(&input.mesh);
     let mut meta = Map::new();
     meta.insert("rows".into(), json!(rows));
@@ -2218,15 +2332,21 @@ pub fn repair_shells(bundle: Bundle) -> Result<Vec<u8>, String> {
 
 /// `repair_open_edges`: the open edges of one working copy, for Bridge a gap to pick from. Mesh 0 has
 /// empty arrays and `extra.openEdges`, two vertices per edge.
-pub fn repair_open_edges(bundle: Bundle) -> Result<Vec<u8>, String> {
-    const ACTION: &str = "Could not list the open edges";
+pub fn repair_open_edges(bundle: Bundle) -> Result<Vec<u8>, Text> {
+    const ACTION: &str = msg!("Could not list the open edges");
     let [input] = bundle.meshes.as_slice() else {
-        return Err(format!("{ACTION}: the request from the window is damaged."));
+        return Err(text!(
+            "{failed}: the request from the window is damaged.",
+            failed = Text::from(ACTION)
+        ));
     };
-    input
-        .mesh
-        .check()
-        .map_err(|reason| format!("{ACTION}: the working copy is damaged ({reason})."))?;
+    input.mesh.check().map_err(|reason| {
+        text!(
+            "{failed}: the working copy is damaged ({reason}).",
+            failed = Text::from(ACTION),
+            reason = reason
+        )
+    })?;
     let sides = open_sides(&input.mesh, &Edges::new(&input.mesh), &[]);
     let open: Vec<u32> = sides.iter().flat_map(|s| [s.a, s.b]).collect();
     let out = OutMesh {
@@ -2280,19 +2400,25 @@ pub const MESH_NEEDED: &str = "mesh needed";
 /// spans: the clicked points each piece joins; anchors: where each clicked point went, [x, y, z]};
 /// mesh 0 has empty arrays and `extra.path`, every piece's points (x, y, z each) one after the
 /// other.
-pub fn repair_cut_path(bundle: Bundle, cache: &CutCache) -> Result<Vec<u8>, String> {
-    const ACTION: &str = "Could not show the cut line";
+pub fn repair_cut_path(bundle: Bundle, cache: &CutCache) -> Result<Vec<u8>, Text> {
+    const ACTION: &str = msg!("Could not show the cut line");
     let Bundle { meta, meshes } = bundle;
     let mut meshes = meshes.into_iter();
     let (Some(input), None) = (meshes.next(), meshes.next()) else {
-        return Err(format!("{ACTION}: the request from the window is damaged."));
+        return Err(text!(
+            "{failed}: the request from the window is damaged.",
+            failed = Text::from(ACTION)
+        ));
     };
     let key = meta.get("meshKey").and_then(Value::as_u64);
     let mesh = if input.mesh.triangle_count() > 0 {
-        input
-            .mesh
-            .check()
-            .map_err(|reason| format!("{ACTION}: the working copy is damaged ({reason})."))?;
+        input.mesh.check().map_err(|reason| {
+            text!(
+                "{failed}: the working copy is damaged ({reason}).",
+                failed = Text::from(ACTION),
+                reason = reason
+            )
+        })?;
         let mesh = Arc::new(input.mesh);
         if let Some(key) = key {
             cache.put(key, mesh.clone());
@@ -2307,9 +2433,13 @@ pub fn repair_cut_path(bundle: Bundle, cache: &CutCache) -> Result<Vec<u8>, Stri
         enabled: true,
         params: meta,
     };
-    let Action::CutSurface(line) = scripts::parse_action(&step).map_err(|r| format!("{r}."))?
+    let Action::CutSurface(line) =
+        scripts::parse_action(&step).map_err(|r| text!("{reason}.", reason = r))?
     else {
-        return Err(format!("{ACTION}: the request from the window is damaged."));
+        return Err(text!(
+            "{failed}: the request from the window is damaged.",
+            failed = Text::from(ACTION)
+        ));
     };
     let preview =
         repair::silent(|c| repair::surface_cut::preview(&mesh, &line, c)).map_err(run_error)?;
@@ -2346,27 +2476,32 @@ pub fn repair_cut_path(bundle: Bundle, cache: &CutCache) -> Result<Vec<u8>, Stri
 pub const SCRIPTS_FILE: &str = "repair-scripts.json";
 
 /// `repair_scripts_load`: the scripts file in `dir`; None before anything was saved there.
-pub fn load_scripts(dir: &Path) -> Result<Option<StoredScripts>, String> {
+pub fn load_scripts(dir: &Path) -> Result<Option<StoredScripts>, Text> {
     let text = match std::fs::read_to_string(dir.join(SCRIPTS_FILE)) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => {
-            return Err(format!(
-                "Could not read your repair scripts: {}.",
-                formats::read_error(&e)
+            return Err(text!(
+                "Could not read your repair scripts: {reason}.",
+                reason = formats::read_error(&e)
             ));
         }
     };
     serde_json::from_str(&text).map(Some).map_err(|e| {
-        format!("Could not read your repair scripts: {SCRIPTS_FILE} in the settings folder is damaged ({e}).")
+        text!("Could not read your repair scripts: {scripts_file} in the settings folder is damaged ({e}).", scripts_file = SCRIPTS_FILE, e = e)
     })
 }
 
 /// `repair_scripts_save`: writes the user's scripts to `dir` (created when missing) through a
 /// temporary file renamed into place, so a crash never leaves half a file. Built-in scripts are
 /// never stored.
-pub fn save_scripts(dir: &Path, data: &StoredScripts) -> Result<(), String> {
-    let fail = |reason: String| format!("Could not save your repair scripts: {reason}.");
+pub fn save_scripts(dir: &Path, data: &StoredScripts) -> Result<(), Text> {
+    let fail = |reason: Text| {
+        text!(
+            "Could not save your repair scripts: {reason}.",
+            reason = reason
+        )
+    };
     let own = StoredScripts {
         scripts: data
             .scripts
@@ -2376,7 +2511,7 @@ pub fn save_scripts(dir: &Path, data: &StoredScripts) -> Result<(), String> {
             .collect(),
         order: data.order.clone(),
     };
-    let mut text = serde_json::to_string_pretty(&own).map_err(|e| fail(e.to_string()))?;
+    let mut text = serde_json::to_string_pretty(&own).map_err(|e| fail(e.to_string().into()))?;
     text.push('\n');
     std::fs::create_dir_all(dir).map_err(|e| fail(formats::write_error(&e)))?;
     write_text(&dir.join(SCRIPTS_FILE), &text).map_err(|e| fail(formats::write_error(&e)))
@@ -2394,9 +2529,15 @@ const MAX_SCRIPT_FILE: u64 = 16 << 20;
 
 /// `repair_script_import`: reads a script file picked in the open dialog, the reference tool's
 /// `.repair` XML or our own JSON, told apart by the extension, or else by the first character.
-pub fn import_script(path: &Path) -> Result<Imported, String> {
+pub fn import_script(path: &Path) -> Result<Imported, Text> {
     let file = display_name(path);
-    let fail = |reason: String| format!("Could not import \"{file}\": {reason}.");
+    let fail = |reason: Text| {
+        text!(
+            "Could not import \"{file}\": {reason}.",
+            file = file,
+            reason = reason
+        )
+    };
     let bytes = read_script_file(path).map_err(fail)?;
     let text = script_text(&bytes).map_err(fail)?;
     let xml = if formats::has_extension(path, "repair") {
@@ -2411,7 +2552,7 @@ pub fn import_script(path: &Path) -> Result<Imported, String> {
         {
             Some('<') => true,
             Some('{') => false,
-            _ => return Err(fail("it is not a repair script".into())),
+            _ => return Err(fail(text!("it is not a repair script"))),
         }
     };
     let imported = if xml {
@@ -2422,22 +2563,22 @@ pub fn import_script(path: &Path) -> Result<Imported, String> {
     imported.map_err(fail)
 }
 
-fn read_script_file(path: &Path) -> Result<Vec<u8>, String> {
+fn read_script_file(path: &Path) -> Result<Vec<u8>, Text> {
     let file = std::fs::File::open(path).map_err(|e| formats::read_error(&e))?;
     let mut bytes = Vec::new();
     file.take(MAX_SCRIPT_FILE + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| formats::read_error(&e))?;
     if bytes.len() as u64 > MAX_SCRIPT_FILE {
-        return Err("it is too large to be a repair script".into());
+        return Err(text!("it is too large to be a repair script"));
     }
     Ok(bytes)
 }
 
 /// A script file's text: UTF-8, with or without a byte order mark, or UTF-16 with one (as some
 /// Windows programs write XML).
-fn script_text(bytes: &[u8]) -> Result<String, String> {
-    let not_text = || "it is not a text file".to_string();
+fn script_text(bytes: &[u8]) -> Result<String, Text> {
+    let not_text = || text!("it is not a text file");
     let utf16 = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
         let (units, tail) = rest.as_chunks::<2>();
         if !tail.is_empty() {
@@ -2458,12 +2599,12 @@ fn script_text(bytes: &[u8]) -> Result<String, String> {
 }
 
 /// `repair_script_export`: writes `script` in our JSON format to `path`, picked in the save dialog.
-pub fn export_script(path: &Path, script: &Script) -> Result<(), String> {
+pub fn export_script(path: &Path, script: &Script) -> Result<(), Text> {
     write_text(path, &scripts::export_json(script)).map_err(|e| {
-        format!(
-            "Could not export \"{}\": {}.",
-            display_name(path),
-            formats::write_error(&e)
+        text!(
+            "Could not export \"{file}\": {reason}.",
+            file = display_name(path),
+            reason = formats::write_error(&e)
         )
     })
 }

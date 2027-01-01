@@ -6,6 +6,7 @@ use super::edit::selected_mask;
 use super::topology::{Edges, side_ends};
 use super::{Control, Origin, Outcome, RepairResult};
 use crate::mesh::{Mesh, fmt_count};
+use crate::{msg, text};
 
 /// Vertices between cancel checks.
 const CHECK_EVERY: usize = 1 << 16;
@@ -90,9 +91,11 @@ pub fn smooth_triangles(
     }
     control.progress(1.0);
     if moved == 0 {
-        return Ok(Outcome::unchanged(mesh, "No interior point to smooth."));
+        return Ok(Outcome::unchanged(
+            mesh,
+            msg!("No interior point to smooth."),
+        ));
     }
-    let unit = if moved == 1 { "point" } else { "points" };
     Ok(Outcome {
         mesh: Mesh {
             positions,
@@ -100,7 +103,10 @@ pub fn smooth_triangles(
         },
         changed: true,
         origin: Origin::Same,
-        message: format!("Smoothed {} {unit}.", fmt_count(moved as u64)),
+        message: text!(
+            "Smoothed {n} point." | "Smoothed {n} points.",
+            n = fmt_count(moved as u64)
+        ),
         warnings: Vec::new(),
         concerns: Vec::new(),
         highlight: None,

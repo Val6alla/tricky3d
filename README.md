@@ -132,6 +132,12 @@ These are the shortcuts tricky3D starts with. You can change them in Settings â€
 | H | Isometric |
 | S | Find a commandâ€¦ |
 
+### Languages
+
+tricky3D starts in English. **Settings** has ten more languages: Serbian, German, French, Spanish, Italian, Portuguese (Brazil), Polish, Turkish, Chinese (simplified) and Japanese. The help pages are in English.
+
+These are machine translations and may have wrong words. To correct one, open `src/locales/<language>.json`, change the line and send a pull request. The English text is on the left, the translation on the right. Keep the names in braces, such as `{part}`, as they are. `node scripts/locales.mjs` checks the file.
+
 ## Known limitations
 
 - **Unsigned builds.** The installers aren't signed with a paid Apple or Microsoft certificate, so macOS and Windows warn you the first time. [INSTALL.md](INSTALL.md) shows how to allow the app.

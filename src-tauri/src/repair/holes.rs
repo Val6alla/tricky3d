@@ -38,6 +38,8 @@
 //! ring's own corners, crosses itself, or bulges out further than the hole is wide gives way to
 //! the next one; the last resort is that triangulation itself.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::f64::consts::PI;
 use std::iter::once;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -161,9 +163,9 @@ pub fn close_all(mesh: &Mesh, selection: &[u32], control: &mut Control) -> Repai
     let mut out = report(run, false, only.is_some());
     if inward {
         out.concerns.push((out.warnings.len(), Concern::Inward));
-        out.warnings.push(
-            "The part is closed but faces inward. Fix flipped triangles turns it.".to_string(),
-        );
+        out.warnings.push(text!(
+            "The part is closed but faces inward. Fix flipped triangles turns it."
+        ));
     }
     Ok(out)
 }
@@ -214,7 +216,7 @@ pub fn close_defined(
 ) -> RepairResult<Outcome> {
     control.check()?;
     if selection.is_empty() {
-        return Ok(Outcome::unchanged(mesh, "No triangles are selected."));
+        return Ok(Outcome::unchanged(mesh, msg!("No triangles are selected.")));
     }
     let run = close(mesh, Kind::All, Some(selection), control)?;
     Ok(report(run, false, true))
@@ -231,23 +233,23 @@ fn report(run: Run, trivial: bool, selection: bool) -> Outcome {
     let mut warnings = Vec::new();
     let mut concerns = Vec::new();
     if filled.failed > 0 {
-        warnings.push(format!(
-            "{} could not be closed.",
-            count(filled.failed, "hole", "holes")
+        warnings.push(text!(
+            "{n} hole could not be closed." | "{n} holes could not be closed.",
+            n = fmt_count(filled.failed as u64)
         ));
         concerns.push((0, Concern::Holes));
     }
     if filled.closed == 0 {
         let message = if holes == 0 {
-            "No holes to close."
+            msg!("No holes to close.")
         } else if filled.failed > 0 {
-            "No holes were closed."
+            msg!("No holes were closed.")
         } else if trivial && selection {
-            "No trivial holes border the selected triangles."
+            msg!("No trivial holes border the selected triangles.")
         } else if trivial {
-            "No trivial holes to close."
+            msg!("No trivial holes to close.")
         } else {
-            "No holes border the selected triangles."
+            msg!("No holes border the selected triangles.")
         };
         return Outcome {
             mesh: filled.mesh,
@@ -261,10 +263,10 @@ fn report(run: Run, trivial: bool, selection: bool) -> Outcome {
         };
     }
     Outcome {
-        message: format!(
-            "Closed {}, added {}.",
-            count(filled.closed, "hole", "holes"),
-            count(filled.added, "triangle", "triangles")
+        message: text!(
+            "Closed {holes}, added {triangles}.",
+            holes = count(filled.closed),
+            triangles = super::edit::triangles(filled.added)
         ),
         mesh: filled.mesh,
         changed: true,
@@ -277,12 +279,8 @@ fn report(run: Run, trivial: bool, selection: bool) -> Outcome {
 }
 
 /// "1 hole", "1,204 holes".
-fn count(n: usize, one: &str, many: &str) -> String {
-    format!(
-        "{} {}",
-        fmt_count(n as u64),
-        if n == 1 { one } else { many }
-    )
+fn count(n: usize) -> Text {
+    text!("{n} hole" | "{n} holes", n = fmt_count(n as u64))
 }
 
 /// Finds the border loops, keeps those wanted (only 3 and 4 edges for Kind::Trivial, only those

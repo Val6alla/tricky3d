@@ -2,6 +2,8 @@
 //! progress and Cancel. The window sends the part baked into world space (as repair does) and
 //! keeps the result as a preview until OK; nothing about a run is kept here.
 
+use crate::text;
+use crate::texts::Text;
 use std::cell::RefCell;
 use std::time::Instant;
 
@@ -37,9 +39,8 @@ pub fn modify_run(
     bundle: Bundle,
     jobs: &RepairJobs,
     emit: &mut dyn FnMut(&ModifyProgress),
-) -> Result<Vec<u8>, String> {
-    let damaged =
-        || "Could not run the mesh tool: the request from the window is damaged.".to_string();
+) -> Result<Vec<u8>, Text> {
+    let damaged = || text!("Could not run the mesh tool: the request from the window is damaged.");
     let Bundle { meta, meshes } = bundle;
     let job = meta
         .get("job")
@@ -56,11 +57,14 @@ pub fn modify_run(
     let (Some(input), None) = (meshes.next(), meshes.next()) else {
         return Err(damaged());
     };
-    let label = tool.label();
-    input
-        .mesh
-        .check()
-        .map_err(|reason| format!("Could not run {label}: the part is damaged ({reason})."))?;
+    let label = Text::from(tool.label());
+    input.mesh.check().map_err(|reason| {
+        text!(
+            "Could not run {label}: the part is damaged ({reason}).",
+            label = label,
+            reason = reason
+        )
+    })?;
     let triangles = input.mesh.triangle_count();
     let selection = match input.extra("selection") {
         None => Vec::new(),
@@ -71,8 +75,9 @@ pub fn modify_run(
             ids.clone()
         }
         Some(_) => {
-            return Err(format!(
-                "Could not run {label}: the selection does not fit the part."
+            return Err(text!(
+                "Could not run {label}: the selection does not fit the part.",
+                label = label
             ));
         }
     };

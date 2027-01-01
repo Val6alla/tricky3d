@@ -6,10 +6,12 @@
 //! triangles stay as they are: the part stays closed. A distance that would push a downskin
 //! through the surface above it makes triangles cross, which `modify::run` refuses.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use serde::Deserialize;
 
 use super::{Modified, triangles};
-use crate::mesh::{Mesh, fmt_count};
+use crate::mesh::Mesh;
 use crate::repair::exact;
 use crate::repair::{Control, RepairResult};
 
@@ -26,14 +28,15 @@ pub struct ZCompSettings {
 pub const MAX_DISTANCE: f64 = 10.0;
 
 impl ZCompSettings {
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<Text> {
         if !(self.distance.is_finite() && self.distance > 0.0 && self.distance <= MAX_DISTANCE) {
-            return Some(format!(
-                "Enter a distance greater than 0 and up to {MAX_DISTANCE} mm."
+            return Some(text!(
+                "Enter a distance greater than 0 and up to {max_distance} mm.",
+                max_distance = MAX_DISTANCE
             ));
         }
         if !(self.angle.is_finite() && (0.0..90.0).contains(&self.angle)) {
-            return Some("Enter a threshold angle from 0° to under 90°.".into());
+            return Some(text!("Enter a threshold angle from 0° to under 90°."));
         }
         None
     }
@@ -60,7 +63,7 @@ pub fn compensate(mesh: &Mesh, s: &ZCompSettings, control: &mut Control) -> Repa
     if down == 0 {
         return Ok(Modified::unchanged(
             mesh,
-            "No surface faces down within the threshold angle.",
+            msg!("No surface faces down within the threshold angle."),
         ));
     }
     let mut out = mesh.clone();
@@ -75,12 +78,11 @@ pub fn compensate(mesh: &Mesh, s: &ZCompSettings, control: &mut Control) -> Repa
     control.progress(1.0);
     Ok(Modified::moved(
         out,
-        format!(
-            "Moved {} facing down ({} {}) up by {} mm.",
-            triangles(down),
-            fmt_count(moved as u64),
-            if moved == 1 { "point" } else { "points" },
-            s.distance
+        text!(
+            "Moved {triangles} facing down ({points}) up by {distance} mm.",
+            triangles = triangles(down),
+            points = super::points(moved),
+            distance = s.distance
         ),
     ))
 }

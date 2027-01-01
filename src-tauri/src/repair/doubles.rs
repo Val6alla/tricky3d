@@ -2,6 +2,7 @@
 //! order or orientation. The first of each group stays, but nothing of a wall between two solids that
 //! touch. With a selection, only selected copies go.
 
+use crate::{msg, text};
 use std::f64::consts::TAU;
 
 use super::arrangement::par_chunks;
@@ -51,20 +52,21 @@ pub fn run(mesh: &Mesh, selection: &[u32], control: &mut Control) -> RepairResul
     };
     let removed = keep.iter().filter(|&&k| !k).count();
     if removed == 0 {
-        return Ok(Outcome::unchanged(mesh, "No double triangles to remove."));
+        return Ok(Outcome::unchanged(
+            mesh,
+            msg!("No double triangles to remove."),
+        ));
     }
     let (out, kept) = keep_triangles(mesh, &keep);
     control.progress(1.0);
-    let unit = if removed == 1 {
-        "double triangle"
-    } else {
-        "double triangles"
-    };
     Ok(Outcome {
         mesh: out,
         changed: true,
         origin: Origin::Map(kept),
-        message: format!("Removed {} {unit}.", fmt_count(removed as u64)),
+        message: text!(
+            "Removed {n} double triangle." | "Removed {n} double triangles.",
+            n = fmt_count(removed as u64)
+        ),
         warnings: Vec::new(),
         highlight: None,
         select: None,

@@ -22,11 +22,12 @@ import { toast, useUi } from "../ui";
 import { generateShells, type ShellReply } from "./ipc";
 import { refusalText, resultName, saveFields } from "./settings";
 import type { ShellProgress, ShellSettings } from "./types";
+import { msg, t } from "../texts";
 
-export const SHELL_WORDS: OpWords = { verb: "make a shell of", past: "used for a shell" };
+export const SHELL_WORDS: OpWords = { verb: msg("make a shell of", "to do"), past: msg("used for a shell", "done") };
 
 /** The undo step's name. */
-export const SHELL_LABEL = "Generate shell";
+export const SHELL_LABEL = msg("Generate shell");
 
 /** The parts a run acts on: the selected parts that are shown and unlocked, in tree order. */
 export function shellTargets(): Part[] {
@@ -100,7 +101,7 @@ export async function runGenerateShell(
   onProgress?: (p: ShellProgress) => void,
   stopped: () => boolean = () => false,
 ): Promise<RunOutcome> {
-  if (!isTauri()) return { kind: "failed", message: "Generate shell needs the tricky3D desktop app." };
+  if (!isTauri()) return { kind: "failed", message: t("Generate shell needs the tricky3D desktop app.") };
   if (isRepairing()) return { kind: "failed", message: CLOSE_REPAIR_FIRST };
   if (meshOperationRunning()) return { kind: "failed", message: WAIT_MESSAGE };
   const s = useStore.getState();
@@ -110,8 +111,8 @@ export async function runGenerateShell(
   saveFields(settings, removeOriginal);
   const generation = s.generation;
   let outcome: RunOutcome = { kind: "cancelled" };
-  const parts = inputs.length === 1 ? "1 part" : `${inputs.length} parts`;
-  await runMeshOperation(`Generating shells of ${parts}`, "Could not generate the shell", async () => {
+  const parts = inputs.length === 1 ? t("1 part") : t("{n} parts", { n: inputs.length });
+  await runMeshOperation(t("Generating shells of {parts}", { parts }), t("Could not generate the shell"), async () => {
     try {
       const reply = await generateShells(
         inputs.map((p) => ({ name: p.name, mesh: p.mesh, matrix: p.matrix })),
@@ -128,14 +129,14 @@ export async function runGenerateShell(
         return;
       }
       if (isStale(inputs, generation, useStore.getState())) {
-        outcome = { kind: "failed", message: "Generate shell was stopped because the parts changed while it ran." };
+        outcome = { kind: "failed", message: t("Generate shell was stopped because the parts changed while it ran.") };
         return;
       }
       const plan = planShells(inputs, reply, settings, removeOriginal);
       if (plan.groups.length) commit(plan, inputs, SHELL_LABEL);
       outcome = { kind: "done", made: plan.groups.length, warnings: collectWarnings(inputs, reply) };
     } catch (err) {
-      outcome = err === CANCELLED ? { kind: "cancelled" } : { kind: "failed", message: errorMessage(err, "Could not generate the shell") };
+      outcome = err === CANCELLED ? { kind: "cancelled" } : { kind: "failed", message: errorMessage(err, t("Could not generate the shell")) };
     }
   });
   return outcome;

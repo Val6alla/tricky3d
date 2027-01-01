@@ -210,7 +210,10 @@ fn statistics_measure_and_projects_on_model_files() {
             edge_time.as_secs_f64() * 1e3,
             surface_time.as_secs_f64() * 1e3,
             wall_time.as_secs_f64() * 1e3,
-            thickness.map_or_else(|| wall.err().unwrap_or_default(), |v| format!("{v:.3} mm")),
+            thickness.map_or_else(
+                || wall.err().unwrap_or_default(),
+                |v| format!("{v:.3} mm").into()
+            ),
             d.value,
             saved.as_secs_f64() * 1e3,
             reopened.as_secs_f64() * 1e3,

@@ -7,7 +7,9 @@ use super::solid::field;
 use super::{Category, Item, Values, choice, item, mm, num, text, toggle};
 use crate::label::{self, Frame, font::BUNDLED};
 use crate::mesh::{Mesh, make_box};
+use crate::msg;
 use crate::repair::{Control, RepairError, RepairResult};
+use crate::texts::Text;
 
 /// The font size the library's letters are cut at (see `label::font::text_contours`).
 const FONT_SIZE: f64 = 48.0;
@@ -21,56 +23,59 @@ pub(super) fn catalog() -> Vec<Item> {
     vec![
         item(
             "text",
-            "Text",
+            msg!("Text"),
             Category::Design,
-            "Letters as a solid, standing on the platform.",
+            msg!("Letters as a solid, standing on the platform."),
             vec![
-                text("text", "Text", "tricky3D", 200),
-                mm("height", "Letter height", 10.0)
-                    .help("From the lowest to the highest point of the letters."),
-                mm("thickness", "Thickness", 3.0),
+                text("text", msg!("Text"), "tricky3D", 200),
+                mm("height", msg!("Letter height"), 10.0)
+                    .help(msg!("From the lowest to the highest point of the letters.")),
+                mm("thickness", msg!("Thickness"), 3.0),
             ],
         ),
         item(
             "whistle",
-            "Whistle",
+            msg!("Whistle"),
             Category::Design,
-            "A whistle to print in one piece, with a caption on its side.",
+            msg!("A whistle to print in one piece, with a caption on its side."),
             vec![
-                text("text", "Caption", "tricky3D", 40),
-                num("scale", "Size", "%", 100.0, 50.0, 300.0)
-                    .help("100 % is a whistle 41 mm long."),
+                text("text", msg!("Caption"), "tricky3D", 40),
+                num("scale", msg!("Size"), "%", 100.0, 50.0, 300.0)
+                    .help(msg!("100 % is a whistle 41 mm long.")),
             ],
         ),
         item(
             "mold",
-            "Mold",
+            msg!("Mold"),
             Category::Design,
-            "A plate with text raised or sunk, mirrored so a cast reads the right way round.",
+            msg!("A plate with text raised or sunk, mirrored so a cast reads the right way round."),
             vec![
-                text("text", "Text", "tricky3D", 200),
-                mm("height", "Letter height", 10.0),
+                text("text", msg!("Text"), "tricky3D", 200),
+                mm("height", msg!("Letter height"), 10.0),
                 choice(
                     "style",
-                    "Letters",
+                    msg!("Letters"),
                     "sunk",
                     &[
-                        ("sunk", "Sunk into the plate"),
-                        ("raised", "Raised from the plate"),
+                        ("sunk", msg!("Sunk into the plate")),
+                        ("raised", msg!("Raised from the plate")),
                     ],
                 ),
-                mm("depth", "Depth", 2.0).help("How far the letters are sunk or raised."),
-                mm("thickness", "Plate thickness", 4.0),
-                mm("margin", "Margin", 5.0).help("The plate's border round the letters."),
-                toggle("mirror", "Mirrored", true)
-                    .help("Mirror the letters, so what is cast in the mould reads right."),
+                mm("depth", msg!("Depth"), 2.0)
+                    .help(msg!("How far the letters are sunk or raised.")),
+                mm("thickness", msg!("Plate thickness"), 4.0),
+                mm("margin", msg!("Margin"), 5.0)
+                    .help(msg!("The plate's border round the letters.")),
+                toggle("mirror", msg!("Mirrored"), true).help(msg!(
+                    "Mirror the letters, so what is cast in the mould reads right."
+                )),
             ],
         ),
     ]
 }
 
 /// The caption at `height` mm in the bundled font, mirrored or not, and its width.
-fn caption(text: &str, height: f64, mirrored: bool) -> Result<(label::Region, f64), String> {
+fn caption(text: &str, height: f64, mirrored: bool) -> Result<(label::Region, f64), Text> {
     let shape = label::text_shape(BUNDLED, 0, text, FONT_SIZE)?;
     let width = height * shape.aspect;
     Ok((label::sized(&shape, height, width, mirrored), width))
@@ -98,7 +103,10 @@ pub(super) fn make(id: &str, v: &Values, control: &mut Control) -> RepairResult<
         }
         "mold" => mold(v, control),
         "whistle" => whistle(v, control),
-        _ => Err(failed(format!("The part library has no item \"{id}\"."))),
+        _ => Err(failed(crate::text!(
+            "The part library has no item \"{id}\".",
+            id = id
+        ))),
     }
 }
 
@@ -110,9 +118,9 @@ fn mold(v: &Values, control: &mut Control) -> RepairResult<Mesh> {
     let margin = v.get("margin").map_err(failed)?;
     let raised = v.choice("style").map_err(failed)? == "raised";
     if !raised && depth >= thickness - 0.1 {
-        return Err(failed(
-            "The letters must be less deep than the plate is thick.".into(),
-        ));
+        return Err(failed(crate::text!(
+            "The letters must be less deep than the plate is thick."
+        )));
     }
     let (region, width) = caption(
         &v.text("text").map_err(failed)?,
@@ -194,7 +202,7 @@ fn whistle(v: &Values, control: &mut Control) -> RepairResult<Mesh> {
         |p| whistle_shape(p.map(|x| x / s)) * s,
         &mut control.sub(0.0, 0.7),
     )?
-    .ok_or_else(|| failed("Those values leave nothing to make.".into()))?;
+    .ok_or_else(|| failed(crate::text!("Those values leave nothing to make.")))?;
     let text = v.text("text").map_err(failed)?;
     if text.trim().is_empty() {
         return recentred(body);

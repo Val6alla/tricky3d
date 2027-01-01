@@ -9,6 +9,7 @@ import { groupBox } from "../transformTools";
 import { toast, useUi, type OutlineTool } from "../ui";
 import { viewport } from "../viewport/api";
 import type { Outline } from "./types";
+import { msg, t } from "../texts";
 
 type P2 = [number, number];
 type Frame = Pick<Outline, "at" | "u" | "v">;
@@ -65,9 +66,9 @@ export function drawOutline(tool: OutlineTool): void {
 
 /** What to do in the view for each shape: the panel and the status bar say it. */
 export const OUTLINE_HINTS: Record<OutlineTool, string> = {
-  "cut-polygon": "Click the corners of the outline. Click the first corner again or press Enter to close it. Esc cancels.",
-  "cut-rectangle": "Drag from one corner of the rectangle to the opposite one, or click both. Esc cancels.",
-  "cut-circle": "Drag from the middle of the circle to its rim, or click both. Esc cancels.",
+  "cut-polygon": msg("Click the corners of the outline. Click the first corner again or press Enter to close it. Esc cancels."),
+  "cut-rectangle": msg("Drag from one corner of the rectangle to the opposite one, or click both. Esc cancels."),
+  "cut-circle": msg("Drag from the middle of the circle to its rim, or click both. Esc cancels."),
 };
 
 /**
@@ -155,7 +156,7 @@ export function finishPolygon(): boolean {
   if (useUi.getState().viewTool !== "cut-polygon") return false;
   const { points } = useOutline.getState();
   if (points.length >= 3) finish(points);
-  else toast("Click at least three corners first.");
+  else toast(t("Click at least three corners first."));
   return true;
 }
 

@@ -2,6 +2,8 @@
 //! numeric type; faces come from a `vertex_indices` or `vertex_index` list of any integer type and
 //! polygons are split into a fan of triangles. Every other element is read and ignored.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::io::{self, Write};
 
 use ply_rs::parser::Parser;
@@ -145,33 +147,36 @@ fn corner_list(property: &Property, out: &mut Vec<i64>) -> bool {
     true
 }
 
-pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
+pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, Text> {
     let header_end = check_header(bytes)?;
     // ply-rs rejects a header that is not UTF-8, which comments written in a Windows code page
     // are not; numbers and keywords are ASCII, so a lossy copy reads the same.
     let head = String::from_utf8_lossy(&bytes[..header_end]);
     let header = Parser::<Skip>::new()
         .read_header(&mut head.as_bytes())
-        .map_err(|_| "its PLY header is not valid".to_string())?;
+        .map_err(|_| text!("its PLY header is not valid"))?;
     let mut reader: &[u8] = &bytes[header_end..];
 
-    let vertex = header.elements.get("vertex").ok_or("it has no vertices")?;
+    let vertex = header
+        .elements
+        .get("vertex")
+        .ok_or(msg!("it has no vertices"))?;
     for axis in ["x", "y", "z"] {
         match vertex.properties.get(axis).map(|p| &p.data_type) {
             Some(PropertyType::Scalar(_)) => {}
-            _ => return Err(format!("its vertices have no {axis} coordinate")),
+            _ => return Err(text!("its vertices have no {axis} coordinate", axis = axis)),
         }
     }
     let face = header
         .elements
         .get("face")
-        .ok_or("it has no faces (point clouds cannot be opened)")?;
+        .ok_or(msg!("it has no faces (point clouds cannot be opened)"))?;
     let list_ok = ["vertex_indices", "vertex_index"].iter().any(|name| {
         matches!(face.properties.get(*name).map(|p| &p.data_type),
             Some(PropertyType::List(_, t)) if !matches!(t, ScalarType::Float | ScalarType::Double))
     });
     if !list_ok {
-        return Err("its faces have no vertex index list".into());
+        return Err(text!("its faces have no vertex index list"));
     }
 
     let vertex_count = vertex.count;
@@ -222,7 +227,7 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
                 tick(&mut done);
                 let Some(list) = f.corners else { return Ok(()) };
                 if !corner_list(&list, &mut corners) {
-                    return Err("its faces have no vertex index list".into());
+                    return Err(text!("its faces have no vertex index list"));
                 }
                 if corners.len() < 3 {
                     skipped += 1;
@@ -232,9 +237,9 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
                     .iter()
                     .any(|&i| i < 0 || i as u64 >= vertex_count as u64)
                 {
-                    return Err(format!(
-                        "face {} refers to a vertex that does not exist",
-                        fmt_count(face_number as u64)
+                    return Err(text!(
+                        "face {number} refers to a vertex that does not exist",
+                        number = fmt_count(face_number as u64)
                     ));
                 }
                 for k in 1..corners.len() - 1 {
@@ -287,9 +292,9 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
         loaded.pictures = pictures;
     }
     if skipped > 0 {
-        loaded.warnings.push(format!(
-            "{} faces with fewer than three corners were skipped.",
-            fmt_count(skipped as u64)
+        loaded.warnings.push(text!(
+            "{n} faces with fewer than three corners were skipped.",
+            n = fmt_count(skipped as u64)
         ));
     }
     Ok(loaded)
@@ -300,26 +305,26 @@ fn read_elements<E: PropertyAccess>(
     reader: &mut &[u8],
     def: &ElementDef,
     encoding: Encoding,
-    mut each: impl FnMut(E) -> Result<(), String>,
-) -> Result<(), String> {
+    mut each: impl FnMut(E) -> Result<(), Text>,
+) -> Result<(), Text> {
     // An element without properties holds no data: in binary it takes no bytes, so a huge count
     // would loop for years without ever reaching the end of the file.
     if def.properties.is_empty() {
         return Ok(());
     }
     let parser = Parser::<E>::new();
-    let kind = if def.name == "vertex" {
-        "vertices"
-    } else if def.name == "face" {
-        "faces"
-    } else {
-        "elements"
+    // One of the element, and several.
+    let (one, many): (Text, Text) = match def.name.as_str() {
+        "vertex" => (msg!("vertex").into(), msg!("vertices").into()),
+        "face" => (msg!("face").into(), msg!("faces").into()),
+        _ => (Text::from(def.name.clone()), msg!("elements").into()),
     };
     let ends_early = |found: usize| {
-        format!(
-            "the file ends early (expected {} {kind}, found {})",
-            fmt_count(def.count as u64),
-            fmt_count(found as u64)
+        text!(
+            "the file ends early (expected {expected} {what}, found {found})",
+            expected = fmt_count(def.count as u64),
+            what = many,
+            found = fmt_count(found as u64)
         )
     };
     for i in 0..def.count {
@@ -328,8 +333,13 @@ fn read_elements<E: PropertyAccess>(
                 let Some(line) = next_line(reader) else {
                     return Err(ends_early(i));
                 };
-                let line = std::str::from_utf8(line)
-                    .map_err(|_| format!("its PLY text is not valid at {} {}", def.name, i + 1))?;
+                let line = std::str::from_utf8(line).map_err(|_| {
+                    text!(
+                        "its PLY text is not valid at {what} {number}",
+                        what = one,
+                        number = i + 1
+                    )
+                })?;
                 // ply-rs only knows a lower-case exponent marker.
                 let line = if line.contains('E') {
                     line.to_ascii_lowercase().into()
@@ -352,10 +362,10 @@ fn read_elements<E: PropertyAccess>(
                 return Err(ends_early(i));
             }
             Err(_) => {
-                return Err(format!(
-                    "its PLY data is not valid at {} {}",
-                    def.name,
-                    fmt_count(i as u64 + 1)
+                return Err(text!(
+                    "its PLY data is not valid at {what} {number}",
+                    what = one,
+                    number = fmt_count(i as u64 + 1)
                 ));
             }
         };
@@ -414,9 +424,9 @@ fn next_line<'a>(reader: &mut &'a [u8]) -> Option<&'a [u8]> {
 /// ply-rs panics on a header number too big for u64 (the release build aborts on a panic). Its
 /// grammar reads numbers only on `format` and `element` lines, so those are checked on every
 /// line ply-rs reads, up to the line it ends the header at.
-fn check_header(bytes: &[u8]) -> Result<usize, String> {
+fn check_header(bytes: &[u8]) -> Result<usize, Text> {
     if !bytes.starts_with(b"ply") {
-        return Err("it is not a PLY file".into());
+        return Err(text!("it is not a PLY file"));
     }
     // ply-rs reads the header with read_line, so lines end at '\n' only.
     let mut read = 0;
@@ -435,12 +445,12 @@ fn check_header(bytes: &[u8]) -> Result<usize, String> {
             for &b in line {
                 run = if b.is_ascii_digit() { run + 1 } else { 0 };
                 if run > 18 {
-                    return Err("its PLY header has a number that is too large".into());
+                    return Err(text!("its PLY header has a number that is too large"));
                 }
             }
         }
     }
-    Err("its PLY header is incomplete".into())
+    Err(text!("its PLY header is incomplete"))
 }
 
 /// The line ply-rs's grammar takes as the end of the header: `end_header`, then optional spaces
@@ -475,7 +485,7 @@ pub fn write_painted<W: Write>(
     let vertices: usize = parts.iter().map(|p| p.mesh.vertex_count()).sum();
     let faces: usize = parts.iter().map(|p| p.mesh.triangle_count()).sum();
     if i32::try_from(vertices).is_err() {
-        return Err(io::Error::other("PLY cannot hold this many vertices"));
+        return Err(io::Error::other(msg!("PLY cannot hold this many vertices")));
     }
     write!(
         w,

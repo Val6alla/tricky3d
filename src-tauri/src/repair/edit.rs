@@ -4,6 +4,8 @@
 use super::topology::keep_triangles;
 use super::{Control, Origin, Outcome, RepairResult};
 use crate::mesh::{Mesh, fmt_count};
+use crate::texts::Text;
+use crate::{msg, text};
 
 /// Deletes the selected triangles, and the vertices only they used. The remaining triangles keep
 /// their order.
@@ -24,7 +26,7 @@ pub fn remove_selected(
         mesh: out,
         changed: true,
         origin: Origin::Map(kept),
-        message: format!("Removed {}.", triangles(count)),
+        message: text!("Removed {triangles}.", triangles = triangles(count)),
         warnings: Vec::new(),
         highlight: None,
         select: None,
@@ -59,7 +61,10 @@ pub fn flip_selected(
         mesh: out,
         changed: true,
         origin: Origin::Same,
-        message: format!("Flipped {}.", triangles(count)),
+        message: text!(
+            "Flipped {n} triangle." | "Flipped {n} triangles.",
+            n = fmt_count(count as u64)
+        ),
         warnings: Vec::new(),
         highlight: None,
         select: None,
@@ -67,7 +72,7 @@ pub fn flip_selected(
     })
 }
 
-pub(super) const NOTHING_SELECTED: &str = "No triangles are selected.";
+pub(super) const NOTHING_SELECTED: &str = msg!("No triangles are selected.");
 
 /// One flag per triangle, set for the selected ones, and how many are set. Ids past the last
 /// triangle are ignored and a repeated id counts once.
@@ -86,9 +91,8 @@ pub(super) fn selected_mask(mesh: &Mesh, selection: &[u32]) -> (Vec<bool>, usize
 }
 
 /// "1 triangle", "1,204 triangles".
-pub(super) fn triangles(n: usize) -> String {
-    let unit = if n == 1 { "triangle" } else { "triangles" };
-    format!("{} {unit}", fmt_count(n as u64))
+pub(super) fn triangles(n: usize) -> Text {
+    text!("{n} triangle" | "{n} triangles", n = fmt_count(n as u64))
 }
 
 #[cfg(test)]

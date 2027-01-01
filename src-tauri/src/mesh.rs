@@ -1,6 +1,8 @@
 //! Indexed triangle meshes in millimetres: welding, transforms and the measurements the info panel
 //! shows. Plain data and functions only, so all of it is testable without Tauri.
 
+use crate::text;
+use crate::texts::Text;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
@@ -35,22 +37,22 @@ impl Mesh {
 
     /// Checks what every other function here relies on. Meshes that come from outside the Rust
     /// code (the frontend) go through this first; the readers build meshes that satisfy it.
-    pub fn check(&self) -> Result<(), String> {
+    pub fn check(&self) -> Result<(), Text> {
         if !self.positions.len().is_multiple_of(3) {
-            return Err("its vertex list is incomplete".into());
+            return Err(text!("its vertex list is incomplete"));
         }
         if !self.indices.len().is_multiple_of(3) {
-            return Err("its triangle list is incomplete".into());
+            return Err(text!("its triangle list is incomplete"));
         }
         if self.indices.len() >= u32::MAX as usize {
-            return Err("it has more triangles than tricky3D can handle".into());
+            return Err(text!("it has more triangles than tricky3D can handle"));
         }
         let count = self.vertex_count();
         if self.indices.iter().any(|&i| i as usize >= count) {
-            return Err("a triangle refers to a vertex that does not exist".into());
+            return Err(text!("a triangle refers to a vertex that does not exist"));
         }
         if self.positions.iter().any(|v| !v.is_finite()) {
-            return Err("it has coordinates that are not numbers".into());
+            return Err(text!("it has coordinates that are not numbers"));
         }
         Ok(())
     }
@@ -274,12 +276,12 @@ impl Welder {
         self.indices.extend_from_slice(&[a, b, c]);
     }
 
-    pub fn finish(self) -> Result<Mesh, String> {
+    pub fn finish(self) -> Result<Mesh, Text> {
         if self.not_finite {
-            return Err("it has coordinates that are not numbers".into());
+            return Err(text!("it has coordinates that are not numbers"));
         }
         if self.too_many || self.indices.len() >= u32::MAX as usize {
-            return Err("it has more vertices than tricky3D can handle".into());
+            return Err(text!("it has more vertices than tricky3D can handle"));
         }
         Ok(Mesh {
             positions: self.positions,
@@ -310,7 +312,7 @@ fn hash(k: [u32; 3]) -> u64 {
 
 /// Welds an indexed mesh whose positions may repeat. Each input vertex is hashed once; vertices
 /// no triangle uses are dropped. Indices must be in range.
-pub fn weld_indexed(positions: &[f32], indices: &[u32]) -> Result<Mesh, String> {
+pub fn weld_indexed(positions: &[f32], indices: &[u32]) -> Result<Mesh, Text> {
     let count = positions.len() / 3;
     let mut welder = Welder::new(indices.len());
     let mut remap = vec![EMPTY; count];
@@ -319,7 +321,7 @@ pub fn weld_indexed(positions: &[f32], indices: &[u32]) -> Result<Mesh, String> 
         for (slot, &i) in ids.iter_mut().zip(t) {
             let i = i as usize;
             if i >= count {
-                return Err("a triangle refers to a vertex that does not exist".into());
+                return Err(text!("a triangle refers to a vertex that does not exist"));
             }
             if remap[i] == EMPTY {
                 remap[i] =

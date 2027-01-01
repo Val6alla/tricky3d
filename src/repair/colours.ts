@@ -3,8 +3,9 @@
 import type { MeshData, Part } from "../store";
 import { flatColours, hasColours, hexBytes } from "../texture/paint";
 import { useRepair } from "./store";
+import { msg } from "../texts";
 
-export const NO_REPAIR_COLOURS = "The part has no colours or pictures from a file";
+export const NO_REPAIR_COLOURS = msg("The part has no colours or pictures from a file");
 
 /** What src-tauri/src/repair/mod.rs `NEW` marks: a triangle an action made. */
 const NEW = 0xffffffff;

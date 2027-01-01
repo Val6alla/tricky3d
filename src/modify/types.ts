@@ -1,3 +1,4 @@
+import { msg } from "../texts";
 // Modify › Manipulate mesh and the mesh tools next to it: the settings each tool sends to Rust
 // (src-tauri/src/modify) and what comes back. Lengths in mm, angles in degrees.
 
@@ -5,14 +6,14 @@
 export type ModifyTab = "reduce" | "smooth" | "refine" | "remesh" | "zcomp" | "extrude" | "offset" | "holes";
 
 export const TAB_LABELS: Record<ModifyTab, string> = {
-  reduce: "Triangle reduction",
-  smooth: "Smoothing",
-  refine: "Refine",
-  remesh: "Remesh",
-  zcomp: "Z-compensation",
-  extrude: "Extrude",
-  offset: "Offset",
-  holes: "Hole edges",
+  reduce: msg("Triangle reduction"),
+  smooth: msg("Smoothing"),
+  refine: msg("Refine"),
+  remesh: msg("Remesh"),
+  zcomp: msg("Z-compensation"),
+  extrude: msg("Extrude"),
+  offset: msg("Offset"),
+  holes: msg("Hole edges"),
 };
 
 export const TABS: ModifyTab[] = ["reduce", "smooth", "refine", "remesh", "zcomp", "extrude", "offset", "holes"];
@@ -24,11 +25,11 @@ export const NEEDS_SELECTION: ReadonlySet<ModifyTab> = new Set(["extrude", "offs
 export type RemeshMethod = "volumetric" | "uniform" | "adaptive" | "manifold";
 
 export const REMESH_METHODS: { value: RemeshMethod | "quad"; label: string; soon?: boolean }[] = [
-  { value: "volumetric", label: "Volumetric" },
-  { value: "uniform", label: "Uniform" },
-  { value: "adaptive", label: "Adaptive" },
-  { value: "quad", label: "Quad", soon: true },
-  { value: "manifold", label: "Manifold" },
+  { value: "volumetric", label: msg("Volumetric") },
+  { value: "uniform", label: msg("Uniform") },
+  { value: "adaptive", label: msg("Adaptive") },
+  { value: "quad", label: msg("Quad"), soon: true },
+  { value: "manifold", label: msg("Manifold") },
 ];
 
 /** Rust `ReduceSettings`. */
@@ -132,16 +133,16 @@ export type ToolSettings =
 
 /** The tools' names, as the busy box, the toasts and the undo step say them (Rust `Tool::label`). */
 export const TOOL_LABELS: Record<ToolSettings["tool"], string> = {
-  reduce: "Triangle reduction",
-  smooth: "Smoothing",
-  refine: "Refine",
-  remesh: "Remesh",
-  "z-compensation": "Z-compensation",
-  extrude: "Extrude",
-  "offset-selection": "Offset selection",
-  "offset-holes": "Offset hole edges",
-  invert: "Invert",
-  "invert-negative": "Invert negative shells",
+  reduce: msg("Triangle reduction"),
+  smooth: msg("Smoothing"),
+  refine: msg("Refine"),
+  remesh: msg("Remesh"),
+  "z-compensation": msg("Z-compensation"),
+  extrude: msg("Extrude"),
+  "offset-selection": msg("Offset selection"),
+  "offset-holes": msg("Offset hole edges"),
+  invert: msg("Invert"),
+  "invert-negative": msg("Invert negative shells"),
 };
 
 /**

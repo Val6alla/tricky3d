@@ -5,33 +5,34 @@ import type { ScrollAction } from "../viewport/controls";
 import "../measure/measure.css";
 import { Dialog } from "./Dialog";
 import { ShortcutsTab } from "./ShortcutsTab";
+import { LANGUAGES, language, languageTag, msg, setLanguage, t, type Language } from "../texts";
 
 const PLACEMENT_OPTIONS: { value: ImportPlacement; label: string }[] = [
-  { value: "ask", label: "Ask each time" },
-  { value: "always", label: "Always" },
-  { value: "never", label: "Never" },
+  { value: "ask", label: msg("Ask each time") },
+  { value: "always", label: msg("Always") },
+  { value: "never", label: msg("Never") },
 ];
 
 const SCROLL_OPTIONS: { value: ScrollAction; label: string }[] = [
-  { value: "auto", label: "Automatic" },
-  { value: "zoom", label: "Always zooms" },
-  { value: "orbit", label: "Always turns the view" },
+  { value: "auto", label: msg("Automatic") },
+  { value: "zoom", label: msg("Always zooms") },
+  { value: "orbit", label: msg("Always turns the view") },
 ];
 
 type SettingsTab = "general" | "shortcuts";
 const TABS: { id: SettingsTab; label: string }[] = [
-  { id: "general", label: "General" },
-  { id: "shortcuts", label: "Shortcuts" },
+  { id: "general", label: msg("General") },
+  { id: "shortcuts", label: msg("Shortcuts") },
 ];
 
 export function SettingsDialog({ tab: start = "general", onClose }: { tab?: SettingsTab; onClose(): void }) {
   const [tab, setTab] = useState(start);
   return (
-    <Dialog title="Settings" onClose={onClose} className="dlg-settings">
+    <Dialog title={t("Settings")} onClose={onClose} className="dlg-settings">
       <div className="ms-tabs" role="tablist">
-        {TABS.map((t) => (
-          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={`ms-tab${tab === t.id ? " is-selected" : ""}`} onClick={() => setTab(t.id)}>
-            {t.label}
+        {TABS.map((entry) => (
+          <button key={entry.id} type="button" role="tab" aria-selected={tab === entry.id} className={`ms-tab${tab === entry.id ? " is-selected" : ""}`} onClick={() => setTab(entry.id)}>
+            {t(entry.label)}
           </button>
         ))}
       </div>
@@ -39,6 +40,9 @@ export function SettingsDialog({ tab: start = "general", onClose }: { tab?: Sett
     </Dialog>
   );
 }
+
+/** "Jezik (Language)": also in English, for whoever picked a language they cannot read. */
+const languageLabel = () => (t("Language") === "Language" ? "Language" : `${t("Language")} (Language)`);
 
 function GeneralTab() {
   const hideSoon = useStore((s) => s.hideSoon);
@@ -51,13 +55,27 @@ function GeneralTab() {
   const setScrollAction = useStore((s) => s.setScrollAction);
   const scrollHelpId = useId();
   const helpId = useId();
+  const languageHelpId = useId();
   const placementHelpId = useId();
   const autosaveHelpId = useId();
 
   return (
     <>
       <section className="dlg-section">
-        <h3 className="dlg-section-title">Interface</h3>
+        <h3 className="dlg-section-title">{t("Interface")}</h3>
+        <label className="dlg-field">
+          <span className="dlg-label">{languageLabel()}</span>
+          <select className="dlg-input dlg-select" value={language()} aria-describedby={languageHelpId} onChange={(e) => void setLanguage(e.target.value as Language)}>
+            {LANGUAGES.map((l) => (
+              <option key={l.id} value={l.id} lang={languageTag(l.id)}>
+                {l.name}
+              </option>
+            ))}
+          </select>
+          <span id={languageHelpId} className="dlg-help">
+            {t("The translations were made by a machine and may have wrong words. Each language is one file, src/locales/<language>.json in tricky3D's source: open it, change the line and send a pull request. The help pages are in English.")}
+          </span>
+        </label>
         <label className="dlg-check">
           <input
             type="checkbox"
@@ -66,18 +84,18 @@ function GeneralTab() {
             onChange={(e) => setHideSoon(e.target.checked)}
           />
           <span>
-            <span className="dlg-check-label">Hide unavailable features</span>
+            <span className="dlg-check-label">{t("Hide unavailable features")}</span>
             <span id={helpId} className="dlg-help">
-              Hides buttons marked Soon.
+              {t("Hides buttons marked Soon.")}
             </span>
           </span>
         </label>
       </section>
       {IS_MAC && (
         <section className="dlg-section">
-          <h3 className="dlg-section-title">3D view</h3>
+          <h3 className="dlg-section-title">{t("3D view")}</h3>
           <label className="dlg-field">
-            <span className="dlg-label">Scrolling</span>
+            <span className="dlg-label">{t("Scrolling")}</span>
             <select
               className="dlg-input dlg-select"
               value={scrollAction}
@@ -86,21 +104,20 @@ function GeneralTab() {
             >
               {SCROLL_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>
-                  {o.label}
+                  {t(o.label)}
                 </option>
               ))}
             </select>
             <span id={scrollHelpId} className="dlg-help">
-              Automatic: a mouse wheel zooms, and two fingers on a trackpad turn the view. If your mouse still turns the
-              view, choose Always zooms. Pinching always zooms.
+              {t("Automatic: a mouse wheel zooms, and two fingers on a trackpad turn the view. If your mouse still turns the view, choose Always zooms. Pinching always zooms.")}
             </span>
           </label>
         </section>
       )}
       <section className="dlg-section">
-        <h3 className="dlg-section-title">Importing</h3>
+        <h3 className="dlg-section-title">{t("Importing")}</h3>
         <label className="dlg-field">
-          <span className="dlg-label">Place imported parts on the platform</span>
+          <span className="dlg-label">{t("Place imported parts on the platform")}</span>
           <select
             className="dlg-input dlg-select"
             value={importPlacement}
@@ -109,20 +126,19 @@ function GeneralTab() {
           >
             {PLACEMENT_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
-                {o.label}
+                {t(o.label)}
               </option>
             ))}
           </select>
           <span id={placementHelpId} className="dlg-help">
-            Placing rests each imported file on the platform, centred. File › Import options sets the unit and what a
-            file with several objects becomes.
+            {t("Placing rests each imported file on the platform, centred. File › Import options sets the unit and what a file with several objects becomes.")}
           </span>
         </label>
       </section>
       <section className="dlg-section">
-        <h3 className="dlg-section-title">Saving</h3>
+        <h3 className="dlg-section-title">{t("Saving")}</h3>
         <label className="dlg-field">
-          <span className="dlg-label">Save the project automatically</span>
+          <span className="dlg-label">{t("Save the project automatically")}</span>
           <select
             className="dlg-input dlg-select"
             value={autosave}
@@ -131,19 +147,18 @@ function GeneralTab() {
           >
             {AUTOSAVE_CHOICES.map((m: AutosaveMinutes) => (
               <option key={m} value={m}>
-                {m === 0 ? "Off" : `Every ${m} minutes`}
+                {m === 0 ? t("Off") : t("Every {n} minutes", { n: m })}
               </option>
             ))}
           </select>
           <span id={autosaveHelpId} className="dlg-help">
-            Into tricky3D's own folder, never over your file; the last three are kept. After a crash, tricky3D offers
-            the latest one when it starts.
+            {t("Into tricky3D's own folder, never over your file; the last three are kept. After a crash, tricky3D offers the latest one when it starts.")}
           </span>
         </label>
       </section>
       <p className="dlg-muted">
-        <span className="soon-pill">Soon</span>
-        More settings are coming in a future version.
+        <span className="soon-pill">{t("Soon")}</span>
+        {t("More settings are coming in a future version.")}
       </p>
     </>
   );

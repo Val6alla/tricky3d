@@ -180,3 +180,11 @@ select {
   text-transform: uppercase;
   white-space: nowrap;
 }
+
+/* Chinese and Japanese: the letter shapes of that language, from fonts the systems have. */
+:lang(zh-Hans) {
+  --font-ui: system-ui, "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+}
+:lang(ja) {
+  --font-ui: system-ui, "Segoe UI", "Yu Gothic UI", Meiryo, "Hiragino Sans", "Noto Sans CJK JP", sans-serif;
+}

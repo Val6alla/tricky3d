@@ -4,6 +4,7 @@ import { useEffect, useId, useState } from "react";
 import { errorMessage } from "../io/files";
 import { toast } from "../ui";
 import { presetNames, presetsWith, presetsWithout, type PresetMap, type PresetStore, type PresetValues } from "./presets";
+import { t } from "../texts";
 
 /** Loaded once per store while the app runs, so a second dialog opens with the list at once. */
 const cache = new Map<PresetStore, PresetMap>();
@@ -13,7 +14,7 @@ export function PresetRow({
   scope,
   values,
   onLoad,
-  title = "Manage settings",
+  title = t("Manage settings"),
 }: {
   store: PresetStore;
   /** The packing method, the analysis or the mesh tool the presets belong to. */
@@ -40,7 +41,7 @@ export function PresetRow({
       .catch((err: unknown) => {
         if (!live) return;
         setPresets({});
-        toast(errorMessage(err, `Could not read your ${store.what}`), "error");
+        toast(errorMessage(err, t("Could not read your {what}", { what: t(store.what) })), "error");
       });
     return () => {
       live = false;
@@ -56,7 +57,7 @@ export function PresetRow({
       setPresets(next);
       setPicked(pick);
     } catch (err) {
-      toast(errorMessage(err, `Could not save your ${store.what}`), "error");
+      toast(errorMessage(err, t("Could not save your {what}", { what: t(store.what) })), "error");
     }
   }
 
@@ -74,7 +75,7 @@ export function PresetRow({
         <div className="arr-presets">
           <select
             id={id}
-            aria-label="Preset"
+            aria-label={t("Preset")}
             className="dlg-input dlg-select"
             value={picked}
             disabled={!presets}
@@ -83,43 +84,43 @@ export function PresetRow({
               if (e.target.value && mine[e.target.value]) onLoad(mine[e.target.value]);
             }}
           >
-            <option value="">New setting</option>
+            <option value="">{t("New setting")}</option>
             {names.map((n) => (
               <option key={n} value={n}>
                 {n}
               </option>
             ))}
           </select>
-          <button type="button" className="dlg-btn" disabled={!presets} onClick={() => setNaming("")} title="Save these settings as a new preset.">
-            Save as…
+          <button type="button" className="dlg-btn" disabled={!presets} onClick={() => setNaming("")} title={t("Save these settings as a new preset.")}>
+            {t("Save as…")}
           </button>
           <button
             type="button"
             className="dlg-btn"
             disabled={!presets || !picked}
             onClick={() => presets && void keep(presetsWith(presets, scope, picked, values), picked)}
-            title="Save these settings over the picked preset."
+            title={t("Save these settings over the picked preset.")}
           >
-            Save
+            {t("Save")}
           </button>
           <button
             type="button"
             className="dlg-btn"
             disabled={!presets || !picked}
             onClick={() => presets && void keep(presetsWithout(presets, scope, picked), "")}
-            title="Delete the picked preset."
+            title={t("Delete the picked preset.")}
           >
-            Delete
+            {t("Delete")}
           </button>
         </div>
       ) : (
         <div className="arr-presets">
           <input
-            aria-label="Preset name"
+            aria-label={t("Preset name")}
             className="dlg-input"
             type="text"
             maxLength={80}
-            placeholder="Name of the preset"
+            placeholder={t("Name of the preset")}
             value={naming}
             onChange={(e) => setNaming(e.target.value)}
             onKeyDown={(e) => {
@@ -131,10 +132,10 @@ export function PresetRow({
             }}
           />
           <button type="button" className="dlg-btn" disabled={!naming.trim()} onClick={addPreset}>
-            Add
+            {t("Add")}
           </button>
           <button type="button" className="dlg-btn" onClick={() => setNaming(null)}>
-            Back
+            {t("Back", {}, "to the one before")}
           </button>
         </div>
       )}

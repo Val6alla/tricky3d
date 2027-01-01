@@ -19,6 +19,8 @@
 //! Parts that do not fit go beside the platform, past its +X side, and are listed. Locked parts and
 //! the parts not being packed stay where they are; the others pack round them.
 
+use crate::text;
+use crate::texts::Text;
 use rayon::prelude::*;
 use serde::Deserialize;
 
@@ -131,7 +133,7 @@ const CLEARANCE: f64 = 0.05;
 /// Room between the parts set beside the platform.
 const ASIDE_GAP: f64 = 10.0;
 
-fn check_settings(method: &Method, platform: V3) -> Result<(), String> {
+fn check_settings(method: &Method, platform: V3) -> Result<(), Text> {
     let finite = |v: f64, min: f64| v.is_finite() && v >= min;
     let ok = match *method {
         Method::BoundingBox {
@@ -208,7 +210,9 @@ fn check_settings(method: &Method, platform: V3) -> Result<(), String> {
         }
     };
     if !ok {
-        return Err("Could not pack the parts: a packing setting is out of range.".into());
+        return Err(text!(
+            "Could not pack the parts: a packing setting is out of range."
+        ));
     }
     // A grid of more than about 16 million cells would take too long and too much memory.
     let voxel = match *method {
@@ -219,8 +223,9 @@ fn check_settings(method: &Method, platform: V3) -> Result<(), String> {
         Method::BoundingBox { .. } => return Ok(()),
     };
     if (platform[0] / voxel) * (platform[1] / voxel) > 16e6 {
-        return Err(format!(
-            "A voxel size of {voxel} mm is too fine for a platform this big. Enter a larger one."
+        return Err(text!(
+            "A voxel size of {voxel} mm is too fine for a platform this big. Enter a larger one.",
+            voxel = voxel
         ));
     }
     Ok(())
@@ -234,7 +239,7 @@ pub fn pack(
     method: &Method,
     watch: &Watch,
     control: &mut Control,
-) -> RepairResult<Result<Outcome, String>> {
+) -> RepairResult<Result<Outcome, Text>> {
     if let Err(e) = check_settings(method, platform) {
         return Ok(Err(e));
     }

@@ -8,6 +8,7 @@ use super::topology::{Edges, keep_triangles};
 use super::tritri::intersecting_triangles;
 use super::{Control, Origin, Outcome, RepairResult};
 use crate::mesh::{Mesh, fmt_count};
+use crate::{msg, text, texts};
 
 /// Why a triangle is a problem, as bits.
 const DEGENERATE_FACE: u8 = 1;
@@ -57,37 +58,46 @@ pub fn run(mesh: &Mesh, selection: &[u32], control: &mut Control) -> RepairResul
     control.progress(0.95);
     let removed = why.iter().filter(|&&w| w != 0).count();
     if removed == 0 {
-        return Ok(Outcome::unchanged(mesh, "No problem areas found."));
+        return Ok(Outcome::unchanged(mesh, msg!("No problem areas found.")));
     }
     let keep: Vec<bool> = why.iter().map(|&w| w == 0).collect();
     let (out, kept) = keep_triangles(mesh, &keep);
     let tally = |bit: u8| why.iter().filter(|&&w| w & bit != 0).count();
-    let reasons: Vec<String> = [
-        (tally(DEGENERATE_FACE), "degenerate"),
-        (tally(INTERSECTING), "self-intersecting"),
-        (tally(NON_MANIFOLD), "at non-manifold edges"),
+    let [degenerate, intersecting, non_manifold] =
+        [DEGENERATE_FACE, INTERSECTING, NON_MANIFOLD].map(|bit| fmt_count(tally(bit) as u64));
+    let reasons = [
+        (
+            tally(DEGENERATE_FACE),
+            text!("{n} degenerate", n = degenerate),
+        ),
+        (
+            tally(INTERSECTING),
+            text!("{n} self-intersecting", n = intersecting),
+        ),
+        (
+            tally(NON_MANIFOLD),
+            text!("{n} at non-manifold edges", n = non_manifold),
+        ),
     ]
-    .iter()
+    .into_iter()
     .filter(|(n, _)| *n > 0)
-    .map(|(n, what)| format!("{} {what}", fmt_count(*n as u64)))
+    .map(|(_, reason)| reason)
     .collect();
     control.progress(1.0);
     Ok(Outcome {
         mesh: out,
         changed: true,
         origin: Origin::Map(kept),
-        message: format!("Removed {} ({}).", triangles(removed), reasons.join(", ")),
+        message: text!(
+            "Removed {triangles} ({reasons}).",
+            triangles = super::edit::triangles(removed),
+            reasons = texts::join(reasons, texts::comma)
+        ),
         warnings: Vec::new(),
         highlight: None,
         select: None,
         concerns: Vec::new(),
     })
-}
-
-/// "1 triangle", "1,204 triangles".
-fn triangles(n: usize) -> String {
-    let unit = if n == 1 { "triangle" } else { "triangles" };
-    format!("{} {unit}", fmt_count(n as u64))
 }
 
 #[cfg(test)]
@@ -170,7 +180,7 @@ mod tests {
             out.message,
             format!(
                 "Removed {} ({} self-intersecting).",
-                triangles(found.len()),
+                crate::repair::edit::triangles(found.len()),
                 fmt_count(found.len() as u64)
             )
         );
@@ -220,7 +230,7 @@ mod tests {
             format!(
                 "Removed {} (1 degenerate, {crossing} self-intersecting, 3 at non-manifold \
                  edges).",
-                triangles(crossing + 4)
+                crate::repair::edit::triangles(crossing + 4)
             )
         );
         assert!(!act(&out.mesh, &[]).changed);

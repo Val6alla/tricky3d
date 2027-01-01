@@ -2,6 +2,8 @@
 //! in the other, so long pieces line up and do not turn. A ridge runs in the middle of a wall, along
 //! it, as far as the wall goes straight on with the least wall left on every side.
 
+use crate::msg;
+use crate::texts::Text;
 use rayon::prelude::*;
 use serde::Deserialize;
 
@@ -33,16 +35,16 @@ const MOST: usize = 4;
 const LEAST_LENGTH: f64 = 3.0;
 
 impl GrooveSettings {
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<Text> {
         let within = |x: f64, lo: f64, hi: f64| x.is_finite() && (lo..=hi).contains(&x);
         let text = if !within(self.width, 0.5, 100.0) {
-            "Enter a groove width from 0.5 to 100 mm."
+            msg!("Enter a groove width from 0.5 to 100 mm.")
         } else if !within(self.height, 0.5, 200.0) {
-            "Enter a groove height from 0.5 to 200 mm."
+            msg!("Enter a groove height from 0.5 to 200 mm.")
         } else if !within(self.clearance, 0.0, 5.0) {
-            "Enter a clearance from 0 to 5 mm."
+            msg!("Enter a clearance from 0 to 5 mm.")
         } else if !within(self.wall, 0.2, 100.0) {
-            "Enter a least wall from 0.2 to 100 mm."
+            msg!("Enter a least wall from 0.2 to 100 mm.")
         } else {
             return None;
         };
@@ -276,9 +278,9 @@ pub fn cut(
         v,
         axis,
     };
-    control.stage("Finding room for the groove");
+    control.stage(msg!("Finding room for the groove"));
     let ridges = places(&fit, plane, settings, control)?;
-    control.stage("Making the groove");
+    control.stage(msg!("Making the groove"));
     let tools = |attempt: usize, hole: bool| -> Option<Vec<Mesh>> {
         // A little shorter each time, for other points to work out the cut with.
         let less = 0.0137 * attempt as f64 * settings.width;
@@ -304,8 +306,8 @@ pub fn cut(
         ridges.len(),
         tools,
         [
-            "The groove could not be joined cleanly",
-            "Move the plane a little or change the groove's size.",
+            msg!("The groove could not be joined cleanly"),
+            msg!("Move the plane a little or change the groove's size."),
         ],
         control,
     )

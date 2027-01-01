@@ -152,7 +152,6 @@
   align-items: center;
   gap: 5px;
   min-width: 0;
-  white-space: nowrap;
 }
 
 .an-actions {

@@ -146,16 +146,22 @@ impl Answer {
         self.meta["reports"].as_array().unwrap()
     }
 
-    fn messages(&self) -> Vec<&str> {
+    fn messages(&self) -> Vec<String> {
         self.reports()
             .iter()
-            .map(|r| r["message"].as_str().unwrap())
+            .map(|r| common::english(&r["message"]))
             .collect()
     }
 }
 
 /// Runs a request as the command does, with the progress events it sent.
-fn run(jobs: &RepairJobs, bundle: Bundle) -> (Result<Answer, String>, Vec<RepairProgress>) {
+fn run(
+    jobs: &RepairJobs,
+    bundle: Bundle,
+) -> (
+    Result<Answer, tricky3d_lib::texts::Text>,
+    Vec<RepairProgress>,
+) {
     let mut events = Vec::new();
     let result = jobs::repair_run(bundle, jobs, &mut |p| events.push(p.clone()));
     (result.map(|bytes| Answer::read(&bytes)), events)
@@ -168,7 +174,7 @@ fn run_ok(jobs: &RepairJobs, bundle: Bundle) -> Answer {
 fn run_err(jobs: &RepairJobs, bundle: Bundle) -> String {
     match run(jobs, bundle).0 {
         Ok(_) => panic!("the run should fail"),
-        Err(e) => e,
+        Err(e) => e.to_string(),
     }
 }
 
@@ -232,7 +238,7 @@ fn a_changed_run_sends_the_new_mesh_with_stats_edges_reports_and_selection() {
     assert_eq!(a.reports().len(), 1);
     assert_eq!(report["action"], "sanitize_duplicate_nodes");
     assert_eq!(report["label"], "Sanitize duplicate nodes");
-    assert_eq!(report["message"], "Merged 28 nodes.");
+    assert_eq!(common::english(&report["message"]), "Merged 28 nodes.");
     assert_eq!(report["warnings"], json!([]));
     assert_eq!(report["changed"], true);
     assert!(report["millis"].is_u64());
@@ -581,7 +587,7 @@ fn the_cut_line_is_routed_on_the_working_copy_sent_once() {
         &jobs_table,
         request(1, "Cut surfaces", json!([step]), true, &cube, &[]),
     );
-    let message = cut.reports()[0]["message"].as_str().unwrap().to_string();
+    let message = common::english(&cut.reports()[0]["message"]);
     assert!(
         message.ends_with("What the line encloses is a shell of its own now."),
         "{message}"

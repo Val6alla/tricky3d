@@ -2,6 +2,8 @@ import { formatCount } from "../info";
 import type { SplitAnswer } from "../ui";
 import { Dialog } from "./Dialog";
 import { answerPrompt } from "./PlacePromptDialog";
+import { tx } from "../richText";
+import { t } from "../texts";
 
 export interface SplitManyDialogProps {
   count: number;
@@ -18,19 +20,19 @@ export interface SplitManyDialogProps {
 export function SplitManyDialog({ count, partName, resolve, onClose }: SplitManyDialogProps) {
   return (
     <Dialog
-      title="Split into many parts?"
+      title={t("Split into many parts?")}
       onClose={() => answerPrompt(resolve, onClose, null)}
       onOk={() => answerPrompt(resolve, onClose, "repair")}
-      okLabel="Repair first"
-      secondary={{ label: "Split anyway", onClick: () => answerPrompt(resolve, onClose, "split") }}
+      okLabel={t("Repair first")}
+      secondary={{ label: t("Split anyway"), onClick: () => answerPrompt(resolve, onClose, "split") }}
     >
       <p className="dlg-text">
-        {partName === null ? "The selected parts" : <strong className="dlg-file">{partName}</strong>} would split into{" "}
-        {formatCount(count)} parts.
+        {partName === null
+          ? t("The selected parts would split into {n} parts.", { n: formatCount(count) })
+          : tx("{name} would split into {n} parts.", { name: <strong className="dlg-file">{partName}</strong>, n: formatCount(count) })}
       </p>
       <p className="dlg-text">
-        Shells part wherever an edge is open, non-manifold or turned over, so a damaged mesh falls into many small pieces.
-        Repair can fix those edges first.
+        {t("Shells part wherever an edge is open, non-manifold or turned over, so a damaged mesh falls into many small pieces. Repair can fix those edges first.")}
       </p>
     </Dialog>
   );

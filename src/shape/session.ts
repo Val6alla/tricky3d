@@ -13,6 +13,7 @@ import { useStore, type Part } from "../store";
 import { toast, useUi } from "../ui";
 import { runShape, type ShapeResult } from "./ipc";
 import type { BasePlateSettings, FreeCutSettings, GrooveSettings, PerforationSettings, PinSettings, ShapeTool } from "./types";
+import { msg, namesOf, t, tn } from "../texts";
 
 /** A joined plate reaches 0.2 mm up into the parts (src-tauri/src/ops/base_plate.rs); one that starts higher does not touch it. */
 const REACH = 0.15;
@@ -25,7 +26,7 @@ export function notesText(parts: readonly Pick<Part, "name">[], results: readonl
   const said = new Map<string, string[]>();
   results.forEach((r, i) => r.notes.forEach((text) => said.set(text, [...(said.get(text) ?? []), parts[i].name])));
   if (said.size === 0) return null;
-  return [...said].map(([text, names]) => `${names.slice(0, NAMED).join(", ")}${names.length > NAMED ? ` and ${names.length - NAMED} more` : ""}: ${text}`).join("\n");
+  return [...said].map(([text, names]) => `${namesOf(names, NAMED)}: ${text}`).join("\n");
 }
 
 const partMeshes = (inputs: readonly Part[]) => inputs.map(({ name, mesh, matrix }) => ({ name, mesh, matrix }));
@@ -87,34 +88,34 @@ export type Joint = { pins: PinSettings } | { groove: GrooveSettings };
 export function runJointCut(plane: CutPlane, scope: CutScope, gap: number, joint: Joint): Promise<CutOutcome> {
   const unit = unitCutPlane(plane);
   if (!unit) {
-    toast("The cut plane is not valid. Pick a clip plane or enter a position.", "error");
+    toast(t("The cut plane is not valid. Pick a clip plane or enter a position."), "error");
     return Promise.resolve(NOT_CUT);
   }
   return "pins" in joint
-    ? runCutTool("Cut with pins", { type: "pins", ...unit, gap, pins: joint.pins }, scope, noCutMessage(scope))
-    : runCutTool("Cut with a groove", { type: "groove", ...unit, gap, groove: joint.groove }, scope, noCutMessage(scope));
+    ? runCutTool(t("Cut with pins"), { type: "pins", ...unit, gap, pins: joint.pins }, scope, noCutMessage(scope))
+    : runCutTool(t("Cut with a groove"), { type: "groove", ...unit, gap, groove: joint.groove }, scope, noCutMessage(scope));
 }
 
 export function runFreeCut(settings: FreeCutSettings, scope: CutScope): Promise<CutOutcome> {
-  return runCutTool("Free cut", { type: "free-cut", ...settings }, scope, "The outline does not cut any of the parts in two.", true);
+  return runCutTool(t("Free cut"), { type: "free-cut", ...settings }, scope, t("The outline does not cut any of the parts in two."), true);
 }
 
 /** Opens the tool's window for the selected parts, or says why not. */
 export function openShapeTool(kind: "perforation" | "base-plate"): void {
-  const label = kind === "perforation" ? "Add perforation" : "Generate base plate";
+  const label = kind === "perforation" ? t("Add perforation") : t("Generate base plate");
   if (refusedNow(label)) return;
-  if (kind === "perforation" ? targetsOr("perforate", "perforated") : targetsOr("put a plate under", "given a plate")) useUi.getState().openDialog({ kind });
+  if (kind === "perforation" ? targetsOr(msg("perforate", "to do"), msg("perforated", "done")) : targetsOr(msg("put a plate under", "to do"), msg("given a plate", "done"))) useUi.getState().openDialog({ kind });
 }
 
 /** Add perforation: each selected part with its holes, all as one undo step. */
 export async function runPerforation(settings: PerforationSettings): Promise<boolean> {
-  if (refusedNow("Add perforation")) return false;
-  const inputs = targetsOr("perforate", "perforated");
+  if (refusedNow(t("Add perforation"))) return false;
+  const inputs = targetsOr(msg("perforate", "to do"), msg("perforated", "done"));
   if (!inputs) return false;
-  const results = await shapeJob("Add perforation", { type: "perforation", ...settings }, inputs);
+  const results = await shapeJob(t("Add perforation"), { type: "perforation", ...settings }, inputs);
   if (!results) return false;
   const groups = inputs.flatMap((p, i) => (results[i].pieces.length > 0 ? [{ removeIds: [p.id], made: [{ name: p.name, result: results[i].pieces[0].result }] }] : []));
-  if (groups.length > 0) commit({ groups }, inputs, "Add perforation");
+  if (groups.length > 0) commit({ groups }, inputs, msg("Add perforation"));
   const notes = notesText(inputs, results);
   if (notes) toast(notes, "warn");
   return groups.length > 0;
@@ -125,9 +126,9 @@ export async function runPerforation(settings: PerforationSettings): Promise<boo
  * step. The parts stay where they are unless they are to be raised by the plate's thickness.
  */
 export async function runBasePlate(settings: BasePlateSettings): Promise<boolean> {
-  const label = "Generate base plate";
+  const label = t("Generate base plate");
   if (refusedNow(label)) return false;
-  const all = targetsOr("put a plate under", "given a plate");
+  const all = targetsOr(msg("put a plate under", "to do"), msg("given a plate", "done"));
   if (!all) return false;
   // A joined common plate only holds the parts that stand on it.
   const floor = Math.min(...all.map((p) => partBounds(p)?.min[2] ?? Infinity));
@@ -149,8 +150,8 @@ export async function runBasePlate(settings: BasePlateSettings): Promise<boolean
     useStore.getState().arrangeParts(up > 0 ? raised : new Map(), plates, label);
   }
   const notes = [
-    notesText(settings.common ? [{ name: "The parts" }] : inputs, results.slice(0, groupsOf.length)),
-    floating.length > 0 ? `${floating.map((p) => p.name).slice(0, NAMED).join(", ")}${floating.length > NAMED ? ` and ${floating.length - NAMED} more` : ""}: higher than the plate, so left as ${floating.length === 1 ? "it is" : "they are"}. Put on platform first.` : null,
+    notesText(settings.common ? [{ name: t("The parts") }] : inputs, results.slice(0, groupsOf.length)),
+    floating.length > 0 ? tn("{names}: higher than the plate, so left as it is. Put on platform first.", "{names}: higher than the plate, so left as they are. Put on platform first.", floating.length, { names: namesOf(floating.map((p) => p.name), NAMED) }) : null,
   ].filter(Boolean).join("\n");
   if (notes) toast(notes, "warn");
   return made.length > 0;

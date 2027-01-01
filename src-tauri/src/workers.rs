@@ -5,6 +5,8 @@
 //! A job runs on a thread of its own (`run`), and its parallel loops on rayon's global pool, which
 //! `init` sizes to `count()` threads. While a loop runs, the job's thread waits for the pool, so a
 //! job never keeps more than `count()` threads busy.
+use crate::texts::Text;
+use crate::{msg, text};
 
 /// Threads heavy work may keep busy: one fewer than the logical CPUs, and at least one.
 pub fn count() -> usize {
@@ -27,10 +29,14 @@ pub fn init() {
 /// Runs `work` on a new thread below normal priority and waits for it. The thread ends with the
 /// job, so its priority never needs restoring.
 pub fn run<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    let stopped =
-        |e: &dyn std::fmt::Display| format!("The background task stopped unexpectedly ({e}).");
+    work: impl FnOnce() -> Result<T, Text> + Send + 'static,
+) -> Result<T, Text> {
+    let stopped = |e: &dyn std::fmt::Display| {
+        text!(
+            "The background task stopped unexpectedly ({e}).",
+            e = e.to_string()
+        )
+    };
     std::thread::Builder::new()
         .name("job".into())
         .spawn(move || {
@@ -39,7 +45,7 @@ pub fn run<T: Send + 'static>(
         })
         .map_err(|e| stopped(&e))?
         .join()
-        .map_err(|_| stopped(&"it panicked"))?
+        .map_err(|_| stopped(&msg!("it panicked")))?
 }
 
 /// Lowers the calling thread to below normal priority, for good: call it only on threads that
@@ -115,18 +121,15 @@ mod tests {
         .unwrap();
         assert_ne!(thread, caller);
         assert_eq!(name.as_deref(), Some("job"));
-        assert_eq!(
-            run(|| Err::<(), _>("no".to_string())),
-            Err("no".to_string())
-        );
+        assert_eq!(run(|| Err::<(), _>("no".into())), Err("no".into()));
     }
 
     #[test]
     fn a_job_that_panics_ends_with_a_message_and_the_next_job_runs() {
         use rayon::prelude::*;
-        let stopped = Err("The background task stopped unexpectedly (it panicked).".to_string());
+        let stopped = Err("The background task stopped unexpectedly (it panicked).".into());
         assert_eq!(
-            run(|| -> Result<(), String> { panic!("a bug in a job") }),
+            run(|| -> Result<(), Text> { panic!("a bug in a job") }),
             stopped
         );
         // A panic in a parallel loop, as repairs run them, reaches the job's thread the same way.

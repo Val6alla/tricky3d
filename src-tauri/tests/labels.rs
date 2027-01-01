@@ -70,7 +70,7 @@ fn apply(
     part: &Mesh,
     matrix: [f64; 16],
     picture: Option<(usize, usize, Vec<f32>, usize)>,
-) -> Result<Applied, String> {
+) -> Result<Applied, tricky3d_lib::texts::Text> {
     let bytes = jobs::label_apply(
         request(labels, 1, part, matrix, picture),
         &Fonts::default(),

@@ -2,7 +2,8 @@
 // tab's units, the selection info toast, and the toast after a run. Pure: no React, Tauri or store.
 import { formatCount } from "../info";
 import type { SelectionInfo } from "./selection";
-import type { ActionReport, ActionSpec, ParamSpec, ParamValue, RepairStatus, ScriptStep } from "./types";
+import type { ActionReport, ActionSpec, ParamSpec, ParamValue, RepairStatus, ScriptStep, RepairScript } from "./types";
+import { msg, t, tn } from "../texts";
 
 export { formatCount };
 
@@ -26,7 +27,7 @@ export function formatNumber(value: number, decimals?: number): string {
   return /^-[0.,]*$/.test(text) ? text.slice(1) : text;
 }
 
-export const yesNo = (value: boolean) => (value ? "Yes" : "No");
+export const yesNo = (value: boolean) => (value ? t("Yes") : t("No"));
 
 /**
  * A parameter value as the editor shows it: "0.010 mm" (the spec's decimals and unit), "Yes" / "No", or the
@@ -43,13 +44,16 @@ export function formatParam(spec: ParamSpec, value: ParamValue | undefined): str
     case "bool":
       return typeof v === "boolean" ? yesNo(v) : String(v);
     case "choice":
-      return spec.choices?.find((c) => c.id === v)?.label ?? String(v);
+      return t(spec.choices?.find((c) => c.id === v)?.label ?? String(v));
   }
 }
 
+/** A built-in script's name in the current language; a script of the user keeps the name it was given. */
+export const scriptName = (script: Pick<RepairScript, "name" | "builtIn">): string => (script.builtIn ? t(script.name) : script.name);
+
 /** A step's parameters in one line, "Tolerance 0.010 mm, Ignore orientation No"; "" for an action without any. */
 export function stepParamsText(step: ScriptStep, spec: ActionSpec): string {
-  return spec.params.map((p) => `${p.label} ${formatParam(p, step.params[p.id])}`).join(", ");
+  return spec.params.map((p) => `${t(p.label)} ${formatParam(p, step.params[p.id])}`).join(", ");
 }
 
 /** "Mesh is closed" / "Mesh is oriented": ✓, ✗, or ? while not computed. */
@@ -69,13 +73,13 @@ export function statusCount(value: number | null | undefined): string {
 /** The Status tab's statistics, in display order. */
 export function statusRows(status: RepairStatus | null): { label: string; text: string }[] {
   const rows: [string, keyof RepairStatus][] = [
-    ["Edges", "edges"],
-    ["Triangles", "triangles"],
-    ["Shells", "shells"],
-    ["Border edges", "borderEdges"],
-    ["Inv. orientation", "invertedTriangles"],
-    ["Holes", "holes"],
-    ["Non-manifold edges", "nonManifoldEdges"],
+    [msg("Edges"), "edges"],
+    [msg("Triangles"), "triangles"],
+    [msg("Shells"), "shells"],
+    [msg("Border edges"), "borderEdges"],
+    [msg("Inv. orientation"), "invertedTriangles"],
+    [msg("Holes"), "holes"],
+    [msg("Non-manifold edges"), "nonManifoldEdges"],
   ];
   return rows.map(([label, key]) => ({ label, text: statusCount(status ? (status[key] as number) : null) }));
 }
@@ -92,15 +96,17 @@ export function cm3(mm3: number): string {
 
 /** The script picker's "11 repair actions". */
 export function actionCountText(n: number): string {
-  return `${formatCount(n)} ${n === 1 ? "repair action" : "repair actions"}`;
+  return tn("{n} repair action", "{n} repair actions", n, { n: formatCount(n) });
 }
-
-const plural = (n: number, one: string, many: string) => `${formatCount(n)} ${n === 1 ? one : many}`;
 
 /** Show selection info: "1,204 triangles selected, area 12.345 cm², in 2 shells". */
 export function selectionInfoText(info: SelectionInfo): string {
-  if (info.count === 0) return "No triangles selected.";
-  return `${plural(info.count, "triangle", "triangles")} selected, area ${cm2(info.area)} cm², in ${plural(info.shells, "shell", "shells")}`;
+  if (info.count === 0) return t("No triangles selected.");
+  return tn("{n} triangle selected, area {area} cm², in {shells}", "{n} triangles selected, area {area} cm², in {shells}", info.count, {
+    n: formatCount(info.count),
+    area: cm2(info.area),
+    shells: tn("{n} shell", "{n} shells", info.shells, { n: formatCount(info.shells) }),
+  });
 }
 
 /** "850 ms", "12.3 s", "2 min 5 s". */
@@ -117,12 +123,12 @@ export function formatDuration(ms: number): string {
  * mesh.").
  */
 export function runSummary(label: string, reports: readonly ActionReport[]): string {
-  if (reports.length === 0) return `${label} had no actions to run.`;
-  if (reports.length === 1) return reports[0].message || `${label} finished.`;
+  if (reports.length === 0) return t("{label} had no actions to run.", { label: t(label) });
+  if (reports.length === 1) return reports[0].message || t("{label} finished.", { label: t(label) });
   const changed = reports.filter((r) => r.changed).length;
   const time = formatDuration(reports.reduce((sum, r) => sum + r.millis, 0));
-  if (changed === 0) return `${label} finished in ${time}: nothing needed repairing.`;
-  return `${label} finished in ${time}: ${changed} of ${reports.length} actions changed the mesh.`;
+  if (changed === 0) return t("{label} finished in {time}: nothing needed repairing.", { label: t(label), time });
+  return t("{label} finished in {time}: {changed} of {n} actions changed the mesh.", { label: t(label), time, changed, n: reports.length });
 }
 
 /** Every warning of a run, each once: the actions' in order, then the run's own. */

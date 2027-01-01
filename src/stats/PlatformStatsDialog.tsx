@@ -30,6 +30,7 @@ import {
 import { exportText, fetchPlatformStats, type StatsReply, type StatsSummary } from "./ipc";
 import "./stats.css";
 import { nextJob } from "../jobs";
+import { t } from "../texts";
 
 type Scope = "all" | "selected";
 
@@ -64,7 +65,7 @@ export function PlatformStatsDialog({ onClose }: { onClose(): void }) {
     )
       .then((reply) => live && setPhase({ kind: "ready", measured: { parts, selected, platform, reply } }))
       .catch((err: unknown) => {
-        if (live && err !== CANCELLED) setPhase({ kind: "failed", message: errorMessage(err, "Could not work out the platform statistics") });
+        if (live && err !== CANCELLED) setPhase({ kind: "failed", message: errorMessage(err, t("Could not work out the platform statistics")) });
       });
     return () => {
       live = false;
@@ -74,7 +75,7 @@ export function PlatformStatsDialog({ onClose }: { onClose(): void }) {
   }, [job]);
 
   return (
-    <Dialog title="Platform overview" onClose={onClose} className="dlg-stats">
+    <Dialog title={t("Platform overview")} onClose={onClose} className="dlg-stats">
       {phase.kind === "measuring" && <Measuring progress={phase.progress} onCancel={onClose} />}
       {phase.kind === "failed" && (
         <p className="dlg-error" role="alert">
@@ -90,13 +91,13 @@ function Measuring({ progress, onCancel }: { progress: number; onCancel(): void 
   const percent = Math.round(Math.min(1, Math.max(0, progress)) * 100);
   return (
     <div className="stats-measuring" role="status">
-      <p className="dlg-text">Measuring the parts…</p>
+      <p className="dlg-text">{t("Measuring the parts…")}</p>
       <div className="stats-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
         <div className="stats-progress-fill" style={{ width: `${percent}%` }} />
       </div>
       <div>
         <button type="button" className="dlg-btn" onClick={onCancel}>
-          Cancel
+          {t("Cancel")}
         </button>
       </div>
     </div>
@@ -129,30 +130,30 @@ function Overview({ measured }: { measured: Measured }) {
     let path: string | null;
     try {
       path = await pickSaveFile({
-        title: "Export platform statistics",
+        title: t("Export platform statistics"),
         defaultPath: `${s.projectName} statistics.csv`,
         filters: [{ name: "CSV (*.csv)", extensions: ["csv"] }],
       });
     } catch (err) {
-      toast(errorMessage(err, "Could not show the save dialog"), "error");
+      toast(errorMessage(err, t("Could not show the save dialog")), "error");
       return;
     }
     if (!path) return;
     const target = withExtension(path, "csv");
     try {
       await exportText(target, toCsv(cells()));
-      toast(`Saved ${target.split(/[\\/]/).pop()}.`);
+      toast(t("Saved {file}.", { file: target.split(/[\\/]/).pop() ?? "" }));
     } catch (err) {
-      toast(errorMessage(err, "Could not write the CSV file"), "error");
+      toast(errorMessage(err, t("Could not write the CSV file")), "error");
     }
   }
 
   async function copy() {
     try {
       await copyText(toTsv(cells()));
-      toast("Copied the platform statistics to the clipboard.");
+      toast(t("Copied the platform statistics to the clipboard."));
     } catch (err) {
-      toast(errorMessage(err, "Could not copy to the clipboard"), "error");
+      toast(errorMessage(err, t("Could not copy to the clipboard")), "error");
     }
   }
 
@@ -165,7 +166,7 @@ function Overview({ measured }: { measured: Measured }) {
               {COLUMNS.map((c) => (
                 <th key={c.key} className={c.numeric ? "is-numeric" : undefined} aria-sort={sort.key === c.key ? (sort.direction === "asc" ? "ascending" : "descending") : undefined}>
                   <button type="button" className="stats-sort" onClick={() => sortBy(c.key)}>
-                    {c.label}
+                    {t(c.label)}
                     {sort.key === c.key && (sort.direction === "asc" ? <ArrowUp size={11} aria-hidden /> : <ArrowDown size={11} aria-hidden />)}
                   </button>
                 </th>
@@ -176,7 +177,7 @@ function Overview({ measured }: { measured: Measured }) {
             {rows.length === 0 && (
               <tr>
                 <td colSpan={COLUMNS.length} className="stats-empty">
-                  No part is selected.
+                  {t("No part is selected.")}
                 </td>
               </tr>
             )}
@@ -189,63 +190,63 @@ function Overview({ measured }: { measured: Measured }) {
 
       <div className="stats-info">
         <section className="dlg-section">
-          <h3 className="dlg-section-title">Part positions</h3>
+          <h3 className="dlg-section-title">{t("Part positions")}</h3>
           <Positions summary={summary} />
         </section>
         <section className="dlg-section">
-          <h3 className="dlg-section-title">Platform</h3>
+          <h3 className="dlg-section-title">{t("Platform")}</h3>
           <dl className="stats-platform">
-            <dt>Platform size</dt>
+            <dt>{t("Platform size")}</dt>
             <dd>{platform.map((v) => formatFixed2(v)).join(" × ")} mm</dd>
-            <dt>Volume</dt>
+            <dt>{t("Volume")}</dt>
             <dd>{summary.volume === null ? "—" : `${formatFixed3(summary.volume / 1000)} cm³`}</dd>
-            <dt>Area</dt>
+            <dt>{t("Area")}</dt>
             <dd>{formatFixed3(summary.area / 100)} cm²</dd>
-            <dt>Packing density</dt>
+            <dt>{t("Packing density")}</dt>
             <dd>{percentText(summary.packingDensity)}</dd>
-            <dt>With object height</dt>
+            <dt>{t("With object height")}</dt>
             <dd>{percentText(summary.withObjectHeight)}</dd>
           </dl>
           {summary.onPlatform < summary.parts && (
             <p className="dlg-note">
-              {summary.parts - summary.onPlatform} of {summary.parts} parts stick out of the platform and are not counted in the totals.
+              {t("{out} of {n} parts stick out of the platform and are not counted in the totals.", { out: summary.parts - summary.onPlatform, n: summary.parts })}
             </p>
           )}
-          {summary.volume === null && <p className="dlg-note">A part has holes, so its volume and the densities are unknown. Repair it first.</p>}
-          <div className="stats-scope" role="radiogroup" aria-label="Parts to count">
+          {summary.volume === null && <p className="dlg-note">{t("A part has holes, so its volume and the densities are unknown. Repair it first.")}</p>}
+          <div className="stats-scope" role="radiogroup" aria-label={t("Parts to count")}>
             <label className="dlg-check">
               <input type="radio" name="stats-scope" checked={scope === "all"} onChange={() => setScope("all")} />
-              <span className="dlg-check-label">Calculate all parts</span>
+              <span className="dlg-check-label">{t("Calculate all parts")}</span>
             </label>
             <label className="dlg-check">
               <input type="radio" name="stats-scope" checked={scope === "selected"} onChange={() => setScope("selected")} />
-              <span className="dlg-check-label">Only selected parts</span>
+              <span className="dlg-check-label">{t("Only selected parts")}</span>
             </label>
           </div>
         </section>
       </div>
 
       <section className="dlg-section stats-export">
-        <h3 className="dlg-section-title">Export data</h3>
+        <h3 className="dlg-section-title">{t("Export data")}</h3>
         <div className="stats-export-row">
-          <select className="dlg-input dlg-select" aria-label="Export layout" value={layout} onChange={(e) => setLayout(e.target.value as ExportLayout)}>
+          <select className="dlg-input dlg-select" aria-label={t("Export layout")} value={layout} onChange={(e) => setLayout(e.target.value as ExportLayout)}>
             {EXPORT_LAYOUTS.map((l) => (
               <option key={l.id} value={l.id}>
-                {l.label}
+                {t(l.label)}
               </option>
             ))}
           </select>
           <label className="dlg-check">
             <input type="checkbox" checked={namesOnly} disabled={layout === "summary"} onChange={(e) => setNamesOnly(e.target.checked)} />
-            <span className="dlg-check-label">Export filenames only</span>
+            <span className="dlg-check-label">{t("Export filenames only")}</span>
           </label>
         </div>
         <div className="stats-export-row">
           <button type="button" className="dlg-btn" onClick={() => void exportCsv()}>
-            Export to CSV
+            {t("Export to CSV")}
           </button>
           <button type="button" className="dlg-btn" onClick={() => void copy()}>
-            Copy to clipboard
+            {t("Copy to clipboard")}
           </button>
         </div>
       </section>
@@ -269,9 +270,9 @@ function Positions({ summary }: { summary: StatsSummary }) {
   const value = (v: Vec3 | null, k: number) => (v ? formatFixed2(v[k]) : "—");
   const size = (k: number) => (summary.min && summary.max ? formatFixed2(summary.max[k] - summary.min[k]) : "—");
   const lines: [string, (k: number) => string][] = [
-    ["Minimum", (k) => value(summary.min, k)],
-    ["Maximum", (k) => value(summary.max, k)],
-    ["Size", size],
+    [t("Minimum"), (k) => value(summary.min, k)],
+    [t("Maximum"), (k) => value(summary.max, k)],
+    [t("Size"), size],
   ];
   return (
     <table className="stats-positions">

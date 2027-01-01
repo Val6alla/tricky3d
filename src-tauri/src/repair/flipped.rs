@@ -5,6 +5,8 @@
 use super::topology::{Edges, is_consistent, orientation_patches, whereabouts};
 use super::{Concern, Control, Origin, Outcome, RepairResult};
 use crate::mesh::{Mesh, fmt_count};
+use crate::texts::Text;
+use crate::{msg, text};
 
 /// Turns the inverted triangles; with a selection, only the selected ones among them. Turning some
 /// of a patch's inverted triangles leaves its reference winding as it was (for a closed patch the
@@ -26,7 +28,7 @@ pub fn run(mesh: &Mesh, selection: &[u32], control: &mut Control) -> RepairResul
 }
 
 /// The warning about edges whose two triangles run the same way, if there are any.
-fn disagreeing(mesh: &Mesh) -> Option<String> {
+fn disagreeing(mesh: &Mesh) -> Option<Text> {
     let edges = Edges::new(mesh);
     let places: Vec<_> = (0..edges.len() as u32)
         .filter(|&e| edges.degree(e) == 2 && !is_consistent(mesh, &edges, e))
@@ -38,12 +40,15 @@ fn disagreeing(mesh: &Mesh) -> Option<String> {
     let at = whereabouts(mesh, places.iter().copied());
     match places.len() {
         0 => None,
-        1 => Some(format!(
-            "1 edge still joins faces that face opposite ways{at}."
+        1 => Some(text!(
+            "1 edge still joins faces that face opposite ways{at}.",
+            at = at
         )),
-        n => Some(format!(
-            "{} edges still join faces that face opposite ways{at}.",
-            fmt_count(n as u64)
+        n => Some(text!(
+            "{n} edge still joins faces that face opposite ways{at}."
+                | "{n} edges still join faces that face opposite ways{at}.",
+            n = fmt_count(n as u64),
+            at = at
         )),
     }
 }
@@ -64,9 +69,9 @@ fn fix(mesh: &Mesh, selection: &[u32], control: &mut Control) -> RepairResult<Ou
     }
     if !wrong.contains(&true) {
         let message = if selection.is_empty() {
-            "No flipped triangles to fix."
+            msg!("No flipped triangles to fix.")
         } else {
-            "None of the selected triangles is flipped."
+            msg!("None of the selected triangles is flipped.")
         };
         return Ok(Outcome::unchanged(mesh, message));
     }
@@ -76,10 +81,9 @@ fn fix(mesh: &Mesh, selection: &[u32], control: &mut Control) -> RepairResult<Ou
         mesh: out,
         changed: true,
         origin: Origin::Same,
-        message: format!(
-            "Flipped {} {}.",
-            fmt_count(turned as u64),
-            if turned == 1 { "triangle" } else { "triangles" }
+        message: text!(
+            "Flipped {n} triangle." | "Flipped {n} triangles.",
+            n = fmt_count(turned as u64)
         ),
         warnings: Vec::new(),
         highlight: None,

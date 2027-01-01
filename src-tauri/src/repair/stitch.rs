@@ -20,6 +20,7 @@
 //! around border vertices are looked at, so a mesh with thousands of border edges stitches in
 //! milliseconds, and a closed mesh comes back unchanged after that one scan.
 
+use crate::{msg, text};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::atomic::Ordering;
@@ -64,7 +65,7 @@ pub fn run(
     }
     drop(edges);
     if sides.is_empty() {
-        return Ok(Outcome::unchanged(mesh, "No border edges to stitch."));
+        return Ok(Outcome::unchanged(mesh, msg!("No border edges to stitch.")));
     }
     let border_edges = sides.len();
     sides.sort_unstable();
@@ -77,7 +78,7 @@ pub fn run(
     if work.sides_taking_part(&sides).is_empty() {
         return Ok(Outcome::unchanged(
             mesh,
-            "The selected triangles have no border edges to stitch.",
+            msg!("The selected triangles have no border edges to stitch."),
         ));
     }
     // `sides` always holds the current border sides; it is counted again only after a change.
@@ -100,19 +101,21 @@ pub fn run(
     if left >= border_edges {
         return Ok(Outcome::unchanged(
             mesh,
-            "No border edges close enough to stitch.",
+            msg!("No border edges close enough to stitch."),
         ));
     }
     let (out, origin) = work.finish();
     control.progress(1.0);
     // Two border edges joined into one edge count as one stitched edge.
     let stitched = (border_edges - left).div_ceil(2);
-    let unit = if stitched == 1 { "edge" } else { "edges" };
     Ok(Outcome {
         mesh: out,
         changed: true,
         origin,
-        message: format!("Stitched {} {unit}.", fmt_count(stitched as u64)),
+        message: text!(
+            "Stitched {n} edge." | "Stitched {n} edges.",
+            n = fmt_count(stitched as u64)
+        ),
         warnings: Vec::new(),
         highlight: None,
         select: None,

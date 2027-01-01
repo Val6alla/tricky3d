@@ -8,6 +8,8 @@
 //! Projects saved before kept the part-local mesh and put the matrix in the build item's
 //! `transform`. They still open the same, and so does a 3MF from elsewhere.
 
+use crate::text;
+use crate::texts::Text;
 use std::io::{self, Seek, Write};
 use std::path::Path;
 
@@ -87,7 +89,7 @@ pub struct Project {
     /// What the window keeps for the whole project (its JSON, src/io/extras.ts), as saved.
     pub extras: Option<String>,
     pub parts: Vec<Part>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Text>,
     pub pictures: Vec<Picture>,
 }
 
@@ -163,15 +165,21 @@ pub fn save_file(
     platform: [f64; 3],
     extras: Option<&str>,
     parts: &[PartOut],
-) -> Result<(), String> {
+) -> Result<(), Text> {
     let file = display_name(path);
     if !has_extension(path, "3mf") {
-        return Err(format!(
-            "Could not save \"{file}\": the file name must end in .3mf."
+        return Err(text!(
+            "Could not save \"{file}\": the file name must end in .3mf.",
+            file = file
         ));
     }
-    write_atomic(path, |w| write(w, platform, extras, parts))
-        .map_err(|e| format!("Could not save \"{file}\": {}.", write_error(&e)))
+    write_atomic(path, |w| write(w, platform, extras, parts)).map_err(|e| {
+        text!(
+            "Could not save \"{file}\": {reason}.",
+            file = file,
+            reason = write_error(&e)
+        )
+    })
 }
 
 /// Longest measurements text a part may carry (bytes); anything longer is not ours.
@@ -231,7 +239,7 @@ fn keys(local: &str) -> [String; 2] {
     [NAMESPACE, OLD_NAMESPACE].map(|ns| format!("{{{ns}}}{local}"))
 }
 
-pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Project, String> {
+pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Project, Text> {
     let mut package: Package = threemf::read(bytes, progress)?;
     let mut warnings = package.warnings.clone();
     let platform = keys("platform")
@@ -245,9 +253,9 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Project, String> {
         match values.as_deref() {
             Some(&[x, y, z]) => Some([x, y, z]),
             _ => {
-                warnings.push(
-                    "The platform size in the project is not valid, so it was not changed.".into(),
-                );
+                warnings.push(text!(
+                    "The platform size in the project is not valid, so it was not changed."
+                ));
                 None
             }
         }
@@ -319,10 +327,10 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Project, String> {
         .collect::<Vec<_>>();
     // A tricky3D project may hold no parts (just the platform); anything else needs triangles.
     if parts.is_empty() && platform.is_none() {
-        return Err("it has no build items, so there is nothing to open".into());
+        return Err(text!("it has no build items, so there is nothing to open"));
     }
     if !parts.is_empty() && parts.iter().all(|p| p.mesh.indices.is_empty()) {
-        return Err("it has no triangles".into());
+        return Err(text!("it has no triangles"));
     }
     Ok(Project {
         platform,
@@ -334,8 +342,14 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Project, String> {
 }
 
 /// Opens a project with a message naming the file on failure.
-pub fn open_file(path: &Path, progress: &mut Progress) -> Result<Project, String> {
-    let fail = |reason: String| format!("Could not open \"{}\": {reason}.", display_name(path));
+pub fn open_file(path: &Path, progress: &mut Progress) -> Result<Project, Text> {
+    let fail = |reason: Text| {
+        text!(
+            "Could not open \"{file}\": {reason}.",
+            file = display_name(path),
+            reason = reason
+        )
+    };
     let bytes = read_all(path, progress).map_err(fail)?;
     read(&bytes, progress).map_err(fail)
 }

@@ -11,6 +11,8 @@
 //! `extra`, named arrays of either element type as {"name": [byteOffset, count, "f32" | "u32"]}
 //! (repair mode's selection, highlights and shell ids); an entry without it has none.
 
+use crate::msg;
+use crate::texts::Text;
 use serde_json::{Map, Value, json};
 
 use crate::mesh::Mesh;
@@ -73,12 +75,12 @@ pub struct Bundle {
     pub meshes: Vec<InMesh>,
 }
 
-const DAMAGED: &str = "the mesh data sent from the window is damaged";
+const DAMAGED: &str = msg!("the mesh data sent from the window is damaged");
 
 /// Reads a bundle the frontend sent. Every offset and count is checked against the buffer; mesh
 /// indices are not (callers run `Mesh::check`).
-pub fn decode(bytes: &[u8]) -> Result<Bundle, String> {
-    let damaged = || DAMAGED.to_string();
+pub fn decode(bytes: &[u8]) -> Result<Bundle, Text> {
+    let damaged = || Text::from(DAMAGED);
     let head = bytes.get(0..4).ok_or_else(damaged)?;
     let header_len = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
     let header = bytes
@@ -105,7 +107,7 @@ pub fn decode(bytes: &[u8]) -> Result<Bundle, String> {
             Some(Value::Object(refs)) => refs
                 .into_iter()
                 .map(|(name, reference)| Ok((name, extra_blob(bytes, reference)?)))
-                .collect::<Result<_, String>>()?,
+                .collect::<Result<_, Text>>()?,
             Some(_) => return Err(damaged()),
         };
         meshes.push(InMesh {
@@ -139,7 +141,7 @@ fn u32s(bytes: &[u8]) -> Vec<u32> {
 }
 
 /// The bytes a `[byteOffset, count]` reference points at, for 4-byte elements.
-fn blob(bytes: &[u8], reference: Option<Value>) -> Result<&[u8], String> {
+fn blob(bytes: &[u8], reference: Option<Value>) -> Result<&[u8], Text> {
     let Some(Value::Array(pair)) = reference else {
         return Err(DAMAGED.into());
     };
@@ -150,7 +152,7 @@ fn blob(bytes: &[u8], reference: Option<Value>) -> Result<&[u8], String> {
 }
 
 /// An extra array from its `[byteOffset, count, "f32" | "u32"]` reference.
-fn extra_blob(bytes: &[u8], reference: Value) -> Result<Blob, String> {
+fn extra_blob(bytes: &[u8], reference: Value) -> Result<Blob, Text> {
     let Value::Array(triple) = reference else {
         return Err(DAMAGED.into());
     };
@@ -166,8 +168,8 @@ fn extra_blob(bytes: &[u8], reference: Value) -> Result<Blob, String> {
 }
 
 /// The bytes of `count` 4-byte elements at `offset`, both checked against the buffer.
-fn span<'b>(bytes: &'b [u8], offset: &Value, count: &Value) -> Result<&'b [u8], String> {
-    let damaged = || DAMAGED.to_string();
+fn span<'b>(bytes: &'b [u8], offset: &Value, count: &Value) -> Result<&'b [u8], Text> {
+    let damaged = || Text::from(DAMAGED);
     let offset = offset
         .as_u64()
         .and_then(|v| usize::try_from(v).ok())

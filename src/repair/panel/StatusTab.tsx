@@ -7,6 +7,7 @@ import { refreshStatus } from "../session";
 import { useRepair } from "../store";
 import type { HighlightSettings, RepairStatus } from "../types";
 import { cx } from "./controls";
+import { msg, t } from "../../texts";
 
 /** The "Edges from" slider's far end, which turns the dihedral edge highlight off. */
 export const EDGES_OFF = 180;
@@ -23,7 +24,7 @@ export function edgesFromSlider(position: number): number | null {
 
 /** "30°", or "off". */
 export function edgesFromText(edgesFrom: number | null): string {
-  return edgesFrom === null ? "off" : `${edgesFrom}°`;
+  return edgesFrom === null ? t("off") : `${edgesFrom}°`;
 }
 
 /** The statistics that count problems, shown in the warning colour when not zero. */
@@ -46,10 +47,10 @@ type Switch = Exclude<keyof HighlightSettings, "edgesFrom">;
 
 /** The highlighting switches; `swatch` names the colour beside each (repair.css), `line` draws it as a line. */
 const SWITCHES: { key: Switch; label: string; swatch: string; line?: boolean; hint: string }[] = [
-  { key: "holes", label: "Holes", swatch: "holes", line: true, hint: "Draw the border edges of holes as thick yellow lines." },
-  { key: "triangles", label: "Triangles", swatch: "inverted", hint: "Draw triangles with inverted orientation in red." },
-  { key: "degenerate", label: "Degenerate faces", swatch: "degenerate", hint: "Draw degenerate faces in magenta." },
-  { key: "errors", label: "Errors", swatch: "errors", line: true, hint: "Draw non-manifold edges and detected self-intersections in orange." },
+  { key: "holes", label: msg("Holes"), swatch: "holes", line: true, hint: msg("Draw the border edges of holes as thick yellow lines.") },
+  { key: "triangles", label: msg("Triangles"), swatch: "inverted", hint: msg("Draw triangles with inverted orientation in red.") },
+  { key: "degenerate", label: msg("Degenerate faces"), swatch: "degenerate", hint: msg("Draw degenerate faces in magenta.") },
+  { key: "errors", label: msg("Errors"), swatch: "errors", line: true, hint: msg("Draw non-manifold edges and detected self-intersections in orange.") },
 ];
 
 export function StatusTab() {
@@ -60,8 +61,8 @@ export function StatusTab() {
   const { setAutoUpdate, setHighlight } = useRepair.getState();
   const titleId = useId();
   const marks = [
-    { label: "Mesh is closed", mark: closedMark(status) },
-    { label: "Mesh is oriented", mark: orientedMark(status) },
+    { label: t("Mesh is closed"), mark: closedMark(status) },
+    { label: t("Mesh is oriented"), mark: orientedMark(status) },
   ];
 
   function switchAutoUpdate(on: boolean) {
@@ -70,16 +71,16 @@ export function StatusTab() {
   }
 
   const check = ({ key, label, swatch, line, hint }: (typeof SWITCHES)[number]) => (
-    <label key={key} className="clip-check rp-check" title={hint}>
+    <label key={key} className="clip-check rp-check" title={t(hint)}>
       <input type="checkbox" checked={highlight[key]} onChange={(e) => setHighlight({ [key]: e.target.checked })} />
       <span className={cx("rp-swatch", `rp-swatch-${swatch}`, line && "is-line")} aria-hidden="true" />
-      {label}
+      {t(label)}
     </label>
   );
 
   return (
     <div className="rp-body">
-      <section className="rp-group" aria-label="Status">
+      <section className="rp-group" aria-label={t("Status")}>
         <dl className="rpanel-info rp-info">
           {marks.map(({ label, mark }) => (
             <div key={label}>
@@ -91,32 +92,32 @@ export function StatusTab() {
         <dl className="rpanel-info rp-info rp-stats">
           {statusRows(status).map(({ label, text }) => (
             <div key={label}>
-              <dt>{label}</dt>
+              <dt>{t(label)}</dt>
               <dd className={cx(text !== "?" && "rp-value", isProblemRow(label, text) && "rp-problem")}>{text}</dd>
             </div>
           ))}
         </dl>
-        {!status && <p className="rpanel-muted">Not computed for the mesh as it is now. Click Update.</p>}
+        {!status && <p className="rpanel-muted">{t("Not computed for the mesh as it is now. Click Update.")}</p>}
         <div className="rp-row">
           <button
             type="button"
             className="clip-btn"
-            title="Compute the status and highlights of the working copy"
+            title={t("Compute the status and highlights of the working copy")}
             disabled={busy}
             onClick={() => void refreshStatus()}
           >
             <RefreshCw size={13} aria-hidden="true" />
-            Update
+            {t("Update")}
           </button>
-          <label className="clip-check" title="Compute the status again after every action">
+          <label className="clip-check" title={t("Compute the status again after every action")}>
             <input type="checkbox" checked={autoUpdate} onChange={(e) => switchAutoUpdate(e.target.checked)} />
-            Auto-update
+            {t("Auto-update")}
           </label>
         </div>
       </section>
       <section className="rp-group" aria-labelledby={titleId}>
         <h3 id={titleId} className="rp-title">
-          Highlight
+          {t("Highlight")}
         </h3>
         <div className="rp-checks">
           {SWITCHES.slice(0, 2).map(check)}
@@ -132,13 +133,13 @@ export function StatusTab() {
 function EdgesFrom({ value, onChange }: { value: number | null; onChange(v: number | null): void }) {
   const text = edgesFromText(value);
   return (
-    <div className="rp-edges" title="Draw the edges where the surface bends by more than this angle">
-      <span className="rp-edges-label">Edges from</span>
+    <div className="rp-edges" title={t("Draw the edges where the surface bends by more than this angle")}>
+      <span className="rp-edges-label">{t("Edges from")}</span>
       <input
         type="range"
         className="clip-slider"
-        aria-label="Edges from"
-        aria-valuetext={value === null ? "off" : `${value} degrees`}
+        aria-label={t("Edges from")}
+        aria-valuetext={value === null ? t("off") : t("{n} degrees", { n: value })}
         min={0}
         max={EDGES_OFF}
         step={1}

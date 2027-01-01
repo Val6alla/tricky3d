@@ -8,6 +8,8 @@
 //! Export writes X3D 3.3 with a millimetre unit statement, one Shape per part holding an
 //! IndexedTriangleSet.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::collections::HashMap;
 use std::io::{self, Write};
 use std::rc::Rc;
@@ -45,7 +47,7 @@ struct Open {
     used: Option<Rc<Node>>,
 }
 
-pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
+pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, Text> {
     let unpacked;
     let bytes = if bytes.starts_with(&[0x1f, 0x8b]) {
         unpacked = super::xml::gunzip(bytes)?;
@@ -53,7 +55,7 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
     } else {
         bytes
     };
-    let text = utf8(bytes, "X3D data")?;
+    let text = utf8(bytes, msg!("X3D data"))?;
     let total = text.len().max(1);
     let mut reader = Reader::from_str(text);
     let mut stack: Vec<Open> = Vec::new();
@@ -67,7 +69,9 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
     let mut instances: Vec<String> = Vec::new();
     let mut reported = 0;
     loop {
-        let event = reader.read_event().map_err(|e| xml_error("X3D data", &e))?;
+        let event = reader
+            .read_event()
+            .map_err(|e| xml_error(msg!("X3D data"), &e))?;
         let at = reader.buffer_position() as usize;
         if at - reported >= 1 << 20 {
             reported = at;
@@ -138,13 +142,13 @@ pub fn read(bytes: &[u8], progress: &mut Progress) -> Result<Loaded, String> {
         }
     }
     if !seen_x3d {
-        return Err("it is not an X3D file (it has no <X3D> element)".into());
+        return Err(text!("it is not an X3D file (it has no <X3D> element)"));
     }
     let mut warnings = Vec::new();
     if !instances.is_empty() {
-        warnings.push(format!(
-            "Shapes made by the file's own node types ({}) were left out.",
-            instances.join(", ")
+        warnings.push(text!(
+            "Shapes made by the file's own node types ({names}) were left out.",
+            names = instances.join(", ")
         ));
     }
     super::vrml::from_scene(&roots, unit.unwrap_or(1.0), unit, warnings, progress)
@@ -281,7 +285,7 @@ mod tests {
     use super::*;
     use crate::mesh::{bounds, stats};
 
-    fn read_text(text: &str) -> Result<Loaded, String> {
+    fn read_text(text: &str) -> Result<Loaded, crate::texts::Text> {
         read(text.as_bytes(), &mut Progress::silent())
     }
 

@@ -6,25 +6,26 @@ import { loadSetting, saveSetting, useStore, type Part } from "../store";
 import { parseField, transformTargets } from "../transformTools";
 import { toast, useUi } from "../ui";
 import { arrangeJob, inTheWay, refusedNow } from "./session";
+import { msg, namesOf, t, tn } from "../texts";
 
 export type PackMethod = "bounding-box" | "scanline2d" | "scanline3d" | "monte-carlo" | "true-shape-2d";
 
 /** The Pack menu's entries in the reference's order; those marked are Soon. */
 export const PACK_METHODS: { value: PackMethod | "gravity" | "true-shape-3d"; label: string; soon?: boolean }[] = [
-  { value: "bounding-box", label: "3D packing: Bounding box" },
-  { value: "scanline2d", label: "2D packing: Scanline" },
-  { value: "scanline3d", label: "3D packing: Scanline" },
-  { value: "monte-carlo", label: "3D packing: Monte Carlo" },
-  { value: "gravity", label: "3D packing: Gravity", soon: true },
-  { value: "true-shape-2d", label: "2D packing: True Shape" },
-  { value: "true-shape-3d", label: "3D packing: True Shape", soon: true },
+  { value: "bounding-box", label: msg("3D packing: Bounding box") },
+  { value: "scanline2d", label: msg("2D packing: Scanline") },
+  { value: "scanline3d", label: msg("3D packing: Scanline") },
+  { value: "monte-carlo", label: msg("3D packing: Monte Carlo") },
+  { value: "gravity", label: msg("3D packing: Gravity"), soon: true },
+  { value: "true-shape-2d", label: msg("2D packing: True Shape") },
+  { value: "true-shape-3d", label: msg("3D packing: True Shape"), soon: true },
 ];
 
 export const methodLabel = (m: PackMethod) => PACK_METHODS.find((p) => p.value === m)?.label ?? m;
 
 /** Z-rotation steps: turns tried per full turn (1 is none), as the reference lists them by angle. */
 export const Z_STEPS: { value: number; label: string }[] = [
-  { value: 1, label: "None" },
+  { value: 1, label: msg("None") },
   { value: 2, label: "180°" },
   { value: 4, label: "90°" },
   { value: 6, label: "60°" },
@@ -38,9 +39,9 @@ export const FINE_Z_STEPS = [...Z_STEPS, { value: 24, label: "15°" }, { value: 
 
 /** How long 2D True Shape looks for a better packing, in seconds. */
 export const TIME_LIMITS: { value: number; label: string }[] = [
-  { value: 10, label: "10 seconds" },
-  { value: 30, label: "30 seconds" },
-  { value: 120, label: "2 minutes" },
+  { value: 10, label: msg("10 seconds") },
+  { value: 30, label: msg("30 seconds") },
+  { value: 120, label: msg("2 minutes") },
 ];
 
 /** Every field of every method, as typed. One object, so switching methods keeps what was typed. */
@@ -155,50 +156,50 @@ export type PackCheck = { settings: Record<string, unknown>; problem: null } | {
 export function checkPack(f: PackFields, platformHeight: number): PackCheck {
   const fail = (problem: string): PackCheck => ({ settings: null, problem });
   const wall = mm(f.wall);
-  if (wall === null) return fail("Enter a distance to the side walls of 0 mm or more.");
+  if (wall === null) return fail(t("Enter a distance to the side walls of 0 mm or more."));
   const floor = mm(f.floor);
-  if (floor === null) return fail("Enter a distance to the platform of 0 mm or more.");
+  if (floor === null) return fail(t("Enter a distance to the platform of 0 mm or more."));
   let ceiling = 0;
   if (f.method === "bounding-box") {
     const c = mm(f.ceiling);
-    if (c === null) return fail("Enter a distance to the ceiling of 0 mm or more.");
+    if (c === null) return fail(t("Enter a distance to the ceiling of 0 mm or more."));
     ceiling = c;
   } else if (f.limitHeight) {
     const h = mm(f.height);
-    if (h === null || h <= 0 || h > platformHeight) return fail(`Enter a height limit above 0 and up to ${platformHeight} mm.`);
+    if (h === null || h <= 0 || h > platformHeight) return fail(t("Enter a height limit above 0 and up to {max} mm.", { max: platformHeight }));
     ceiling = platformHeight - h;
   }
   const voxel = mm(f.voxel);
   switch (f.method) {
     case "bounding-box": {
       const distance = mm(f.distance);
-      if (distance === null) return fail("Enter a minimum part distance of 0 mm or more.");
-      if (voxel === null || voxel < 0.001) return fail("Enter a voxel size of at least 0.001 mm.");
+      if (distance === null) return fail(t("Enter a minimum part distance of 0 mm or more."));
+      if (voxel === null || voxel < 0.001) return fail(t("Enter a voxel size of at least 0.001 mm."));
       return { settings: { method: f.method, distance, voxel, wall, floor, ceiling, stack: f.stack }, problem: null };
     }
     case "scanline2d":
-      if (voxel === null || voxel < 0.5 || voxel > 2.5) return fail("Pick a voxel size from 0.5 to 2.5 mm.");
+      if (voxel === null || voxel < 0.5 || voxel > 2.5) return fail(t("Pick a voxel size from 0.5 to 2.5 mm."));
       return {
         settings: { method: f.method, performance: f.performance, align: f.align, zSteps: f.zSteps, wall, spacing: f.spacing, voxel },
         problem: null,
       };
     case "true-shape-2d": {
       const distance = mm(f.distance);
-      if (distance === null || distance > 100) return fail("Enter a minimum part distance from 0 to 100 mm.");
+      if (distance === null || distance > 100) return fail(t("Enter a minimum part distance from 0 to 100 mm."));
       const seconds = TIME_LIMITS.some((t) => t.value === f.seconds) ? f.seconds : 30;
       return { settings: { method: f.method, align: f.align, zSteps: f.zSteps, wall, distance, seconds, seed: 1 }, problem: null };
     }
     case "scanline3d":
-      if (voxel === null || voxel < 1 || voxel > 5) return fail("Pick a voxel size from 1 to 5 mm.");
+      if (voxel === null || voxel < 1 || voxel > 5) return fail(t("Pick a voxel size from 1 to 5 mm."));
       return {
         settings: { method: f.method, performance: f.performance, voxel, zSteps: f.zSteps, flip: f.flip, wall, floor, ceiling },
         problem: null,
       };
     case "monte-carlo": {
       const distance = mm(f.distance);
-      if (distance === null) return fail("Enter a minimum distance between parts of 0 mm or more.");
+      if (distance === null) return fail(t("Enter a minimum distance between parts of 0 mm or more."));
       const seed = parseField(f.seed);
-      if (!Number.isInteger(seed) || seed < 0 || seed > Number.MAX_SAFE_INTEGER) return fail("Enter a whole number of 0 or more for the seed.");
+      if (!Number.isInteger(seed) || seed < 0 || seed > Number.MAX_SAFE_INTEGER) return fail(t("Enter a whole number of 0 or more for the seed."));
       return {
         settings: { method: f.method, performance: f.performance, distance, rotation: f.rotation, wall, floor, ceiling, seed },
         problem: null,
@@ -216,10 +217,10 @@ export function packTargets(parts: Part[], selection: string[], onlySelected: bo
 
 /** Home › Pack ▸ a method, Arrange › Packing: opens the dialog, or says why not. */
 export function openPack(method?: PackMethod): void {
-  if (refusedNow("Packing")) return;
+  if (refusedNow(t("Packing"))) return;
   const s = useStore.getState();
   if (!s.parts.some((p) => p.visible && !p.locked && !p.zone)) {
-    toast(s.parts.length ? "Every part is locked or hidden: there is nothing to pack." : "There are no parts to pack.");
+    toast(s.parts.length ? t("Every part is locked or hidden: there is nothing to pack.") : t("There are no parts to pack."));
     return;
   }
   useUi.getState().openDialog({ kind: "pack", method: method ?? loadPack().method });
@@ -238,14 +239,14 @@ export async function runPack(fields: PackFields): Promise<{ packed: number; asi
     toast(check.problem, "warn");
     return null;
   }
-  if (refusedNow("Packing")) return null;
+  if (refusedNow(t("Packing"))) return null;
   const { targets, others } = packTargets(inTheWay(s), s.selection, fields.onlySelected);
   if (targets.length === 0) {
-    toast(fields.onlySelected ? "Select the shown, unlocked parts to pack first." : "There are no shown, unlocked parts to pack.");
+    toast(fields.onlySelected ? t("Select the shown, unlocked parts to pack first.") : t("There are no shown, unlocked parts to pack."));
     return null;
   }
   savePack(fields);
-  const answer = await arrangeJob("Pack", "pack", { pack: check.settings }, targets, others);
+  const answer = await arrangeJob(t("Pack"), "pack", { pack: check.settings }, targets, others);
   if (!answer) return null;
   const list = (answer.matrices ?? []) as number[][];
   const fits = (answer.fits ?? []) as boolean[];
@@ -253,15 +254,15 @@ export async function runPack(fields: PackFields): Promise<{ packed: number; asi
   targets.forEach((p, i) => {
     if (list[i]?.length === 16) matrices.set(p.id, list[i]);
   });
-  useStore.getState().setPartMatrices(matrices, "Pack");
+  useStore.getState().setPartMatrices(matrices, msg("Pack"));
   const aside = targets.filter((_, i) => fits[i] === false).map((p) => p.name);
   const height = Number(answer.height ?? 0);
   const density = Number(answer.density ?? 0);
   const packed = targets.length - aside.length;
-  const summary = `Packed ${packed === 1 ? "1 part" : `${packed} parts`}: ${height.toFixed(1)} mm high, ${percent(density)} of the room up to there.`;
+  const summary = tn("Packed {n} part: {height} mm high, {share} of the room up to there.", "Packed {n} parts: {height} mm high, {share} of the room up to there.", packed, { height: height.toFixed(1), share: percent(density) });
   if (aside.length) {
-    const names = aside.length > 6 ? `${aside.slice(0, 6).join(", ")} and ${aside.length - 6} more` : aside.join(", ");
-    toast(`${summary} ${aside.length === 1 ? "1 part does" : `${aside.length} parts do`} not fit and ${aside.length === 1 ? "is" : "are"} beside the platform: ${names}.`, "warn");
+    const names = namesOf(aside, 6);
+    toast(`${summary} ${tn("{n} part does not fit and is beside the platform: {names}.", "{n} parts do not fit and are beside the platform: {names}.", aside.length, { names })}`, "warn");
   } else {
     toast(summary);
   }

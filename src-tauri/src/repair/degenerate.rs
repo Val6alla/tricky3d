@@ -46,6 +46,7 @@
 //! running the other way), so a vertex's fan is a walk from side to side and every check and change
 //! touches only the triangles round the corners involved.
 
+use crate::{msg, text};
 use std::cmp::Ordering;
 use std::sync::atomic::Ordering as AtomicOrdering;
 
@@ -118,7 +119,7 @@ pub fn run(
     };
     if only.is_none() && w.changed && closed(&w.mesh) {
         if w.left() > 0 {
-            control.stage("Mending the degenerate faces left");
+            control.stage(msg!("Mending the degenerate faces left"));
             let flat = super::status::degenerate_triangles(&w.mesh, tolerance);
             if let Some((mended, map)) =
                 super::wrap::mend_flat(&w.mesh, mesh, &flat, tolerance, control)?
@@ -143,39 +144,27 @@ pub fn run(
     let mut warnings = Vec::new();
     let left = Concern::Degenerate(tolerance);
     if w.bound > 0 {
-        warnings.push(format!(
-            "{} left because fixing {} would move the surface by more than the tolerance \
-             ({tolerance:.5} mm).",
-            faces_were(w.bound),
-            them(w.bound)
-        ));
+        warnings.push(text!("{n} degenerate face was left because fixing it would move the surface by more than the tolerance ({tolerance} mm)." | "{n} degenerate faces were left because fixing them would move the surface by more than the tolerance ({tolerance} mm).", n = fmt_count(w.bound as u64), tolerance = format!("{tolerance:.5}")));
     }
     if w.tangled > 0 {
-        warnings.push(format!(
-            "{} left where the mesh is non-manifold or inconsistently oriented.",
-            faces_were(w.tangled)
-        ));
+        warnings.push(text!("{n} degenerate face was left where the mesh is non-manifold or inconsistently oriented." | "{n} degenerate faces were left where the mesh is non-manifold or inconsistently oriented.", n = fmt_count(w.tangled as u64)));
     }
     if w.stuck > 0 {
-        warnings.push(format!(
-            "{} left because fixing {} would tear or fold the mesh.",
-            faces_were(w.stuck),
-            them(w.stuck)
+        warnings.push(text!(
+            "{n} degenerate face was left because fixing it would tear or fold the mesh."
+                | "{n} degenerate faces were left because fixing them would tear or fold the mesh.",
+            n = fmt_count(w.stuck as u64)
         ));
     }
     if w.crossing > 0 {
-        warnings.push(format!(
-            "{} left because fixing {} would make the surface cross itself.",
-            faces_were(w.crossing),
-            them(w.crossing)
-        ));
+        warnings.push(text!("{n} degenerate face was left because fixing it would make the surface cross itself." | "{n} degenerate faces were left because fixing them would make the surface cross itself.", n = fmt_count(w.crossing as u64)));
     }
     let concerns: Vec<(usize, Concern)> = (0..warnings.len()).map(|i| (i, left)).collect();
     if !w.changed {
         let message = if w.found == 0 {
-            "No degenerate faces to remove."
+            msg!("No degenerate faces to remove.")
         } else {
-            "No degenerate faces could be removed."
+            msg!("No degenerate faces could be removed.")
         };
         let mut out = Outcome::unchanged(mesh, message);
         out.warnings = warnings;
@@ -184,9 +173,12 @@ pub fn run(
     }
     let fixed = w.found.saturating_sub(w.left());
     let message = if fixed == 0 {
-        "Reshaped the mesh, but no degenerate face could be removed.".to_string()
+        text!("Reshaped the mesh, but no degenerate face could be removed.")
     } else {
-        format!("Removed {}.", faces(fixed))
+        text!(
+            "Removed {n} degenerate face." | "Removed {n} degenerate faces.",
+            n = fmt_count(fixed as u64)
+        )
     };
     Ok(Outcome {
         mesh: w.mesh,
@@ -343,21 +335,6 @@ fn flips_cross(before: &Mesh, after: &Mesh) -> bool {
         });
         hit
     })
-}
-
-/// "1 degenerate face", "1,204 degenerate faces".
-fn faces(n: usize) -> String {
-    let unit = if n == 1 { "face" } else { "faces" };
-    format!("{} degenerate {unit}", fmt_count(n as u64))
-}
-
-/// "1 degenerate face was", "3 degenerate faces were".
-fn faces_were(n: usize) -> String {
-    format!("{} {}", faces(n), if n == 1 { "was" } else { "were" })
-}
-
-fn them(n: usize) -> &'static str {
-    if n == 1 { "it" } else { "them" }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2205,6 +2182,17 @@ mod tests {
             m.indices.extend_from_slice(&[a, b, 8]);
         }
         m
+    }
+
+    /// "1 degenerate face", "1,204 degenerate faces".
+    fn faces(n: usize) -> String {
+        let unit = if n == 1 { "face" } else { "faces" };
+        format!("{} degenerate {unit}", fmt_count(n as u64))
+    }
+
+    /// "1 degenerate face was", "3 degenerate faces were".
+    fn faces_were(n: usize) -> String {
+        format!("{} {}", faces(n), if n == 1 { "was" } else { "were" })
     }
 
     #[test]

@@ -54,6 +54,7 @@ import type { LoosePiece } from "../repair/types";
 import { isKeyFor, shortcutText } from "../shortcuts";
 import { realParts, selectMode, useStore, type Part } from "../store";
 import { toast, useUi } from "../ui";
+import { msg, t, useLanguage } from "../texts";
 
 const PARTS_KEY = "root:parts";
 const SLICES_KEY = "root:slices";
@@ -248,6 +249,7 @@ const stop = (e: MouseEvent) => e.stopPropagation();
 
 // Memoised so a splitter drag, which re-renders the Sidebar on every move, skips the whole tree.
 export const PartsTree = memo(function PartsTree() {
+  useLanguage();
   const listed = useStore((s) => s.parts);
   const parts = useMemo(() => treeOrder(listed), [listed]);
   const made = realParts(parts).length;
@@ -321,7 +323,7 @@ export const PartsTree = memo(function PartsTree() {
   }
 
   return (
-    <div ref={treeRef} className="ptree" role="tree" aria-label="Scene" aria-multiselectable="true" onKeyDown={onTreeKeyDown}>
+    <div ref={treeRef} className="ptree" role="tree" aria-label={t("Scene")} aria-multiselectable="true" onKeyDown={onTreeKeyDown}>
       <div
         className="ptree-row ptree-root"
         role="treeitem"
@@ -345,15 +347,15 @@ export const PartsTree = memo(function PartsTree() {
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         </span>
         <Boxes size={14} className="ptree-root-icon" />
-        <span className="ptree-label">Parts</span>
-        <span className="ptree-count" aria-label={`${made} parts`}>
+        <span className="ptree-label">{t("Parts")}</span>
+        <span className="ptree-count" aria-label={t("{n} parts", { n: made })}>
           {made}
         </span>
       </div>
 
       {expanded && parts.length === 0 && (
         <div className="ptree-empty" role="treeitem" aria-level={2} aria-disabled="true">
-          No parts yet. Use Add part, or drop mesh files on the view.
+          {t("No parts yet. Use Add part, or drop mesh files on the view.")}
         </div>
       )}
       {first > 0 && <div role="presentation" style={{ height: first * ROW_HEIGHT }} />}
@@ -449,18 +451,18 @@ export const PartsTree = memo(function PartsTree() {
         <>
           <SoonRoot
             rowKey={SLICES_KEY}
-            label="Slices"
+            label={t("Slices")}
             icon={Layers}
-            message="Slices are coming in a future version."
+            message={t("Slices are coming in a future version.")}
             tabbable={tabKey === SLICES_KEY}
             onFocus={setActiveKey}
             onContextMenu={headingMenu("slices")}
           />
           <SoonRoot
             rowKey={LATTICES_KEY}
-            label="Lattices"
+            label={t("Lattices")}
             icon={Grid3x3}
-            message="Lattices are coming in a future version."
+            message={t("Lattices are coming in a future version.")}
             tabbable={tabKey === LATTICES_KEY}
             onFocus={setActiveKey}
           />
@@ -501,7 +503,7 @@ function SoonRoot({ rowKey, label, icon: Icon, message, tabbable, onFocus, onCon
       <span className="ptree-chevron" aria-hidden="true" />
       <Icon size={14} className="ptree-root-icon" />
       <span className="ptree-label">{label}</span>
-      <span className="soon-pill">Soon</span>
+      <span className="soon-pill">{t("Soon")}</span>
     </div>
   );
 }
@@ -532,7 +534,7 @@ export function GroupRow({ name, parts, selected, folded, tabbable, onFold, onFo
       aria-expanded={!folded}
       aria-selected={all}
       tabIndex={tabbable ? 0 : -1}
-      title={zones ? "Click to select the no-build zones. Packing keeps clear of them." : `Click to select the group's parts.${shortcutText("home.rename") ? ` ${shortcutText("home.rename")} renames it.` : ""}`}
+      title={zones ? t("Click to select the no-build zones. Packing keeps clear of them.") : (shortcutText("home.rename") ? t("Click to select the group's parts. {key} renames it.", { key: shortcutText("home.rename")! }) : t("Click to select the group's parts."))}
       onFocus={onFocus}
       onClick={(e) => {
         closeAnalysisView();
@@ -563,7 +565,7 @@ export function GroupRow({ name, parts, selected, folded, tabbable, onFold, onFo
         type="button"
         className="ptree-fold"
         tabIndex={-1}
-        aria-label={folded ? "Show the group's parts" : "Fold the group"}
+        aria-label={folded ? t("Show the group's parts") : t("Fold the group")}
         onClick={(e) => {
           e.stopPropagation();
           onFold();
@@ -575,8 +577,8 @@ export function GroupRow({ name, parts, selected, folded, tabbable, onFold, onFo
         type="button"
         className={`ptree-icon ptree-eye is-${visible ? "visible" : "hidden"}`}
         tabIndex={-1}
-        aria-label={visible ? "Hide the group's parts" : "Show the group's parts"}
-        title={visible ? "Click to hide the group's parts." : "Click to show the group's parts."}
+        aria-label={visible ? t("Hide the group's parts") : t("Show the group's parts")}
+        title={visible ? t("Click to hide the group's parts.") : t("Click to show the group's parts.")}
         onClick={(e) => {
           e.stopPropagation();
           setPartsVisible(ids, !visible);
@@ -584,8 +586,8 @@ export function GroupRow({ name, parts, selected, folded, tabbable, onFold, onFo
       >
         {visible ? <Eye size={14} /> : <EyeOff size={14} />}
       </button>
-      <span className="ptree-name">{zones ? "No-build zones" : name}</span>
-      <span className="ptree-count" aria-label={`${parts.length} parts`}>
+      <span className="ptree-name">{zones ? t("No-build zones") : name}</span>
+      <span className="ptree-count" aria-label={t("{n} parts", { n: parts.length })}>
         {parts.length}
       </span>
     </div>
@@ -649,9 +651,9 @@ export function PartRow({ part, position, count, selected, repairing, editing, t
 
   const eye = !part.visible ? "hidden" : part.transparent ? "transparent" : "visible";
   const eyeTitle = {
-    visible: "Visible. Click to hide.",
-    transparent: "Visible, transparent. Click to hide.",
-    hidden: "Hidden. Click to show.",
+    visible: t("Visible. Click to hide."),
+    transparent: t("Visible, transparent. Click to hide."),
+    hidden: t("Hidden. Click to show."),
   }[eye];
   const classes = ["ptree-row", "ptree-part", selected && "is-selected", !part.visible && "is-hidden", part.group && "in-group"];
 
@@ -679,7 +681,7 @@ export function PartRow({ part, position, count, selected, repairing, editing, t
           type="button"
           className="ptree-fold"
           tabIndex={-1}
-          aria-label={folded ? "Show the part's rows" : "Fold the part's rows"}
+          aria-label={folded ? t("Show the part's rows") : t("Fold the part's rows")}
           onClick={(e) => {
             e.stopPropagation();
             onFold();
@@ -693,7 +695,7 @@ export function PartRow({ part, position, count, selected, repairing, editing, t
         type="button"
         className={`ptree-icon ptree-eye is-${eye}`}
         tabIndex={-1}
-        aria-label={part.visible ? "Hide part" : "Show part"}
+        aria-label={part.visible ? t("Hide part") : t("Show part")}
         title={eyeTitle}
         onClick={(e) => {
           e.stopPropagation();
@@ -705,7 +707,7 @@ export function PartRow({ part, position, count, selected, repairing, editing, t
       </button>
       <span className="ptree-swatch" style={{ background: part.color }} aria-hidden="true" />
       {lodText(part.lod) && (
-        <span className="ptree-lod" title="Level of detail: how much of the part is drawn. The part itself is whole.">
+        <span className="ptree-lod" title={t("Level of detail: how much of the part is drawn. The part itself is whole.")}>
           {lodText(part.lod)}
         </span>
       )}
@@ -727,8 +729,8 @@ export function PartRow({ part, position, count, selected, repairing, editing, t
         <span
           className={`ptree-collision is-${collision}`}
           role="img"
-          aria-label={COLLISION_TEXT[collision]}
-          title={COLLISION_TEXT[collision]}
+          aria-label={t(COLLISION_TEXT[collision])}
+          title={t(COLLISION_TEXT[collision])}
         >
           {collision === "clear" ? <CircleCheck size={13} aria-hidden="true" /> : <CircleX size={13} aria-hidden="true" />}
         </span>
@@ -743,7 +745,7 @@ export function PartRow({ part, position, count, selected, repairing, editing, t
           className="ptree-badge"
           role="img"
           aria-label={badge}
-          title={`${badge}\nDouble-click to repair.`}
+          title={t("{badge}\nDouble-click to repair.", { badge })}
           onDoubleClick={(e) => {
             e.stopPropagation();
             enterRepair(part.id);
@@ -756,9 +758,9 @@ export function PartRow({ part, position, count, selected, repairing, editing, t
         type="button"
         className={`ptree-icon ptree-lock ${part.locked ? "is-locked" : "is-unlocked"}`}
         tabIndex={-1}
-        aria-label={part.locked ? "Unlock part" : "Lock part"}
+        aria-label={part.locked ? t("Unlock part") : t("Lock part")}
         aria-pressed={part.locked}
-        title={part.locked ? "Locked. Click to unlock." : "Click to lock."}
+        title={part.locked ? t("Locked. Click to unlock.") : t("Click to lock.")}
         onClick={(e) => {
           e.stopPropagation();
           setPartLocked(part.id, !part.locked);
@@ -772,9 +774,9 @@ export function PartRow({ part, position, count, selected, repairing, editing, t
 }
 
 const COLLISION_TEXT = {
-  collide: "Collides with another part",
-  near: "Too close to another part",
-  clear: "No collision",
+  collide: msg("Collides with another part"),
+  near: msg("Too close to another part"),
+  clear: msg("No collision"),
 } as const;
 
 export interface RepairRowProps {
@@ -803,7 +805,7 @@ export function RepairRow({ part, tabbable, onFocus }: RepairRowProps) {
       aria-posinset={1}
       aria-setsize={1}
       tabIndex={tabbable ? 0 : -1}
-      title={`Working copy of ${part.name}`}
+      title={t("Working copy of {part}", { part: part.name })}
       onFocus={onFocus}
       onClick={selectPart}
       onContextMenu={onContextMenu}
@@ -815,7 +817,7 @@ export function RepairRow({ part, tabbable, onFocus }: RepairRowProps) {
       }}
     >
       <Wrench size={13} className="ptree-repair-icon" aria-hidden="true" />
-      <span className="ptree-name">Part repair</span>
+      <span className="ptree-name">{t("Part repair")}</span>
     </div>
   );
 }
@@ -828,12 +830,12 @@ function LabelGroupRow({ tabbable, onFocus }: { tabbable: boolean; onFocus(): vo
       role="treeitem"
       aria-level={3}
       tabIndex={tabbable ? 0 : -1}
-      title="The labels placed on this part, not yet applied."
+      title={t("The labels placed on this part, not yet applied.")}
       onFocus={onFocus}
       onClick={() => selectLabel(null)}
     >
       <Tag size={13} className="ptree-repair-icon" aria-hidden="true" />
-      <span className="ptree-name">Generate label</span>
+      <span className="ptree-name">{t("Generate label")}</span>
     </div>
   );
 }
@@ -843,7 +845,7 @@ const LABEL_ICONS: Record<PlacedLabel["kind"], LucideIcon> = { text: Type, image
 /** A placed label by its caption: a click selects it in the view and shows its options; the cross deletes it. */
 function LabelRow({ label, selected, tabbable, onFocus }: { label: PlacedLabel; selected: boolean; tabbable: boolean; onFocus(): void }) {
   const Icon = LABEL_ICONS[label.kind];
-  const caption = label.kind === "image" ? (label.picture?.name ?? KIND_LABELS.image) : shapeText(label).split("\n")[0] || KIND_LABELS[label.kind];
+  const caption = label.kind === "image" ? (label.picture?.name ?? t(KIND_LABELS.image)) : shapeText(label).split("\n")[0] || t(KIND_LABELS[label.kind]);
   return (
     <div
       className={`ptree-row ptree-measurement ptree-label-row${selected ? " is-selected" : ""}`}
@@ -851,7 +853,7 @@ function LabelRow({ label, selected, tabbable, onFocus }: { label: PlacedLabel; 
       aria-level={4}
       aria-selected={selected}
       tabIndex={tabbable ? 0 : -1}
-      title={`${KIND_LABELS[label.kind]}: ${caption}`}
+      title={`${t(KIND_LABELS[label.kind])}: ${caption}`}
       onFocus={onFocus}
       onClick={() => selectLabel(label.id)}
       onKeyDown={(e) => {
@@ -872,8 +874,8 @@ function LabelRow({ label, selected, tabbable, onFocus }: { label: PlacedLabel; 
         type="button"
         className="ptree-icon ptree-measure-delete"
         tabIndex={-1}
-        aria-label={`Delete label ${caption}`}
-        title="Delete this label."
+        aria-label={t("Delete label {caption}", { caption })}
+        title={t("Delete this label.")}
         onClick={(e) => {
           e.stopPropagation();
           removeLabel(label.id);
@@ -885,7 +887,7 @@ function LabelRow({ label, selected, tabbable, onFocus }: { label: PlacedLabel; 
   );
 }
 
-const looseText = (n: number) => (n === 1 ? "1 loose piece" : `${n} loose pieces`);
+const looseText = (n: number) => (n === 1 ? t("1 loose piece") : t("{n} loose pieces", { n }));
 
 /** "Loose pieces": the pieces that came loose in the part's repairs, one level under it, with their count. */
 export function LooseGroupRow({ part, tabbable, onFocus }: { part: Part; tabbable: boolean; onFocus(): void }) {
@@ -896,12 +898,12 @@ export function LooseGroupRow({ part, tabbable, onFocus }: { part: Part; tabbabl
       role="treeitem"
       aria-level={3}
       tabIndex={tabbable ? 0 : -1}
-      title={`Pieces of ${part.name} that came loose in a repair. Pick one to see it.`}
+      title={t("Pieces of {part} that came loose in a repair. Pick one to see it.", { part: part.name })}
       onFocus={onFocus}
       onClick={() => useStore.getState().select([part.id], "replace")}
     >
       <Unlink size={13} className="ptree-repair-icon" aria-hidden="true" />
-      <span className="ptree-name">Loose pieces</span>
+      <span className="ptree-name">{t("Loose pieces")}</span>
       <span className="ptree-count" aria-label={looseText(count)}>
         {count}
       </span>
@@ -931,7 +933,7 @@ export function LooseRow({ part, piece, index, selected, tabbable, onFocus }: Lo
       aria-level={4}
       aria-selected={selected}
       tabIndex={tabbable ? 0 : -1}
-      title={`${text}. Click to ${selected ? "go back" : "see the piece"}.`}
+      title={(selected ? t("{text}. Click to go back.", { text }) : t("{text}. Click to see the piece.", { text }))}
       onFocus={onFocus}
       onClick={show}
       onContextMenu={(e) => {
@@ -965,12 +967,12 @@ function AnalysisGroupRow({ part, tabbable, onFocus }: { part: Part; tabbable: b
       role="treeitem"
       aria-level={3}
       tabIndex={tabbable ? 0 : -1}
-      title={`The analyses of ${part.name}. Pick one to see its results.`}
+      title={t("The analyses of {part}. Pick one to see its results.", { part: part.name })}
       onFocus={onFocus}
       onClick={() => useStore.getState().select([part.id], "replace")}
     >
       <ChartArea size={13} className="ptree-repair-icon" aria-hidden="true" />
-      <span className="ptree-name">Part analysis</span>
+      <span className="ptree-name">{t("Part analysis")}</span>
     </div>
   );
 }
@@ -989,7 +991,7 @@ const ANALYSIS_ICONS: Record<AnalysisKind, LucideIcon> = {
 /** One analysis of a part: a click shows its results and colours; the cross takes it off the part as one undo step. */
 function AnalysisRow({ part, analysis, selected, tabbable, onFocus }: { part: Part; analysis: PartAnalysis; selected: boolean; tabbable: boolean; onFocus(): void }) {
   const Icon = ANALYSIS_ICONS[analysis.kind];
-  const label = ANALYSIS_LABELS[analysis.kind];
+  const label = t(ANALYSIS_LABELS[analysis.kind]);
   const show = () => showAnalysis(part.id, analysis.id);
   return (
     <div
@@ -998,7 +1000,7 @@ function AnalysisRow({ part, analysis, selected, tabbable, onFocus }: { part: Pa
       aria-level={4}
       aria-selected={selected}
       tabIndex={tabbable ? 0 : -1}
-      title={`${label} of ${part.name}. Click to see the results.`}
+      title={t("{label} of {part}. Click to see the results.", { label, part: part.name })}
       onFocus={onFocus}
       onClick={show}
       onKeyDown={(e) => {
@@ -1019,8 +1021,8 @@ function AnalysisRow({ part, analysis, selected, tabbable, onFocus }: { part: Pa
         type="button"
         className="ptree-icon ptree-measure-delete"
         tabIndex={-1}
-        aria-label={`Delete ${label}`}
-        title="Delete this analysis."
+        aria-label={t("Delete {label}", { label })}
+        title={t("Delete this analysis.")}
         onClick={(e) => {
           e.stopPropagation();
           deleteAnalysis(part.id, analysis.id);
@@ -1048,7 +1050,7 @@ export interface MeasurementRowProps {
  */
 export function MeasurementRow({ part, measurement, number, tabbable, onFocus }: MeasurementRowProps) {
   const selected = useMeasure((m) => m.session?.selected === measurement.id);
-  const label = toolById(measurement.tool)?.label ?? "Measurement";
+  const label = t(toolById(measurement.tool)?.label ?? msg("Measurement"));
   const pick = () => {
     useStore.getState().select([part.id], "replace");
     if (isMeasureOpen()) selectMeasurement(measurement.id);
@@ -1060,7 +1062,7 @@ export function MeasurementRow({ part, measurement, number, tabbable, onFocus }:
       aria-level={3}
       aria-selected={selected}
       tabIndex={tabbable ? 0 : -1}
-      title={`${label} on ${part.name}. Double-click to show it in Measure.`}
+      title={t("{label} on {part}. Double-click to show it in Measure.", { label, part: part.name })}
       onFocus={onFocus}
       onClick={pick}
       onDoubleClick={() => {
@@ -1081,14 +1083,14 @@ export function MeasurementRow({ part, measurement, number, tabbable, onFocus }:
     >
       <Ruler size={13} className="ptree-repair-icon" aria-hidden="true" />
       <span className="ptree-name">
-        Measurement {number}: {label}
+        {t("Measurement {number}: {label}", { number, label })}
       </span>
       <button
         type="button"
         className="ptree-icon ptree-measure-delete"
         tabIndex={-1}
-        aria-label={`Delete measurement ${number}`}
-        title="Delete this measurement."
+        aria-label={t("Delete measurement {number}", { number })}
+        title={t("Delete this measurement.")}
         onClick={(e) => {
           e.stopPropagation();
           deleteMeasurement(measurement.id);
@@ -1128,7 +1130,7 @@ function RenameInput({ initial, onDone }: RenameInputProps) {
     <input
       ref={ref}
       className="ptree-rename"
-      aria-label="Part name"
+      aria-label={t("Part name")}
       spellCheck={false}
       value={value}
       onChange={(e) => setValue(e.target.value)}

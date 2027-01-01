@@ -14,8 +14,9 @@ import { exportText } from "../stats/ipc";
 import { loadSetting, saveSetting, useStore } from "../store";
 import { toast } from "../ui";
 import { fetchLayers, largest, layerCells, layersVolume, outline, ticks, type LayerAreas, type LayerReply } from "./layers";
-import { runReport } from "./session";
+import { pdfHasLetters, runReport } from "./session";
 import "./report.css";
+import { namesOf, t } from "../texts";
 
 export function ReportDialog({ onClose }: { onClose(): void }) {
   const id = useId();
@@ -28,16 +29,17 @@ export function ReportDialog({ onClose }: { onClose(): void }) {
     void runReport({ title, selected: selected && count > 0, pictures });
   }
   return (
-    <Dialog title="Generate report" onClose={onClose} onOk={ok} okLabel="Save…" className="dlg-arrange">
+    <Dialog title={t("Generate report")} onClose={onClose} onOk={ok} okLabel={t("Save…")} className="dlg-arrange">
       <div className="tf-row">
         <label className="dlg-label" htmlFor={id}>
-          Title
+          {t("Title")}
         </label>
         <input id={id} className="dlg-input" type="text" value={title} onChange={(e) => setTitle(e.target.value)} />
       </div>
-      <CheckRow label={`Only the selected parts (${formatCount(count)})`} checked={selected && count > 0} disabled={count === 0} onChange={setSelected} />
-      <CheckRow label="With pictures" help="One of all the parts together and a small one of each." checked={pictures} onChange={setPictures} />
-      <p className="dlg-note">A list of the parts with their size, volume and triangles, as a PDF or a web page (HTML). Pick which in the next window.</p>
+      <CheckRow label={t("Only the selected parts ({n})", { n: formatCount(count) })} checked={selected && count > 0} disabled={count === 0} onChange={setSelected} />
+      <CheckRow label={t("With pictures")} help={t("One of all the parts together and a small one of each.")} checked={pictures} onChange={setPictures} />
+      <p className="dlg-note">{t("A list of the parts with their size, volume and triangles, as a PDF or a web page (HTML). Pick which in the next window.")}</p>
+      {!pdfHasLetters() && <p className="dlg-note">{t("The PDF is written in English, because its font does not have the letters of this language. The web page is in this language.")}</p>}
     </Dialog>
   );
 }
@@ -62,7 +64,7 @@ export function LayersDialog({ onClose }: { onClose(): void }) {
     fetchLayers(parts, asked, job, (progress) => live && setPhase((p) => (p.kind === "measuring" && p.job === job ? { ...p, progress } : p)))
       .then((reply) => live && setPhase({ kind: "ready", reply }))
       .catch((err: unknown) => {
-        if (live && err !== CANCELLED) setPhase({ kind: "failed", message: errorMessage(err, "Could not measure the layers") });
+        if (live && err !== CANCELLED) setPhase({ kind: "failed", message: errorMessage(err, t("Could not measure the layers")) });
       });
     return () => {
       live = false;
@@ -77,7 +79,7 @@ export function LayersDialog({ onClose }: { onClose(): void }) {
   }
 
   return (
-    <Dialog title="Slice analysis" onClose={onClose} className="dlg-layers">
+    <Dialog title={t("Slice analysis")} onClose={onClose} className="dlg-layers">
       <form
         className="layers-ask"
         onSubmit={(e) => {
@@ -85,13 +87,13 @@ export function LayersDialog({ onClose }: { onClose(): void }) {
           measure();
         }}
       >
-        <NumberRow label="Layer height" value={text} bad={height === null} onChange={setText} />
+        <NumberRow label={t("Layer height")} value={text} bad={height === null} onChange={setText} />
         <button type="submit" className="dlg-btn" disabled={height === null || phase.kind === "measuring"}>
-          Measure
+          {t("Measure")}
         </button>
       </form>
       {phase.kind === "measuring" && (
-        <div className="stats-progress" role="progressbar" aria-label="Measuring the layers" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(phase.progress * 100)}>
+        <div className="stats-progress" role="progressbar" aria-label={t("Measuring the layers")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(phase.progress * 100)}>
           <div className="stats-progress-fill" style={{ width: `${phase.progress * 100}%` }} />
         </div>
       )}
@@ -112,41 +114,41 @@ export function LayersResult({ reply }: { reply: LayerReply }) {
   const { layers, leftOut } = reply;
   const most = largest(layers);
   async function save() {
-    if (browserOnly("Export to CSV")) return;
+    if (browserOnly(t("Export to CSV"))) return;
     try {
-      const path = await pickSaveFile({ title: "Export the layers", defaultPath: `${useStore.getState().projectName} layers.csv`, filters: [{ name: "CSV (*.csv)", extensions: ["csv"] }] });
+      const path = await pickSaveFile({ title: t("Export the layers"), defaultPath: `${useStore.getState().projectName} layers.csv`, filters: [{ name: "CSV (*.csv)", extensions: ["csv"] }] });
       if (!path) return;
       const target = withExtension(path, "csv");
       await exportText(target, toCsv(layerCells(layers)));
-      toast(`Saved ${target.split(/[\\/]/).pop()}.`);
+      toast(t("Saved {file}.", { file: target.split(/[\\/]/).pop() ?? "" }));
     } catch (err) {
-      toast(errorMessage(err, "Could not write the CSV file"), "error");
+      toast(errorMessage(err, t("Could not write the CSV file")), "error");
     }
   }
   return (
     <>
       <dl className="layers-facts">
         <div>
-          <dt>Layers</dt>
+          <dt>{t("Layers")}</dt>
           <dd>{formatCount(layers.areas.length)}</dd>
         </div>
         <div>
-          <dt>Largest layer</dt>
+          <dt>{t("Largest layer")}</dt>
           <dd>{formatFixed2(layers.areas[most] / 100)} cm²</dd>
           <dd className="layers-where">
-            layer {formatCount(most + 1)}, {formatFixed2(middle(layers, most))} mm up
+            {t("layer {number}, {height} mm up", { number: formatCount(most + 1), height: formatFixed2(middle(layers, most)) })}
           </dd>
         </div>
         <div>
-          <dt>Volume</dt>
+          <dt>{t("Volume")}</dt>
           <dd>{formatFixed2(layersVolume(layers) / 1000)} cm³</dd>
         </div>
       </dl>
       <LayerChart layers={layers} />
-      {leftOut.length > 0 && <p className="dlg-warn">Not counted: {leftOut.slice(0, 3).join(", ")}{leftOut.length > 3 ? ` and ${leftOut.length - 3} more` : ""}. Repair first.</p>}
+      {leftOut.length > 0 && <p className="dlg-warn">{t("Not counted: {names}. Repair first.", { names: namesOf(leftOut, 3) })}</p>}
       <div>
         <button type="button" className="dlg-btn" onClick={() => void save()}>
-          Export to CSV…
+          {t("Export to CSV…")}
         </button>
       </div>
     </>
@@ -190,8 +192,8 @@ function LayerChart({ layers }: { layers: LayerAreas }) {
   const shown = at === null || at >= n ? null : { x: x((at + 0.5) / n), y: y(layers.areas[at] / (top * 100)) };
   return (
     <figure className="layers-chart">
-      <figcaption>Area per layer, cm²</figcaption>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" tabIndex={0} aria-label={`Area per layer. Largest ${formatFixed2(layers.areas[most] / 100)} cm² at ${formatFixed2(middle(layers, most))} mm.`} onPointerMove={point} onPointerLeave={() => setAt(null)} onBlur={() => setAt(null)} onKeyDown={key}>
+      <figcaption>{t("Area per layer, cm²")}</figcaption>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" tabIndex={0} aria-label={t("Area per layer. Largest {area} cm² at {height} mm.", { area: formatFixed2(layers.areas[most] / 100), height: formatFixed2(middle(layers, most)) })} onPointerMove={point} onPointerLeave={() => setAt(null)} onBlur={() => setAt(null)} onKeyDown={key}>
         {rows.map((r) => (
           <g key={r}>
             <line className={r === 0 ? "layers-base" : "layers-grid"} x1={LEFT} x2={W - RIGHT} y1={y(r / top)} y2={y(r / top)} />
@@ -206,7 +208,7 @@ function LayerChart({ layers }: { layers: LayerAreas }) {
           </text>
         ))}
         <text x={LEFT + wide / 2} y={H - 4} textAnchor="middle">
-          Height, mm
+          {t("Height, mm")}
         </text>
         <polygon className="layers-area" points={`${x(0)},${y(0)} ${line.join(" ")} ${x(1)},${y(0)}`} />
         <polyline className="layers-line" points={line.join(" ")} />
@@ -218,7 +220,7 @@ function LayerChart({ layers }: { layers: LayerAreas }) {
         )}
       </svg>
       <p className="layers-read" aria-live="polite">
-        {at !== null && shown ? `Layer ${formatCount(at + 1)}, ${formatFixed2(middle(layers, at))} mm up: ${formatFixed2(layers.areas[at] / 100)} cm²` : "Point at the chart to read a layer."}
+        {at !== null && shown ? t("Layer {number}, {height} mm up: {area} cm²", { number: formatCount(at + 1), height: formatFixed2(middle(layers, at)), area: formatFixed2(layers.areas[at] / 100) }) : t("Point at the chart to read a layer.")}
       </p>
     </figure>
   );

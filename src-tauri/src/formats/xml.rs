@@ -1,6 +1,8 @@
 //! Small helpers shared by the XML-based formats (3MF, AMF, X3D): text collection, number parsing,
 //! escaping, length units, zip access, and gzip (VRML and X3D files are often gzipped).
 
+use crate::text;
+use crate::texts::Text;
 use std::borrow::Cow;
 use std::io::{Cursor, Read};
 
@@ -88,14 +90,19 @@ pub fn unit_scale(unit: &str) -> Option<f64> {
 }
 
 /// The reason part of a message for XML that does not parse.
-pub fn xml_error(what: &str, e: &quick_xml::Error) -> String {
-    format!("its {what} is not valid XML ({e})")
+pub fn xml_error(what: &'static str, e: &quick_xml::Error) -> Text {
+    text!(
+        "its {what} is not valid XML ({e})",
+        what = Text::from(what),
+        e = e
+    )
 }
 
 /// Strips a UTF-8 byte order mark and checks the text is UTF-8.
-pub fn utf8<'a>(bytes: &'a [u8], what: &str) -> Result<&'a str, String> {
+pub fn utf8<'a>(bytes: &'a [u8], what: &'static str) -> Result<&'a str, Text> {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    std::str::from_utf8(bytes).map_err(|_| format!("its {what} is not UTF-8 text"))
+    std::str::from_utf8(bytes)
+        .map_err(|_| text!("its {what} is not UTF-8 text", what = Text::from(what)))
 }
 
 /// How much one file may ask tricky3D to hold: ten times the 5-million-triangle files it is
@@ -116,30 +123,44 @@ pub struct Budget {
 
 impl Budget {
     /// More uses of objects (3MF components or build items).
-    pub fn visit(&mut self, uses: u64) -> Result<(), String> {
+    pub fn visit(&mut self, uses: u64) -> Result<(), Text> {
         self.visits = self.visits.saturating_add(uses);
         if self.visits > MAX_VISITS {
-            return Err("it repeats its components too many times".into());
+            return Err(text!("it repeats its components too many times"));
         }
         Ok(())
     }
 
-    /// Adds vertices and triangles; `verb` says how the file holds them ("has" while it is read,
-    /// "would have" once its components are repeated).
-    pub fn add(&mut self, vertices: u64, triangles: u64, verb: &str) -> Result<(), String> {
+    /// Adds vertices and triangles; `repeated` once the file's components are repeated, not while it is read.
+    pub fn add(&mut self, vertices: u64, triangles: u64, repeated: bool) -> Result<(), Text> {
         self.vertices = self.vertices.saturating_add(vertices);
         self.triangles = self.triangles.saturating_add(triangles);
-        let over = |limit: u64, what: &str| {
-            Err(format!(
-                "it {verb} more than {} {what}, which is more than tricky3D can handle",
-                fmt_count(limit)
-            ))
+        let over = |limit: u64, vertices: bool| {
+            let n = fmt_count(limit);
+            Err(match (repeated, vertices) {
+                (false, false) => text!(
+                    "it has more than {n} triangles, which is more than tricky3D can handle",
+                    n = n
+                ),
+                (false, true) => text!(
+                    "it has more than {n} vertices, which is more than tricky3D can handle",
+                    n = n
+                ),
+                (true, false) => text!(
+                    "it would have more than {n} triangles, which is more than tricky3D can handle",
+                    n = n
+                ),
+                (true, true) => text!(
+                    "it would have more than {n} vertices, which is more than tricky3D can handle",
+                    n = n
+                ),
+            })
         };
         if self.triangles > MAX_TRIANGLES {
-            return over(MAX_TRIANGLES, "triangles");
+            return over(MAX_TRIANGLES, false);
         }
         if self.vertices > MAX_VERTICES {
-            return over(MAX_VERTICES, "vertices");
+            return over(MAX_VERTICES, true);
         }
         Ok(())
     }
@@ -147,8 +168,9 @@ impl Budget {
 
 pub type Zip<'a> = ZipArchive<Cursor<&'a [u8]>>;
 
-pub fn open_zip(bytes: &[u8]) -> Result<Zip<'_>, String> {
-    ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("it is not a valid zip package ({e})"))
+pub fn open_zip(bytes: &[u8]) -> Result<Zip<'_>, Text> {
+    ZipArchive::new(Cursor::new(bytes))
+        .map_err(|e| text!("it is not a valid zip package ({e})", e = e))
 }
 
 /// Largest single entry tricky3D unpacks.
@@ -192,22 +214,27 @@ fn unpack_limit(packed: u64) -> u64 {
 }
 
 /// Unpacks one entry into memory.
-pub fn read_entry(zip: &mut Zip, name: &str) -> Result<Vec<u8>, String> {
+pub fn read_entry(zip: &mut Zip, name: &str) -> Result<Vec<u8>, Text> {
     // Entry data lies before the central directory, which bounds a packed size that lies.
     let archive = zip.central_directory_start();
-    let mut entry = zip
-        .by_name(name)
-        .map_err(|e| format!("its part \"{name}\" cannot be opened ({e})"))?;
+    let mut entry = zip.by_name(name).map_err(|e| {
+        text!(
+            "its part \"{name}\" cannot be opened ({e})",
+            name = name,
+            e = e
+        )
+    })?;
     // zip fails a read past the declared size, so checking that size is enough.
     let size = entry.size();
     let packed = entry.compressed_size().min(archive);
     let limit = unpack_limit(packed);
     let too_large = |size: u64| {
         let mb = |bytes: u64| fmt_count(bytes.div_ceil(1 << 20));
-        format!(
-            "its part \"{name}\" unpacks to {} MB from {} MB, which is more than tricky3D can handle",
-            mb(size),
-            mb(packed)
+        text!(
+            "its part \"{name}\" unpacks to {size} MB from {packed} MB, which is more than tricky3D can handle",
+            name = name,
+            size = mb(size),
+            packed = mb(packed)
         )
     };
     if size > limit {
@@ -215,11 +242,11 @@ pub fn read_entry(zip: &mut Zip, name: &str) -> Result<Vec<u8>, String> {
     }
     let mut out = Vec::new();
     out.try_reserve_exact(size as usize)
-        .map_err(|_| "there is not enough memory to unpack it".to_string())?;
+        .map_err(|_| text!("there is not enough memory to unpack it"))?;
     (&mut entry)
         .take(limit + 1)
         .read_to_end(&mut out)
-        .map_err(|e| format!("its part \"{name}\" is damaged ({e})"))?;
+        .map_err(|e| text!("its part \"{name}\" is damaged ({e})", name = name, e = e))?;
     if out.len() as u64 > limit {
         return Err(too_large(out.len() as u64));
     }
@@ -228,8 +255,8 @@ pub fn read_entry(zip: &mut Zip, name: &str) -> Result<Vec<u8>, String> {
 
 /// The contents of a gzip file (its first member). The deflate stream gets a zip entry's headers
 /// round it and is unpacked as a zip entry, which checks its CRC and keeps the zip limits.
-pub fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let bad = || "its gzip packing is damaged".to_string();
+pub fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, Text> {
+    let bad = || text!("its gzip packing is damaged");
     if bytes.len() < 18 || bytes[..3] != [0x1f, 0x8b, 8] {
         return Err(bad());
     }
@@ -256,7 +283,7 @@ pub fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let end = bytes.len() - 8;
     let data = &bytes[at..end];
     let (crc, size) = (&bytes[end..end + 4], &bytes[end + 4..]);
-    let packed = u32::try_from(data.len()).map_err(|_| "it is too large to unpack".to_string())?;
+    let packed = u32::try_from(data.len()).map_err(|_| text!("it is too large to unpack"))?;
     let mut zip = Vec::with_capacity(data.len() + 100);
     // Local header, the data, the central directory with its one entry, and its end.
     zip.extend(0x0403_4b50u32.to_le_bytes());

@@ -1,6 +1,8 @@
 //! Sanitize duplicate nodes: merge vertices that lie closer together than the tolerance, then drop
 //! the triangles that collapse (two corners merged). Ignores the selection.
 
+use crate::texts::{self, Text};
+use crate::{msg, text};
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -54,7 +56,10 @@ pub fn run(
         .collect();
     let removed = keep.iter().filter(|&&k| !k).count();
     if merged == 0 && removed == 0 && unused == 0 {
-        return Ok(Outcome::unchanged(mesh, "No duplicate nodes to merge."));
+        return Ok(Outcome::unchanged(
+            mesh,
+            msg!("No duplicate nodes to merge."),
+        ));
     }
     let (out, kept) = keep_triangles(&welded, &keep);
     control.progress(1.0);
@@ -164,38 +169,46 @@ fn exact_targets(mesh: &Mesh) -> Vec<u32> {
 }
 
 /// "Merged 12 nodes, removed 3 degenerate triangles." with the parts that are zero left out.
-fn report(merged: usize, removed: usize, unused: usize) -> String {
+fn report(merged: usize, removed: usize, unused: usize) -> Text {
     let mut parts = Vec::new();
     if merged > 0 {
-        parts.push(format!("merged {}", count(merged, "node", "nodes")));
+        parts.push(text!(
+            "Merged {n} node" | "Merged {n} nodes",
+            n = fmt_count(merged as u64)
+        ));
     }
     if removed > 0 {
-        parts.push(format!(
-            "removed {}",
-            count(removed, "degenerate triangle", "degenerate triangles")
-        ));
+        let n = fmt_count(removed as u64);
+        parts.push(if parts.is_empty() {
+            text!(
+                "Removed {n} degenerate triangle" | "Removed {n} degenerate triangles",
+                n = n
+            )
+        } else {
+            text!(
+                "removed {n} degenerate triangle" | "removed {n} degenerate triangles",
+                n = n
+            )
+        });
     }
     if unused > 0 {
-        parts.push(format!(
-            "dropped {}",
-            count(unused, "unused node", "unused nodes")
-        ));
+        let n = fmt_count(unused as u64);
+        parts.push(if parts.is_empty() {
+            text!(
+                "Dropped {n} unused node" | "Dropped {n} unused nodes",
+                n = n
+            )
+        } else {
+            text!(
+                "dropped {n} unused node" | "dropped {n} unused nodes",
+                n = n
+            )
+        });
     }
-    let text = parts.join(", ");
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => format!("{}{}.", first.to_uppercase(), chars.as_str()),
-        None => String::new(),
+    if parts.is_empty() {
+        return Text::default();
     }
-}
-
-/// "1 node", "1,204 nodes".
-fn count(n: usize, one: &str, many: &str) -> String {
-    format!(
-        "{} {}",
-        fmt_count(n as u64),
-        if n == 1 { one } else { many }
-    )
+    text!("{changes}.", changes = texts::join(parts, texts::comma))
 }
 
 #[cfg(test)]

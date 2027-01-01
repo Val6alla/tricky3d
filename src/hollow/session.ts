@@ -23,6 +23,7 @@ import { loadSetting, saveSetting, useStore, type MeshData, type NewPart, type P
 import { toast } from "../ui";
 import { applyHollow, forgetHollow, placeHoles, previewHollow } from "./ipc";
 import type { Hole, HoleCheck, HoleShape, HollowSettings, ThinWalls } from "./types";
+import { listOf, msg, t, tn } from "../texts";
 
 export interface PlacedHole {
   id: string;
@@ -127,8 +128,8 @@ const s = () => useStore.getState();
 /** The cavity's stand-in part in the view. */
 export const CAVITY_ID = "hollow-cavity";
 
-export const PICK_ONE_PART = "Select the part to hollow first.";
-export const ONE_PART_ONLY = "Hollow works on one part at a time. Select just one part.";
+export const PICK_ONE_PART = msg("Select the part to hollow first.");
+export const ONE_PART_ONLY = msg("Hollow works on one part at a time. Select just one part.");
 
 export function isHollowOpen(): boolean {
   return h().session !== null;
@@ -146,24 +147,24 @@ function saveOptions(options: HollowOptions): void {
 
 /** Says why Hollow cannot open now, or returns null when it can. */
 function refusal(): string | null {
-  if (isRepairing()) return "Close repair mode first.";
-  if (isBooleanOpen()) return "Close Boolean operations first.";
-  if (isLabelOpen()) return "Close label generation first.";
-  if (isMeasureOpen()) return "Close Measure first.";
-  if (useModify.getState().session) return "Close Manipulate mesh first.";
+  if (isRepairing()) return t("Close repair mode first.");
+  if (isBooleanOpen()) return t("Close Boolean operations first.");
+  if (isLabelOpen()) return t("Close label generation first.");
+  if (isMeasureOpen()) return t("Close Measure first.");
+  if (useModify.getState().session) return t("Close Manipulate mesh first.");
   if (meshOperationRunning() || useRepair.getState().busy) return WAIT_MESSAGE;
   const ids = s().selection;
   if (ids.length > 1) return ONE_PART_ONLY;
   const part = s().parts.find((p) => p.id === ids[0]);
   if (!part) return PICK_ONE_PART;
-  if (part.locked) return "The part is locked. Unlock it first.";
+  if (part.locked) return t("The part is locked. Unlock it first.");
   return null;
 }
 
 /** Home › Hollow, Modify › Hollow: opens the panel on the selected part and works out its cavity. */
 export function openHollow(): void {
   if (h().session) return;
-  if (browserOnly("Hollow")) return;
+  if (browserOnly(t("Hollow"))) return;
   const why = refusal();
   if (why) {
     toast(why);
@@ -246,8 +247,8 @@ export async function runPreview(): Promise<void> {
     if (!current()) return;
     if (reply.kind === "refused") {
       const r = reply.refused;
-      const what = [!r.closed && `not closed (${r.holes} ${r.holes === 1 ? "hole" : "holes"})`, !r.oriented && "not oriented"].filter(Boolean).join(" and ");
-      setSession({ computing: null, preview: null, failed: `The part is ${what}. Hollow needs a closed part whose triangles all face the same way: repair it first.` });
+      const what = listOf([...(r.closed ? [] : [t("not closed ({what})", { what: tn("{n} hole", "{n} holes", r.holes) })]), ...(r.oriented ? [] : [t("not oriented")])]);
+      setSession({ computing: null, preview: null, failed: t("The part is {what}. Hollow needs a closed part whose triangles all face the same way: repair it first.", { what }) });
       return;
     }
     setSession({
@@ -257,7 +258,7 @@ export async function runPreview(): Promise<void> {
     await refreshHoles();
   } catch (err) {
     if (!current()) return;
-    setSession({ computing: null, failed: err === CANCELLED ? null : errorMessage(err, "Could not hollow the part") });
+    setSession({ computing: null, failed: err === CANCELLED ? null : errorMessage(err, t("Could not hollow the part")) });
   }
 }
 
@@ -292,9 +293,9 @@ export async function refreshHoles(auto: { count: number } | null = null): Promi
     // Holes added while Rust worked keep their place, unchecked until the next answer.
     for (const p of now.holes) if (!holes.some((q) => q.id === p.id) && !asked.includes(p.id)) holes.push(p);
     setSession({ holes });
-    if (auto && reply.holes.length === open.holes.length) toast("No more holes fit at the lowest points of the cavity.");
+    if (auto && reply.holes.length === open.holes.length) toast(t("No more holes fit at the lowest points of the cavity."));
   } catch (err) {
-    if (seq === checkSeq) toast(errorMessage(err, "Could not check the holes"), "warn");
+    if (seq === checkSeq) toast(errorMessage(err, t("Could not check the holes")), "warn");
   }
 }
 
@@ -356,11 +357,11 @@ export function removeAllHoles(): void {
 export function autoHoles(): void {
   const open = h().session;
   if (!open?.preview) {
-    toast("Wait for the cavity to be worked out first.");
+    toast(t("Wait for the cavity to be worked out first."));
     return;
   }
   if (!open.preview.cavity) {
-    toast("No cavity fits in this part, so there is nowhere to drain.");
+    toast(t("No cavity fits in this part, so there is nowhere to drain."));
     return;
   }
   void refreshHoles({ count: Math.max(1, Math.round(h().options.autoCount)) });
@@ -389,11 +390,11 @@ export async function applyHollowNow(): Promise<boolean> {
   const open = h().session;
   if (!open || open.applying) return false;
   if (open.computing || !open.preview) {
-    toast("Wait for the cavity to be worked out first.");
+    toast(t("Wait for the cavity to be worked out first."));
     return false;
   }
   if (!open.preview.cavity) {
-    toast("No cavity fits in this part: every wall is thinner than twice the wall thickness.");
+    toast(t("No cavity fits in this part: every wall is thinner than twice the wall thickness."));
     return false;
   }
   const part = s().parts.find((p) => p.id === open.partId);
@@ -403,7 +404,7 @@ export async function applyHollowNow(): Promise<boolean> {
   setSession({ applying: { job, fraction: 0, stage: null } });
   let added = false;
   try {
-    await runMeshOperation("Hollow", "Could not hollow the part", async () => {
+    await runMeshOperation(t("Hollow"), t("Could not hollow the part"), async () => {
       try {
         const reply = await applyHollow(
           job,
@@ -418,22 +419,23 @@ export async function applyHollowNow(): Promise<boolean> {
         if (h().session?.applying?.cancelling) return;
         const now = s().parts.find((p) => p.id === open.partId);
         if (!now || now.mesh !== open.source.mesh || now.matrix !== open.source.matrix) {
-          toast("The part changed while Hollow was open, so the result was dropped.", "warn");
+          toast(t("The part changed while Hollow was open, so the result was dropped."), "warn");
           return;
         }
         const made = hollowParts(part, reply.mesh.mesh, reply.plugs.map((p) => p.mesh));
-        s().replaceParts([{ remove: removeOriginal ? [part.id] : [], add: made, ...(removeOriginal ? {} : { after: part.id }) }], "Hollow");
+        s().replaceParts([{ remove: removeOriginal ? [part.id] : [], add: made, ...(removeOriginal ? {} : { after: part.id }) }], msg("Hollow"));
         added = true;
         const cut = open.holes.length - reply.skipped.length;
-        const parts = [`Made "${part.name} (hollow)"`];
-        if (cut > 0) parts.push(`with ${cut} drain ${cut === 1 ? "hole" : "holes"}`);
-        if (reply.plugs.length) parts.push(`and ${reply.plugs.length} ${reply.plugs.length === 1 ? "plug" : "plugs"}`);
-        toast(`${parts.join(" ")}.`);
-        for (const sk of reply.skipped) toast(`Hole ${sk.index + 1} was left out: ${sk.reason}`, "warn");
+        const holes = tn("{n} drain hole", "{n} drain holes", cut);
+        const plugCount = tn("{n} plug", "{n} plugs", reply.plugs.length);
+        const name = `${part.name} (hollow)`;
+        if (reply.plugs.length) toast(cut > 0 ? t("Made \"{name}\" with {holes} and {plugs}.", { name, holes, plugs: plugCount }) : t("Made \"{name}\" and {plugs}.", { name, plugs: plugCount }));
+        else toast(cut > 0 ? t("Made \"{name}\" with {holes}.", { name, holes }) : t("Made \"{name}\".", { name }));
+        for (const sk of reply.skipped) toast(t("Hole {number} was left out: {reason}", { number: sk.index + 1, reason: sk.reason }), "warn");
         for (const w of reply.warnings) toast(w, "warn");
       } catch (err) {
         if (err !== CANCELLED) throw err;
-        toast("Hollow was cancelled. Nothing changed.");
+        toast(t("Hollow was cancelled. Nothing changed."));
       }
     });
   } finally {
@@ -489,7 +491,7 @@ export function cm3(mm3: number): string {
 export function volumesText(p: HollowPreview): string {
   const after = p.partVolume - p.cavityVolume;
   const share = p.partVolume > 0 ? Math.round((100 * p.cavityVolume) / p.partVolume) : 0;
-  return `${cm3(p.partVolume)} → ${cm3(after)}; resin saved ${cm3(p.cavityVolume)} (${share} %)`;
+  return t("{partVolume} → {after}; resin saved {cavityVolume} ({share} %)", { partVolume: cm3(p.partVolume), after: cm3(after), cavityVolume: cm3(p.cavityVolume), share });
 }
 
 // The panel closes when New project or Open project replaces the document, when its part goes, and when another mode

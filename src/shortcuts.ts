@@ -7,17 +7,18 @@
 import { create } from "zustand";
 import { IS_MAC } from "./platform";
 import { loadSetting, saveSetting } from "./store";
+import { msg, t } from "./texts";
 
 /** Where a key works: in the 3D view, while a part is repaired, or in both. */
 export type Where = "view" | "repair" | "both";
 export type ShortcutGroup = "files" | "parts" | "view" | "move" | "repair";
 
 export const GROUP_LABELS: Record<ShortcutGroup, string> = {
-  files: "Files and editing",
-  parts: "Parts",
-  view: "View",
-  move: "Moving and turning a part",
-  repair: "Repair",
+  files: msg("Files and editing"),
+  parts: msg("Parts"),
+  view: msg("View"),
+  move: msg("Moving and turning a part"),
+  repair: msg("Repair"),
 };
 
 export interface Shortcut {
@@ -46,31 +47,31 @@ export const SHORTCUTS: readonly Shortcut[] = [
   entry("files", "view", "context.copy", ["mod+c"]),
   entry("files", "view", "context.paste", ["mod+v"]),
   entry("files", "both", "view.find-command", ["s"]),
-  entry("files", "view", "escape", [], { always: ["escape"], name: "Cancel, or go back one step" }),
+  entry("files", "view", "escape", [], { always: ["escape"], name: msg("Cancel, or go back one step") }),
 
   entry("parts", "view", "home.select-all", ["mod+a"]),
   entry("parts", "view", "home.invert-selection", ["mod+i"]),
   entry("parts", "view", "context.delete", ["delete"], { mac: ["delete", "backspace"] }),
   entry("parts", "view", "home.rename", ["f2"]),
-  entry("parts", "view", "home.duplicate-count", ["mod+d"], { name: "Duplicate: same position" }),
-  entry("parts", "view", "home.duplicate-fill", ["mod+f"], { name: "Duplicate: fill by build volume" }),
-  entry("parts", "view", "home.duplicate-grid", ["mod+x"], { name: "Duplicate: fill by total count" }),
+  entry("parts", "view", "home.duplicate-count", ["mod+d"], { name: msg("Duplicate: same position") }),
+  entry("parts", "view", "home.duplicate-fill", ["mod+f"], { name: msg("Duplicate: fill by build volume") }),
+  entry("parts", "view", "home.duplicate-grid", ["mod+x"], { name: msg("Duplicate: fill by total count") }),
   entry("parts", "both", "view.hide-selected", ["ctrl+h"]),
   entry("parts", "both", "view.show-selected", ["mod+shift+h"]),
   entry("parts", "view", "home.display-colour", ["shift+c"]),
   entry("parts", "view", "home.random-colours", ["shift+r"]),
-  entry("parts", "view", "analyze.platform-statistics", ["f5"], { name: "Platform statistics" }),
+  entry("parts", "view", "analyze.platform-statistics", ["f5"], { name: msg("Platform statistics") }),
   entry("parts", "view", "analyze.collisions", ["mod+k"]),
   entry("parts", "both", "modify.manipulate-mesh", ["mod+t"]),
 
-  entry("view", "both", "zoom-in", ["q"], { name: "Zoom in" }),
-  entry("view", "both", "zoom-out", ["a"], { name: "Zoom out" }),
-  entry("view", "view", "home.zoom-selected", ["f"], { name: "Zoom to the selected parts" }),
-  entry("view", "both", "home.zoom-area", ["f1"], { name: "Zoom to an area" }),
-  entry("view", "both", "finish-outline", [], { always: ["enter"], name: "Close the polygon being drawn in the view" }),
-  entry("view", "both", "view.iso", ["h"], { name: "Isometric view" }),
-  entry("view", "both", "next-view", [" "], { name: "Next view: front, right, back, left, top, bottom, isometric" }),
-  entry("view", "both", "previous-view", ["shift+ "], { name: "Previous view" }),
+  entry("view", "both", "zoom-in", ["q"], { name: msg("Zoom in") }),
+  entry("view", "both", "zoom-out", ["a"], { name: msg("Zoom out") }),
+  entry("view", "view", "home.zoom-selected", ["f"], { name: msg("Zoom to the selected parts") }),
+  entry("view", "both", "home.zoom-area", ["f1"], { name: msg("Zoom to an area") }),
+  entry("view", "both", "finish-outline", [], { always: ["enter"], name: msg("Close the polygon being drawn in the view") }),
+  entry("view", "both", "view.iso", ["h"], { name: msg("Isometric view") }),
+  entry("view", "both", "next-view", [" "], { name: msg("Next view: front, right, back, left, top, bottom, isometric") }),
+  entry("view", "both", "previous-view", ["shift+ "], { name: msg("Previous view") }),
   entry("view", "both", "view.screenshot", ["mod+shift+p"]),
   entry("view", "both", "view.show-platform", ["mod+p"]),
   entry("view", "view", "view.show-no-build", ["shift+n"]),
@@ -81,39 +82,39 @@ export const SHORTCUTS: readonly Shortcut[] = [
   entry("view", "both", "view.highlight-edges", ["mod+e"]),
   entry("view", "both", "view.show-names", ["mod+l"]),
 
-  entry("move", "view", "gizmo.combined", ["w", "e"], { name: "Move and rotate gizmo" }),
-  entry("move", "view", "gizmo.scale", ["r"], { name: "Scale gizmo" }),
+  entry("move", "view", "gizmo.combined", ["w", "e"], { name: msg("Move and rotate gizmo") }),
+  entry("move", "view", "gizmo.scale", ["r"], { name: msg("Scale gizmo") }),
   entry("move", "view", "home.move", ["mod+shift+m"]),
   entry("move", "view", "home.rotate", ["mod+shift+r"]),
   entry("move", "view", "home.scale", ["mod+shift+s"]),
   entry("move", "view", "home.orient", ["mod+shift+o"]),
   entry("move", "view", "arrange.place-on-platform", ["mod+arrowdown"]),
   entry("move", "view", "arrange.min-box", ["ctrl+q"]),
-  entry("move", "view", "move.-x", ["arrowleft", "shift+arrowleft"], { name: "Move 1 mm left (X)" }),
-  entry("move", "view", "move.x", ["arrowright", "shift+arrowright"], { name: "Move 1 mm right (X)" }),
-  entry("move", "view", "move.y", ["arrowup", "shift+arrowup"], { name: "Move 1 mm back (Y)" }),
-  entry("move", "view", "move.-y", ["arrowdown", "shift+arrowdown"], { name: "Move 1 mm to the front (Y)" }),
-  entry("move", "view", "move.z", ["pageup", "shift+pageup"], { name: "Move 1 mm up (Z)" }),
-  entry("move", "view", "move.-z", ["pagedown", "shift+pagedown"], { name: "Move 1 mm down (Z)" }),
-  entry("move", "view", "rotate.x", ["x"], { name: "Turn 90° about X" }),
-  entry("move", "view", "rotate.y", ["y"], { name: "Turn 90° about Y" }),
-  entry("move", "view", "rotate.z", ["z"], { name: "Turn 90° about Z" }),
-  entry("move", "view", "rotate.-x", ["shift+x"], { name: "Turn 90° about X, the other way" }),
-  entry("move", "view", "rotate.-y", ["shift+y"], { name: "Turn 90° about Y, the other way" }),
-  entry("move", "view", "rotate.-z", ["shift+z"], { name: "Turn 90° about Z, the other way" }),
+  entry("move", "view", "move.-x", ["arrowleft", "shift+arrowleft"], { name: msg("Move 1 mm left (X)") }),
+  entry("move", "view", "move.x", ["arrowright", "shift+arrowright"], { name: msg("Move 1 mm right (X)") }),
+  entry("move", "view", "move.y", ["arrowup", "shift+arrowup"], { name: msg("Move 1 mm back (Y)") }),
+  entry("move", "view", "move.-y", ["arrowdown", "shift+arrowdown"], { name: msg("Move 1 mm to the front (Y)") }),
+  entry("move", "view", "move.z", ["pageup", "shift+pageup"], { name: msg("Move 1 mm up (Z)") }),
+  entry("move", "view", "move.-z", ["pagedown", "shift+pagedown"], { name: msg("Move 1 mm down (Z)") }),
+  entry("move", "view", "rotate.x", ["x"], { name: msg("Turn 90° about X") }),
+  entry("move", "view", "rotate.y", ["y"], { name: msg("Turn 90° about Y") }),
+  entry("move", "view", "rotate.z", ["z"], { name: msg("Turn 90° about Z") }),
+  entry("move", "view", "rotate.-x", ["shift+x"], { name: msg("Turn 90° about X, the other way") }),
+  entry("move", "view", "rotate.-y", ["shift+y"], { name: msg("Turn 90° about Y, the other way") }),
+  entry("move", "view", "rotate.-z", ["shift+z"], { name: msg("Turn 90° about Z, the other way") }),
 
-  entry("repair", "repair", "repair.select-triangle", ["f5"], { name: "Select single triangles" }),
-  entry("repair", "repair", "repair.select-surface", ["f6"], { name: "Select a surface" }),
-  entry("repair", "repair", "repair.select-shell", ["f7"], { name: "Select a shell" }),
-  entry("repair", "repair", "repair.select-all", ["mod+a"], { name: "Select all triangles" }),
-  entry("repair", "repair", "repair.select-toggle", ["mod+i"], { name: "Invert the triangle selection" }),
-  entry("repair", "repair", "repair.select-none", ["f8"], { always: ["escape"], name: "Select no triangle" }),
+  entry("repair", "repair", "repair.select-triangle", ["f5"], { name: msg("Select single triangles") }),
+  entry("repair", "repair", "repair.select-surface", ["f6"], { name: msg("Select a surface") }),
+  entry("repair", "repair", "repair.select-shell", ["f7"], { name: msg("Select a shell") }),
+  entry("repair", "repair", "repair.select-all", ["mod+a"], { name: msg("Select all triangles") }),
+  entry("repair", "repair", "repair.select-toggle", ["mod+i"], { name: msg("Invert the triangle selection") }),
+  entry("repair", "repair", "repair.select-none", ["f8"], { always: ["escape"], name: msg("Select no triangle") }),
   entry("repair", "repair", "repair-ctx.expand", ["=", "+"]),
   entry("repair", "repair", "repair-ctx.shrink", ["-"]),
-  entry("repair", "repair", "repair.remove-triangles", ["delete"], { mac: ["delete", "backspace"], name: "Remove the selected triangles" }),
+  entry("repair", "repair", "repair.remove-triangles", ["delete"], { mac: ["delete", "backspace"], name: msg("Remove the selected triangles") }),
   entry("repair", "repair", "repair-ctx.hide-triangles", ["i"]),
   entry("repair", "repair", "repair-ctx.show-triangles", ["v"]),
-  entry("repair", "repair", "repair.zoom-selected", ["f"], { name: "Zoom to the selected triangles" }),
+  entry("repair", "repair", "repair.zoom-selected", ["f"], { name: msg("Zoom to the selected triangles") }),
 ];
 
 const byId = new Map(SHORTCUTS.map((s) => [s.id, s]));
@@ -279,15 +280,15 @@ const isKey = (key: string, isMac: boolean) => {
 export function refusal(key: string, isMac: boolean = IS_MAC): string | null {
   const [, modifier, shift, last] = split(key);
   const name = keyText(key, isMac);
-  if (last === "escape") return "Esc always cancels, so it cannot be given to a command.";
-  if (last === "tab" && modifier) return `${name} belongs to ${isMac ? "macOS" : "the system"}.`;
-  if (last === "tab") return "Tab moves from field to field.";
-  if (last === "enter") return "Enter presses the button in focus.";
+  if (last === "escape") return t("Esc always cancels, so it cannot be given to a command.");
+  if (last === "tab" && modifier) return isMac ? t("{name} belongs to macOS.", { name }) : t("{name} belongs to the system.", { name });
+  if (last === "tab") return t("Tab moves from field to field.");
+  if (last === "enter") return t("Enter presses the button in focus.");
   if (isMac && modifier === "mod+") {
     const kept = shift ? ["q", "3", "4", "5", " ", "`", "w"] : ["q", "h", "m", "w", " ", "`"];
-    if (kept.includes(last)) return `${name} belongs to macOS.`;
+    if (kept.includes(last)) return t("{name} belongs to macOS.", { name });
   }
-  if (isMac && modifier === "ctrl+" && (last === " " || last.startsWith("arrow"))) return `${name} belongs to macOS.`;
+  if (isMac && modifier === "ctrl+" && (last === " " || last.startsWith("arrow"))) return t("{name} belongs to macOS.", { name });
   return null;
 }
 
@@ -298,15 +299,15 @@ export function refusal(key: string, isMac: boolean = IS_MAC): string | null {
 export function readKey(e: KeyPress, isMac: boolean = IS_MAC): { key: string } | { refused: string } | null {
   if (["Control", "Shift", "Alt", "AltGraph", "Meta", "OS"].includes(e.key)) return null;
   if (e.altKey) {
-    if (e.ctrlKey) return { refused: "Ctrl+Alt is AltGr on many keyboards, and types characters." };
-    if (!isMac && (e.key === "F4" || e.key === "Tab" || e.key === " ")) return { refused: `Alt+${e.key === " " ? "Space" : e.key} belongs to the system.` };
-    return { refused: isMac ? "Option types special characters, so it cannot be used." : "Alt belongs to the system's menus, so it cannot be used." };
+    if (e.ctrlKey) return { refused: t("Ctrl+Alt is AltGr on many keyboards, and types characters.") };
+    if (!isMac && (e.key === "F4" || e.key === "Tab" || e.key === " ")) return { refused: t("{name} belongs to the system.", { name: `Alt+${e.key === " " ? "Space" : e.key}` }) };
+    return { refused: isMac ? t("Option types special characters, so it cannot be used.") : t("Alt belongs to the system's menus, so it cannot be used.") };
   }
-  if (e.metaKey && !isMac) return { refused: "Keys with the Windows key belong to the system." };
+  if (e.metaKey && !isMac) return { refused: t("Keys with the Windows key belong to the system.") };
   const key = pressed(e, isMac)[0];
   const refused = refusal(key, isMac);
   if (refused) return { refused };
-  return isKey(key, isMac) ? { key } : { refused: "This key cannot be used." };
+  return isKey(key, isMac) ? { key } : { refused: t("This key cannot be used.") };
 }
 
 /** The other command that has this key where `id` works, or null. */

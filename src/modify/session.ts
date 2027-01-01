@@ -23,6 +23,7 @@ import { loadSetting, saveSetting, useStore, type MeshData, type Part, type Repl
 import { toast, useUi } from "../ui";
 import { runModify, type ModifyReply } from "./ipc";
 import { DEFAULT_SETTINGS, NEEDS_SELECTION, TAB_LABELS, TOOL_LABELS, type ModifyTab, type TabSettings, type ToolSettings } from "./types";
+import { msg, t } from "../texts";
 
 /** What the panel works on: a part, or the working copy of the part in repair mode. */
 export interface ModifyTarget {
@@ -97,9 +98,9 @@ export const useModify = create<ModifyState>(() => ({ session: null, settings: l
 const m = () => useModify.getState();
 const s = () => useStore.getState();
 
-export const PICK_ONE_PART = "Select the part to change first.";
-export const ONE_PART_ONLY = "The mesh tools work on one part at a time. Select just one part.";
-export const LOCKED_PART = "The part is locked. Unlock it first.";
+export const PICK_ONE_PART = msg("Select the part to change first.");
+export const ONE_PART_ONLY = msg("The mesh tools work on one part at a time. Select just one part.");
+export const LOCKED_PART = msg("The part is locked. Unlock it first.");
 
 /** The part the panel would open on (the selected one), or null after saying why there is none. */
 function onePart(): Part | null {
@@ -312,7 +313,7 @@ async function runTool(label: string, mesh: MeshData, tool: ToolSettings, select
   let cancelled = false;
   useModify.setState({ busy: { job, label, fraction: 0, stage: null, cancelling: false } });
   try {
-    await runMeshOperation(label, `Could not finish ${label}`, async () => {
+    await runMeshOperation(label, t("Could not finish {label}", { label: t(label) }), async () => {
       try {
         const answer = await runModify(mesh, tool, selection, job, (p) => {
           const busy = m().busy;
@@ -328,7 +329,7 @@ async function runTool(label: string, mesh: MeshData, tool: ToolSettings, select
   } finally {
     if (m().busy?.job === job) useModify.setState({ busy: null });
   }
-  if (cancelled) toast(`${label} was cancelled. Nothing changed.`);
+  if (cancelled) toast(t("{label} was cancelled. Nothing changed.", { label: t(label) }));
   return reply;
 }
 
@@ -371,13 +372,13 @@ export async function applyManipulate(): Promise<boolean> {
   if (!open || !preview) return false;
   if (open.target.kind === "repair") {
     if (!applyToolResult(preview.label, open.base, preview.mesh, preview.origin)) {
-      toast("The part changed while the tool ran, so the result was dropped.", "warn");
+      toast(t("The part changed while the tool ran, so the result was dropped."), "warn");
       return false;
     }
   } else {
     const part = s().parts.find((p) => p.id === open.target.partId);
     if (!part || bakedCopyIs(part, open.base) === false) {
-      toast("The part changed while the tool ran, so the result was dropped.", "warn");
+      toast(t("The part changed while the tool ran, so the result was dropped."), "warn");
       return false;
     }
     s().replaceParts([replacement(part, preview.mesh)], preview.label);
@@ -481,7 +482,7 @@ export function previewPart(state: ModifyState = m(), parts: readonly Part[] = s
 export async function invertParts(kind: "invert" | "invert-negative"): Promise<void> {
   const label = TOOL_LABELS[kind];
   if (m().session) {
-    toast("Close Manipulate mesh first.");
+    toast(t("Close Manipulate mesh first."));
     return;
   }
   if (refusedNow(label)) return;
@@ -497,7 +498,7 @@ export async function invertParts(kind: "invert" | "invert-negative"): Promise<v
   const chosen = new Set(s().selection);
   const parts = s().parts.filter((p) => chosen.has(p.id) && !p.locked);
   if (parts.length === 0) {
-    toast(s().parts.some((p) => chosen.has(p.id)) ? "Locked parts cannot be changed. Unlock them first." : "Select the parts to invert first.");
+    toast(s().parts.some((p) => chosen.has(p.id)) ? t("Locked parts cannot be changed. Unlock them first.") : t("Select the parts to invert first."));
     return;
   }
   const before = s().parts;
@@ -510,13 +511,13 @@ export async function invertParts(kind: "invert" | "invert-negative"): Promise<v
     if (reply.changed) replacements.push(replacement(part, reply.mesh));
   }
   if (s().parts !== before) {
-    toast("The parts changed while the tool ran, so nothing was changed.", "warn");
+    toast(t("The parts changed while the tool ran, so nothing was changed."), "warn");
     return;
   }
   if (replacements.length === 0) {
-    toast(last || "Nothing to invert.");
+    toast(last || t("Nothing to invert."));
     return;
   }
   s().replaceParts(replacements, label);
-  toast(replacements.length === 1 ? last : `${label}: ${replacements.length} parts changed.`);
+  toast(replacements.length === 1 ? last : t("{label}: {n} parts changed.", { label: t(label), n: replacements.length }));
 }

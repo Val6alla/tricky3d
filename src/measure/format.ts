@@ -1,6 +1,7 @@
 // A measurement's words and numbers, as the view's labels and the panel's list show them. Pure.
 import { formatFixed2, formatFixed3 } from "../info";
 import type { Measurement, MeasureResult } from "./types";
+import { t } from "../texts";
 
 const AXES = ["X", "Y", "Z"] as const;
 
@@ -28,9 +29,9 @@ export function detailLines(r: MeasureResult): string[] {
   if ((r.kind === "distance" || r.kind === "thickness") && r.components) {
     out.push(AXES.map((a, k) => `Δ${a} ${formatFixed3(r.components![k])} mm`).join(", "));
   }
-  if (r.kind === "radius") out.push(`Diameter ${formatFixed3(2 * r.value)} mm`);
-  if (r.normal) out.push(`Normal ${r.normal.map((v) => formatFixed3(v)).join(", ")}`);
-  if (r.apex) out.push(`Apex ${r.apex.map((v) => formatFixed3(v)).join(", ")} mm`);
+  if (r.kind === "radius") out.push(t("Diameter {size} mm", { size: formatFixed3(2 * r.value) }));
+  if (r.normal) out.push(t("Normal {direction}", { direction: r.normal.map((v) => formatFixed3(v)).join(", ") }));
+  if (r.apex) out.push(t("Apex {position} mm", { position: r.apex.map((v) => formatFixed3(v)).join(", ") }));
   if (r.note) out.push(r.note);
   return out;
 }

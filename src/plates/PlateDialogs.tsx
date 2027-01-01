@@ -9,8 +9,9 @@ import { useUi } from "../ui";
 import { addPlate, moveToPlate, removePlate, renamePlate, showPlate } from "./session";
 import { addZone } from "./zones";
 import "./plates.css";
+import { t } from "../texts";
 
-const count = (n: number) => (n === 1 ? "1 part" : `${n} parts`);
+const count = (n: number) => (n === 1 ? t("1 part") : t("{n} parts", { n }));
 
 export function PlatesDialog({ onClose }: { onClose(): void }) {
   const state = useStore();
@@ -19,28 +20,28 @@ export function PlatesDialog({ onClose }: { onClose(): void }) {
   const [target, setTarget] = useState("");
   const to = others.find((p) => p.id === target) ?? others[0];
   return (
-    <Dialog title="Platforms" onClose={onClose} className="dlg-plates">
-      <p className="dlg-help">All platforms have the same size. The view, the tools and Export work on the one that is shown; Save keeps them all.</p>
+    <Dialog title={t("Platforms")} onClose={onClose} className="dlg-plates">
+      <p className="dlg-help">{t("All platforms have the same size. The view, the tools and Export work on the one that is shown; Save keeps them all.")}</p>
       <ul className="pl-list">
         {plates.map((p) => (
           <li key={p.id}>
-            <input type="radio" name="plate" checked={p.id === state.plate} aria-label={`Show ${p.name}`} onChange={() => void showPlate(p.id)} />
-            <input className="dlg-input" type="text" spellCheck={false} aria-label="Platform name" key={p.name} defaultValue={p.name} onBlur={(e) => renamePlate(p.id, e.target.value)} />
+            <input type="radio" name="plate" checked={p.id === state.plate} aria-label={t("Show {name}", { name: p.name })} onChange={() => void showPlate(p.id)} />
+            <input className="dlg-input" type="text" spellCheck={false} aria-label={t("Platform name")} key={p.name} defaultValue={p.name} onBlur={(e) => renamePlate(p.id, e.target.value)} />
             <span className="pl-count">{count(realParts(p.parts).length)}</span>
-            <button type="button" className="dlg-btn" disabled={plates.length < 2} aria-label={`Remove ${p.name}`} title="Remove the platform and its parts" onClick={() => void removePlate(p.id)}>
+            <button type="button" className="dlg-btn" disabled={plates.length < 2} aria-label={t("Remove {name}", { name: p.name })} title={t("Remove the platform and its parts")} onClick={() => void removePlate(p.id)}>
               <Trash size={14} />
             </button>
           </li>
         ))}
       </ul>
       <button type="button" className="dlg-btn pl-add" onClick={() => void addPlate()}>
-        <Plus size={14} /> Add platform
+        <Plus size={14} />{" "}{t("Add platform")}
       </button>
       {to && (
         <div className="pl-move">
-          <SelectRow label="Move the selected parts to" value={to.id} options={others.map((p) => [p.id, p.name] as const)} onChange={setTarget} />
+          <SelectRow label={t("Move the selected parts to")} value={to.id} options={others.map((p) => [p.id, p.name] as const)} onChange={setTarget} />
           <button type="button" className="dlg-btn" disabled={state.selection.length === 0} onClick={() => void moveToPlate(to.id)}>
-            Move {count(state.selection.length)}
+            {t("Move {parts}", { parts: count(state.selection.length) })}
           </button>
         </div>
       )}
@@ -58,24 +59,24 @@ export function ZoneDialog({ onClose }: { onClose(): void }) {
   const put = (list: string[], set: (v: string[]) => void, i: number) => (v: string) => set(list.map((old, k) => (k === i ? v : old)));
   return (
     <Dialog
-      title="Add no-build zone"
+      title={t("Add no-build zone")}
       onClose={onClose}
-      okLabel="Add"
+      okLabel={t("Add")}
       okDisabled={!ok}
       onOk={() => {
         addZone(corner as [number, number], sides as Vec3);
         onClose();
       }}
     >
-      <p className="dlg-help">Packing keeps clear of this box. Move or scale it like a part; Export leaves it out.</p>
-      <NumberRow label="From the left side" value={at[0]} bad={corner[0] === null} onChange={put(at, setAt, 0)} />
-      <NumberRow label="From the front side" value={at[1]} bad={corner[1] === null} onChange={put(at, setAt, 1)} />
-      <NumberRow label="Width (X)" value={size[0]} bad={sides[0] === null} onChange={put(size, setSize, 0)} />
-      <NumberRow label="Depth (Y)" value={size[1]} bad={sides[1] === null} onChange={put(size, setSize, 1)} />
-      <NumberRow label="Height (Z)" value={size[2]} bad={sides[2] === null} onChange={put(size, setSize, 2)} />
+      <p className="dlg-help">{t("Packing keeps clear of this box. Move or scale it like a part; Export leaves it out.")}</p>
+      <NumberRow label={t("From the left side")} value={at[0]} bad={corner[0] === null} onChange={put(at, setAt, 0)} />
+      <NumberRow label={t("From the front side")} value={at[1]} bad={corner[1] === null} onChange={put(at, setAt, 1)} />
+      <NumberRow label={t("Width (X)")} value={size[0]} bad={sides[0] === null} onChange={put(size, setSize, 0)} />
+      <NumberRow label={t("Depth (Y)")} value={size[1]} bad={sides[1] === null} onChange={put(size, setSize, 1)} />
+      <NumberRow label={t("Height (Z)")} value={size[2]} bad={sides[2] === null} onChange={put(size, setSize, 2)} />
       {!ok && (
         <p className="dlg-error" role="alert">
-          Enter sides of 0.1 mm or more.
+          {t("Enter sides of 0.1 mm or more.")}
         </p>
       )}
     </Dialog>
@@ -89,14 +90,14 @@ export function PlateBar() {
   if (plates.length < 2) return null;
   return (
     <div className="pl-bar">
-      <select className="dlg-input dlg-select" aria-label="Shown platform" value={plate} onChange={(e) => void showPlate(e.target.value)}>
+      <select className="dlg-input dlg-select" aria-label={t("Shown platform")} value={plate} onChange={(e) => void showPlate(e.target.value)}>
         {plates.map((p) => (
           <option key={p.id} value={p.id}>
             {p.name}
           </option>
         ))}
       </select>
-      <button type="button" className="dlg-btn" aria-label="Platforms…" title="Platforms…" onClick={() => useUi.getState().openDialog({ kind: "plates" })}>
+      <button type="button" className="dlg-btn" aria-label={t("Platforms…")} title={t("Platforms…")} onClick={() => useUi.getState().openDialog({ kind: "plates" })}>
         <SquareStack size={14} />
       </button>
     </div>

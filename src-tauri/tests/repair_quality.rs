@@ -311,7 +311,7 @@ fn repair(mesh: &Mesh, script: &str) -> (ScriptOutcome, Duration) {
 fn warnings(out: &ScriptOutcome) -> Vec<String> {
     out.reports
         .iter()
-        .flat_map(|r| r.warnings.iter().cloned())
+        .flat_map(|r| r.warnings.iter().map(ToString::to_string))
         .collect()
 }
 

@@ -17,7 +17,7 @@ import { errorMessage } from "../../io/files";
 import type { MenuEntry } from "../../menus/entries";
 import { Menu } from "../../menus/Menu";
 import { toast, useUi } from "../../ui";
-import { actionCountText, formatDuration, stepParamsText } from "../format";
+import { actionCountText, formatDuration, stepParamsText, scriptName } from "../format";
 import {
   actionSpec,
   addStep,
@@ -41,6 +41,7 @@ import { runScript } from "../session";
 import { useRepair } from "../store";
 import type { ActionId, ActionReport, ActionSpec, Catalog, ParamSpec, ParamValue, RepairScript, ScriptStep } from "../types";
 import { NumberField, cx } from "./controls";
+import { t } from "../../texts";
 
 // ---------------------------------------------------------------------------------------------
 // Unsaved edits (pure helpers, then the module store)
@@ -99,28 +100,28 @@ export function moveTarget(from: number, insertion: number): number {
 
 /** The dropdown's text for a script: its name, marked when it has unsaved edits. */
 export function optionLabel(script: RepairScript, edited: boolean): string {
-  return edited ? `${script.name} (edited)` : script.name;
+  return edited ? t("{script} (edited)", { script: scriptName(script) }) : scriptName(script);
 }
 
 /** Built-in scripts are never saved over: their Save button makes an own copy. */
 export function saveLabel(script: RepairScript): string {
-  return script.builtIn ? "Save as copy" : "Save";
+  return script.builtIn ? t("Save as copy") : t("Save");
 }
 
 /** The line under the script picker. */
 export function scriptInfo(script: RepairScript, edited: boolean): string {
   const count = actionCountText(script.actions.length);
-  if (script.builtIn) return edited ? `Built-in, ${count}. Save your changes as a copy to keep them.` : `Built-in, ${count}.`;
-  return edited ? `${count}, changes not saved.` : `${count}.`;
+  if (script.builtIn) return edited ? t("Built-in, {count}. Save your changes as a copy to keep them.", { count }) : t("Built-in, {count}.", { count });
+  return edited ? t("{count}, changes not saved.", { count }) : `${count}.`;
 }
 
 /** Why Execute cannot run the script now, or null when it can. */
 export function executeBlocked(script: RepairScript, catalog: Catalog, busy: boolean): string | null {
-  if (busy) return "Wait for the current repair to finish.";
+  if (busy) return t("Wait for the current repair to finish.");
   const problems = scriptProblems(script, catalog);
   if (problems.length > 0) return problems[0];
-  if (script.actions.length === 0) return "Add an action first.";
-  if (enabledSteps(script).length === 0) return "Switch on at least one action.";
+  if (script.actions.length === 0) return t("Add an action first.");
+  if (enabledSteps(script).length === 0) return t("Switch on at least one action.");
   return null;
 }
 
@@ -154,14 +155,14 @@ const editOf = (id: string): ScriptEdit | undefined => useEdits.getState().edits
 
 /** The ✕ button's question. True for Delete (the button's label, or a platform's plain Ok). */
 async function askDelete(name: string): Promise<boolean> {
-  const question = `Delete the repair script "${name}"? This cannot be undone.`;
+  const question = t("Delete the repair script \"{name}\"? This cannot be undone.", { name });
   // Plain browser (development): no native dialog.
   if (!isTauri()) return window.confirm(question);
   try {
-    const answer = await message(question, { title: "Delete script", kind: "warning", buttons: { ok: "Delete", cancel: "Cancel" } });
-    return answer === "Delete" || answer === "Ok";
+    const answer = await message(question, { title: t("Delete script"), kind: "warning", buttons: { ok: t("Delete"), cancel: t("Cancel") } });
+    return answer === t("Delete") || answer === "Ok";
   } catch (err) {
-    toast(errorMessage(err, "Could not ask about deleting the script"), "error");
+    toast(errorMessage(err, t("Could not ask about deleting the script")), "error");
     return false;
   }
 }
@@ -183,7 +184,7 @@ export function ScriptsTab({ missing }: { missing: string | null }) {
   if (!catalog || !saved) {
     return (
       <div className="rp-body">
-        <p className="rpanel-muted">{missing ?? "There are no repair scripts."}</p>
+        <p className="rpanel-muted">{missing ?? t("There are no repair scripts.")}</p>
       </div>
     );
   }
@@ -222,11 +223,11 @@ export function ScriptsTab({ missing }: { missing: string | null }) {
 
   return (
     <div className="rp-body">
-      <section className="rp-group" aria-label="Script">
+      <section className="rp-group" aria-label={t("Script")}>
         <div className="rp-row rp-picker">
           <select
             className="clip-select"
-            aria-label="Repair script"
+            aria-label={t("Repair script")}
             value={saved.id}
             onChange={(e) => useRepair.getState().setEditingScriptId(e.target.value)}
           >
@@ -236,14 +237,14 @@ export function ScriptsTab({ missing }: { missing: string | null }) {
               </option>
             ))}
           </select>
-          <button type="button" className="clip-icon-btn" aria-label="New script" title="New script" onClick={() => openSettings(null)}>
+          <button type="button" className="clip-icon-btn" aria-label={t("New script")} title={t("New script")} onClick={() => openSettings(null)}>
             <Plus size={14} aria-hidden="true" />
           </button>
           <button
             type="button"
             className="clip-icon-btn"
-            aria-label="Script settings"
-            title={saved.builtIn ? "Built-in scripts cannot be renamed. Save a copy to make your own." : "Script settings: rename the script"}
+            aria-label={t("Script settings")}
+            title={saved.builtIn ? t("Built-in scripts cannot be renamed. Save a copy to make your own.") : t("Script settings: rename the script")}
             disabled={saved.builtIn}
             onClick={() => openSettings(saved.id)}
           >
@@ -252,8 +253,8 @@ export function ScriptsTab({ missing }: { missing: string | null }) {
           <button
             type="button"
             className="clip-icon-btn"
-            aria-label="Delete script"
-            title={saved.builtIn ? "Built-in scripts cannot be deleted." : "Delete this script"}
+            aria-label={t("Delete script")}
+            title={saved.builtIn ? t("Built-in scripts cannot be deleted.") : t("Delete this script")}
             disabled={saved.builtIn}
             onClick={() => void remove()}
           >
@@ -261,26 +262,26 @@ export function ScriptsTab({ missing }: { missing: string | null }) {
           </button>
         </div>
         <div className="rp-row">
-          <button type="button" className="clip-btn" title="Add a script from a .json file or a .repair file" onClick={() => void importScript()}>
+          <button type="button" className="clip-btn" title={t("Add a script from a .json file or a .repair file")} onClick={() => void importScript()}>
             <Import size={13} aria-hidden="true" />
-            Import script…
+            {t("Import script…")}
           </button>
-          <button type="button" className="clip-btn" title="Save this script, as shown, to a .json file" onClick={() => void exportScript(shown)}>
+          <button type="button" className="clip-btn" title={t("Save this script, as shown, to a .json file")} onClick={() => void exportScript(shown)}>
             <FileOutput size={13} aria-hidden="true" />
-            Export…
+            {t("Export…")}
           </button>
         </div>
         <p className="rpanel-muted">{scriptInfo(shown, edited)}</p>
       </section>
 
-      <section className="rp-group" aria-label="Actions of the script">
+      <section className="rp-group" aria-label={t("Actions of the script")}>
         <StepList key={saved.id} script={shown} keys={keys} catalog={catalog} onChange={change} />
         <AddAction catalog={catalog} onAdd={(id) => change(addStep(shown, id, catalog))} />
         <div className="rp-row">
           <button
             type="button"
             className="clip-btn"
-            title={saved.builtIn ? "Save the script as shown as a new script of your own" : edited ? "Save the changes" : "No changes to save"}
+            title={saved.builtIn ? t("Save the script as shown as a new script of your own") : edited ? t("Save the changes") : t("No changes to save")}
             disabled={!saved.builtIn && !edited}
             onClick={() => void save()}
           >
@@ -288,20 +289,20 @@ export function ScriptsTab({ missing }: { missing: string | null }) {
             {saveLabel(saved)}
           </button>
           {edited && (
-            <button type="button" className="clip-btn" title="Drop the changes and show the saved script" onClick={() => setEdit(saved.id, null)}>
+            <button type="button" className="clip-btn" title={t("Drop the changes and show the saved script")} onClick={() => setEdit(saved.id, null)}>
               <Undo2 size={13} aria-hidden="true" />
-              Revert
+              {t("Revert")}
             </button>
           )}
           <button
             type="button"
             className="clip-btn clip-btn-primary rp-push"
-            title={blocked ?? "Run the script, as shown, on the working copy"}
+            title={blocked ?? t("Run the script, as shown, on the working copy")}
             disabled={blocked !== null}
             onClick={() => void runScript(shown)}
           >
             <Play size={13} aria-hidden="true" />
-            Execute
+            {t("Execute")}
           </button>
         </div>
         {problems.length > 0 && (
@@ -309,7 +310,7 @@ export function ScriptsTab({ missing }: { missing: string | null }) {
             {problems.slice(0, 3).map((p) => (
               <li key={p}>{p}</li>
             ))}
-            {problems.length > 3 && <li>{`And ${problems.length - 3} more.`}</li>}
+            {problems.length > 3 && <li>{t("And {n} more.", { n: problems.length - 3 })}</li>}
           </ul>
         )}
       </section>
@@ -481,17 +482,17 @@ export function StepList({ script, keys, catalog, onChange }: StepListProps) {
   if (n === 0) {
     return (
       <p ref={emptyRef} className="rpanel-muted rp-empty" tabIndex={-1} onKeyDown={onEmptyStepsKeyDown}>
-        No actions yet. Pick one below and click Add.
+        {t("No actions yet. Pick one below and click Add.")}
       </p>
     );
   }
 
   return (
-    <ul ref={listRef} className={cx("rp-steps", dropAt && "is-dragging")} role="tree" aria-label="Repair actions">
+    <ul ref={listRef} className={cx("rp-steps", dropAt && "is-dragging")} role="tree" aria-label={t("Repair actions")}>
       {script.actions.map((step, i) => {
         const key = keys[i];
         const spec = actionSpec(catalog, step.type);
-        const label = spec?.label ?? String(step.type);
+        const label = t(spec?.label ?? String(step.type));
         const hasParams = (spec?.params.length ?? 0) > 0;
         const isOpen = hasParams && open.has(key);
         const summary = spec && hasParams && !isOpen ? stepParamsText(step, spec) : "";
@@ -506,7 +507,7 @@ export function StepList({ script, keys, catalog, onChange }: StepListProps) {
             aria-level={1}
             aria-selected={key === tabKey}
             aria-expanded={hasParams ? isOpen : undefined}
-            aria-label={`${i + 1}. ${label}${step.enabled ? "" : ", switched off"}`}
+            aria-label={step.enabled ? `${i + 1}. ${label}` : t("{number}. {label}, switched off", { number: i + 1, label })}
             tabIndex={key === tabKey ? 0 : -1}
             className={cx(
               "rp-step",
@@ -523,7 +524,7 @@ export function StepList({ script, keys, catalog, onChange }: StepListProps) {
           >
             <div
               className="rp-step-row"
-              title="Drag to move; Alt+Up and Alt+Down move the focused action"
+              title={t("Drag to move; Alt+Up and Alt+Down move the focused action")}
               onMouseDown={(e) => {
                 // A click anywhere on the row, its switch and buttons included, makes it the focused row.
                 e.preventDefault();
@@ -541,7 +542,7 @@ export function StepList({ script, keys, catalog, onChange }: StepListProps) {
                   type="button"
                   className="rp-expand"
                   tabIndex={-1}
-                  aria-label={isOpen ? `Hide the parameters of ${label}` : `Show the parameters of ${label}`}
+                  aria-label={isOpen ? t("Hide the parameters of {label}", { label }) : t("Show the parameters of {label}", { label })}
                   onClick={() => toggleOpen(key)}
                 >
                   <ChevronRight size={13} className={cx("rpanel-chevron", isOpen && "is-open")} aria-hidden="true" />
@@ -554,8 +555,8 @@ export function StepList({ script, keys, catalog, onChange }: StepListProps) {
                 className="rp-step-check"
                 tabIndex={-1}
                 checked={step.enabled}
-                aria-label={`Run ${label}`}
-                title={step.enabled ? "Switched on: click to skip this action" : "Switched off: click to run this action"}
+                aria-label={t("Run {label}", { label })}
+                title={step.enabled ? t("Switched on: click to skip this action") : t("Switched off: click to run this action")}
                 onChange={() => onChange(toggleStep(script, i))}
               />
               <span className="rp-step-num" aria-hidden="true">
@@ -563,15 +564,15 @@ export function StepList({ script, keys, catalog, onChange }: StepListProps) {
               </span>
               <span className="rp-step-text">
                 <span className="rp-step-label">{label}</span>
-                {spec && !spec.implemented && <span className="soon-pill">Soon</span>}
+                {spec && !spec.implemented && <span className="soon-pill">{t("Soon")}</span>}
                 {summary && <span className="rp-step-summary">{summary}</span>}
               </span>
               <button
                 type="button"
                 className="rp-step-remove"
                 tabIndex={-1}
-                aria-label={`Remove ${label}`}
-                title={`Remove this action (${IS_MAC ? "Backspace" : "Del"})`}
+                aria-label={t("Remove {label}", { label })}
+                title={t("Remove this action ({key})", { key: IS_MAC ? "Backspace" : "Del" })}
                 onClick={() => remove(i)}
               >
                 <X size={12} aria-hidden="true" />
@@ -596,7 +597,7 @@ interface StepParamsProps {
 /** A step's parameters, edited in place: each with its label, the spec's decimals and its unit. */
 function StepParams({ step, spec, onParam }: StepParamsProps) {
   return (
-    <div className="rp-params" role="group" aria-label={`Parameters of ${spec.label}`}>
+    <div className="rp-params" role="group" aria-label={t("Parameters of {label}", { label: t(spec.label) })}>
       {spec.params.map((p) => (
         <ParamEditor key={p.id} spec={p} value={step.params[p.id] ?? p.default} onChange={(v) => onParam(p.id, v)} />
       ))}
@@ -612,7 +613,7 @@ function ParamEditor({ spec, value, onChange }: { spec: ParamSpec; value: ParamV
       return (
         <div className="rp-param">
           <label className="rp-param-label" htmlFor={id}>
-            {spec.label}
+            {t(spec.label)}
           </label>
           <NumberField id={id} value={number} format={(v) => paramText(spec, v)} unit={spec.unit} onCommit={onChange} />
         </div>
@@ -622,19 +623,19 @@ function ParamEditor({ spec, value, onChange }: { spec: ParamSpec; value: ParamV
       return (
         <label className="clip-check rp-param-check">
           <input type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} />
-          {spec.label}
+          {t(spec.label)}
         </label>
       );
     case "choice":
       return (
         <div className="rp-param rp-param-choice">
           <label className="rp-param-label" htmlFor={id}>
-            {spec.label}
+            {t(spec.label)}
           </label>
           <select id={id} className="clip-select" value={String(value)} onChange={(e) => onChange(e.target.value)}>
             {(spec.choices ?? []).map((c) => (
               <option key={c.id} value={c.id}>
-                {c.label}
+                {t(c.label)}
               </option>
             ))}
           </select>
@@ -679,7 +680,7 @@ function addEntry(spec: ActionSpec, chosen: ActionId | undefined, choose: (id: A
   return {
     id: `repair-add.${spec.id}`,
     tab: "repair",
-    group: "Actions",
+    group: t("Actions"),
     label: spec.label,
     icon: ACTION_ICONS[spec.id] ?? Wrench,
     status: spec.implemented ? "ready" : "soon",
@@ -702,26 +703,26 @@ function AddAction({ catalog, onAdd }: { catalog: Catalog; onAdd(id: ActionId): 
       <button
         type="button"
         className="clip-select rp-add-pick"
-        aria-label="Action to add"
+        aria-label={t("Action to add")}
         aria-haspopup="menu"
         aria-expanded={menuAt !== null}
-        title={chosen?.hint}
+        title={chosen && t(chosen.hint)}
         onClick={(e) => setMenuAt(menuAt ? null : e.currentTarget)}
       >
-        <span className="rp-add-label">{chosen?.label ?? "No action to add"}</span>
+        <span className="rp-add-label">{chosen ? t(chosen.label) : t("No action to add")}</span>
         <ChevronDown size={12} aria-hidden="true" />
       </button>
       <button
         type="button"
         className="clip-btn"
-        title={chosen ? `Add ${chosen.label} at the end of the script` : undefined}
+        title={chosen ? t("Add {label} at the end of the script", { label: t(chosen.label) }) : undefined}
         disabled={!chosen}
         onClick={() => chosen && onAdd(chosen.id)}
       >
         <Plus size={13} aria-hidden="true" />
-        Add
+        {t("Add")}
       </button>
-      {menuAt && <Menu entries={entries} anchor={{ el: menuAt }} label="Action to add" onClose={() => setMenuAt(null)} />}
+      {menuAt && <Menu entries={entries} anchor={{ el: menuAt }} label={t("Action to add")} onClose={() => setMenuAt(null)} />}
     </div>
   );
 }
@@ -733,11 +734,11 @@ function AddAction({ catalog, onAdd }: { catalog: Catalog; onAdd(id: ActionId): 
 export function LastRun({ reports }: { reports: ActionReport[] }) {
   const [open, setOpen] = useState(true);
   return (
-    <section className="rp-group rp-lastrun" aria-label="Last run">
+    <section className="rp-group rp-lastrun" aria-label={t("Last run")}>
       <h3 className="rp-title">
         <button type="button" className="rp-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
           <ChevronRight size={13} className={cx("rpanel-chevron", open && "is-open")} aria-hidden="true" />
-          Last run
+          {t("Last run")}
           <span className="rp-fold-time">{runTime(reports)}</span>
         </button>
       </h3>
@@ -746,7 +747,7 @@ export function LastRun({ reports }: { reports: ActionReport[] }) {
           {reports.map((r, i) => (
             <li key={i} className={cx("rp-report", !r.changed && "is-unchanged")}>
               <div className="rp-report-head">
-                <span className="rp-report-label">{r.label}</span>
+                <span className="rp-report-label">{t(r.label)}</span>
                 <span className="rp-report-time">{formatDuration(r.millis)}</span>
               </div>
               {r.message && <div className="rp-report-msg">{r.message}</div>}

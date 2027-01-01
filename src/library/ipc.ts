@@ -1,10 +1,11 @@
 // Typed wrappers for the Part library's Rust commands (src-tauri/src/commands.rs library_catalog, library_build,
 // library_pick_image). Rust builds every mesh; the window sends the values typed into the form, the selected parts
 // for the items made from them, and a picked picture as grey levels, which the WebView decodes.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../rust";
 import { listen } from "@tauri-apps/api/event";
 import { decodeBundle, encodeBundle, type OutMesh } from "../io/bundle";
 import { partMeshes, type AnalyzedMesh, type MeshStats, type PartMesh } from "../io/ipc";
+import { t } from "../texts";
 
 export type LibraryCategory = "primitive" | "design" | "mathematical" | "quality";
 
@@ -107,7 +108,7 @@ export async function buildItem(
   try {
     const buffer = await invoke<ArrayBuffer>("library_build", encodeBundle({ id, params, job, preview: options.preview ?? false }, meshes));
     const [m] = decodeBundle<Record<string, unknown>, { stats?: MeshStats; world?: boolean }>(buffer).meshes;
-    if (!m?.info.stats || !m.edges) throw new Error("The part's measurements are missing");
+    if (!m?.info.stats || !m.edges) throw new Error(t("The part's measurements are missing"));
     return { mesh: { positions: m.positions, indices: m.indices }, stats: m.info.stats, edges: m.edges, world: m.info.world === true };
   } finally {
     unlisten?.();
@@ -136,14 +137,14 @@ export async function decodePicture(name: string, bytes: Uint8Array): Promise<Pi
   try {
     bitmap = await createImageBitmap(new Blob([bytes as Uint8Array<ArrayBuffer>]));
   } catch {
-    throw `Could not read "${name}": it is not a picture tricky3D can open (PNG, JPEG, BMP, GIF or WebP).`;
+    throw t("Could not read \"{name}\": it is not a picture tricky3D can open (PNG, JPEG, BMP, GIF or WebP).", { name });
   }
   const scale = Math.min(1, PICTURE_MAX_SIDE / Math.max(bitmap.width, bitmap.height));
   const width = Math.max(1, Math.round(bitmap.width * scale));
   const height = Math.max(1, Math.round(bitmap.height * scale));
   const canvas = new OffscreenCanvas(width, height);
   const context = canvas.getContext("2d");
-  if (!context) throw `Could not read "${name}": the picture could not be drawn.`;
+  if (!context) throw t("Could not read \"{name}\": the picture could not be drawn.", { name });
   context.fillStyle = "#ffffff";
   context.fillRect(0, 0, width, height);
   context.drawImage(bitmap, 0, 0, width, height);

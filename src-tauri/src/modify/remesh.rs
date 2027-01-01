@@ -17,6 +17,8 @@
 //!   triangles by flipping or collapsing. With Selected triangles only, points outside the
 //!   selection and its border keep their place and their triangles.
 
+use crate::texts::Text;
+use crate::{msg, text};
 use std::collections::HashSet;
 
 use rayon::prelude::*;
@@ -69,20 +71,25 @@ const ROUNDS: usize = 5;
 pub const SLIM_ANGLE: f64 = 15.0;
 
 impl RemeshSettings {
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<Text> {
         if !(self.edge.is_finite() && self.edge >= MIN_CELL) {
-            return Some(format!("Enter an edge length of at least {MIN_CELL} mm."));
+            return Some(text!(
+                "Enter an edge length of at least {min_cell} mm.",
+                min_cell = MIN_CELL
+            ));
         }
         if self.method == Method::Adaptive
             && !(self.large_edge.is_finite() && self.large_edge >= self.edge)
         {
-            return Some("Enter a large edge length at least as long as the small one.".into());
+            return Some(text!(
+                "Enter a large edge length at least as long as the small one."
+            ));
         }
         if !(self.smoothing.is_finite() && (0.0..=1.0).contains(&self.smoothing)) {
-            return Some("Enter a smoothing from 0 to 1.".into());
+            return Some(text!("Enter a smoothing from 0 to 1."));
         }
         if !(self.edge_angle.is_finite() && (0.0..=180.0).contains(&self.edge_angle)) {
-            return Some("Enter an edge angle between 0° and 180°.".into());
+            return Some(text!("Enter an edge angle between 0° and 180°."));
         }
         None
     }
@@ -99,34 +106,35 @@ pub fn remesh(
     match s.method {
         Method::Volumetric | Method::Manifold => {
             if s.selected_only {
-                return Err(RepairError::Failed(
+                return Err(RepairError::Failed(text!(
                     "Volumetric and Manifold remeshing rebuild the whole part. Switch off \
                      Selected triangles only."
-                        .into(),
-                ));
+                )));
             }
             let made = if s.method == Method::Volumetric {
                 if !before.closed {
-                    return Err(RepairError::Failed(
+                    return Err(RepairError::Failed(text!(
                         "Volumetric remeshing needs a closed part, and this one has holes. Close \
                          them first, or use Uniform or Manifold remeshing."
-                            .into(),
-                    ));
+                    )));
                 }
                 volumetric(mesh, s, control)?
             } else {
                 manifold(mesh, s, control)?
             };
             let Some(made) = made else {
-                return Err(RepairError::Failed(
+                return Err(RepairError::Failed(text!(
                     "Nothing was left of the part at this edge length: it is thinner than the \
                      grid. Enter a smaller edge length."
-                        .into(),
-                ));
+                )));
             };
             let count = made.triangle_count();
             Ok(Modified {
-                message: format!("Remeshed {} into {}.", triangles(n), triangles(count)),
+                message: text!(
+                    "Remeshed {before} into {after}.",
+                    before = triangles(n),
+                    after = triangles(count)
+                ),
                 origin: Some(vec![NEW; count]),
                 mesh: made,
                 changed: true,
@@ -136,23 +144,22 @@ pub fn remesh(
         Method::Uniform | Method::Adaptive => {
             let chosen = s.selected_only.then(|| mask(selection, n));
             if chosen.as_ref().is_some_and(|c| !c.contains(&true)) {
-                return Err(RepairError::Failed(
+                return Err(RepairError::Failed(text!(
                     "Select the triangles to remesh first, or switch off Selected triangles only."
-                        .into(),
-                ));
+                )));
             }
             let (made, kept) = isotropic(mesh, chosen.as_deref(), s, before, control)?;
             let count = made.triangle_count();
             let mut warnings = Vec::new();
             if kept > 0 {
-                warnings.push(format!(
-                    "{} {} close to another part of the surface (thin walls, narrow gaps) kept                      their triangles, so the result cannot cross itself there.",
-                    crate::mesh::fmt_count(kept as u64),
-                    if kept == 1 { "point" } else { "points" }
-                ));
+                warnings.push(text!("{n} point close to another part of the surface (thin walls, narrow gaps) kept their triangles, so the result cannot cross itself there." | "{n} points close to another part of the surface (thin walls, narrow gaps) kept their triangles, so the result cannot cross itself there.", n = crate::mesh::fmt_count(kept as u64)));
             }
             Ok(Modified {
-                message: format!("Remeshed {} into {}.", triangles(n), triangles(count)),
+                message: text!(
+                    "Remeshed {before} into {after}.",
+                    before = triangles(n),
+                    after = triangles(count)
+                ),
                 origin: Some(vec![NEW; count]),
                 mesh: made,
                 changed: true,
@@ -177,8 +184,9 @@ fn grid_points(bounds: &bvh::Aabb, cell: f64) -> f64 {
 }
 
 fn too_fine(cell: f64) -> RepairError {
-    RepairError::Failed(format!(
-        "An edge length of {cell} mm is too fine for a part this size. Enter a larger value."
+    RepairError::Failed(text!(
+        "An edge length of {cell} mm is too fine for a part this size. Enter a larger value.",
+        cell = cell
     ))
 }
 
@@ -197,7 +205,7 @@ fn volumetric(
     if grid_points(&bounds, cell) > MAX_POINTS {
         return Err(too_fine(s.edge));
     }
-    control.stage("Building the surface");
+    control.stage(msg!("Building the surface"));
     if !s.fast {
         return levelset::remesh(mesh, None, cell, control);
     }
@@ -232,7 +240,7 @@ fn manifold(mesh: &Mesh, s: &RemeshSettings, control: &mut Control) -> RepairRes
     if grid_points(&bounds, cell) > MAX_POINTS {
         return Err(too_fine(s.edge));
     }
-    control.stage("Finding the inside");
+    control.stage(msg!("Finding the inside"));
     let surface = Surface::new(mesh);
     let grid = Grid::new(&bounds, cell);
     let inside = grid.classify(
@@ -243,7 +251,7 @@ fn manifold(mesh: &Mesh, s: &RemeshSettings, control: &mut Control) -> RepairRes
     );
     control.check()?;
     control.progress(0.2);
-    control.stage("Measuring distances");
+    control.stage(msg!("Measuring distances"));
     let solid = crate::ops::shell::field::solid(
         &grid,
         &inside,
@@ -251,7 +259,7 @@ fn manifold(mesh: &Mesh, s: &RemeshSettings, control: &mut Control) -> RepairRes
         Offset::Outer(d),
         &mut control.sub(0.2, 0.7),
     )?;
-    control.stage("Building the surface");
+    control.stage(msg!("Building the surface"));
     let place = |key: u64| {
         let [a, b] = grid.ends(key);
         let (inner, outer) = if grid.at(&solid, a) { (a, b) } else { (b, a) };
@@ -344,7 +352,7 @@ fn isotropic(
         if before.crossings > 0 {
             return Ok((out, kept));
         }
-        part.stage("Checking the result");
+        part.stage(msg!("Checking the result"));
         let pairs = crate::repair::tritri::intersecting_pairs(&out, &mut part.sub(0.9, 1.0))?;
         if pairs.is_empty() {
             return Ok((out, kept));
@@ -427,7 +435,7 @@ fn isotropic_once(
     for round in 0..ROUNDS {
         let span = 1.0 / (ROUNDS + 1) as f64;
         let mut part = control.sub(round as f64 * span, (round + 1) as f64 * span);
-        part.stage("Remeshing");
+        part.stage(msg!("Remeshing"));
         iso.split_long();
         part.check()?;
         part.progress(0.25);
@@ -438,7 +446,7 @@ fn isotropic_once(
         iso.relax(part.cancel_flag());
         part.check()?;
     }
-    control.stage("Removing slim triangles");
+    control.stage(msg!("Removing slim triangles"));
     iso.remove_slim(
         SLIM_ANGLE,
         &mut control.sub(ROUNDS as f64 / (ROUNDS + 1) as f64, 1.0),

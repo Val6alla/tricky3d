@@ -12,6 +12,8 @@ use super::holes;
 use super::topology::{Edges, NONE};
 use super::{Control, NEW, Origin, Outcome, RepairResult};
 use crate::mesh::{Mesh, fmt_count};
+use crate::texts::Text;
+use crate::{msg, text};
 
 /// One triangle's side on an edge that no other triangle has, from `a` to `b`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -142,7 +144,7 @@ pub fn add_triangle(
     Ok(appended(
         mesh,
         out,
-        format!("Added {}.", triangles(threes.len())),
+        text!("Added {triangles}.", triangles = triangles(threes.len())),
     ))
 }
 
@@ -174,7 +176,7 @@ pub fn grow_band_by(
     if found.is_empty() {
         return Ok(Outcome::unchanged(
             mesh,
-            "No open hole edge to grow a band from.",
+            msg!("No open hole edge to grow a band from."),
         ));
     }
     control.progress(0.3);
@@ -243,22 +245,18 @@ pub fn grow_band_by(
     }
     out.indices.extend_from_slice(&added);
     control.progress(1.0);
-    let message = format!(
-        "Added a band of {} along {} {}.",
-        triangles(added.len() / 3),
-        fmt_count(found.len() as u64),
-        if found.len() == 1 {
-            "open loop"
-        } else {
-            "open loops"
-        }
+    let message = text!(
+        "Added a band of {triangles} along {n} open loop."
+            | "Added a band of {triangles} along {n} open loops.",
+        triangles = triangles(added.len() / 3),
+        n = fmt_count(found.len() as u64)
     );
     Ok(appended(mesh, out, message))
 }
 
 /// The outcome of an edit that only appended triangles (and maybe points) to `mesh`, with nothing
 /// selected afterwards.
-pub fn appended(mesh: &Mesh, out: Mesh, message: String) -> Outcome {
+pub fn appended(mesh: &Mesh, out: Mesh, message: Text) -> Outcome {
     let kept = mesh.triangle_count() as u32;
     let origin = (0..kept)
         .chain(std::iter::repeat_n(

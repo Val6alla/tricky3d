@@ -12,6 +12,8 @@
 //! - `voxels`: the outer faces of a set of cubes (Menger sponge).
 //! - `union`: overlapping closed solids joined into one, by Wrap part surface.
 
+use crate::text;
+use crate::texts::Text;
 use std::f64::consts::TAU;
 
 use crate::mesh::{Mesh, cross, dot};
@@ -150,7 +152,7 @@ impl Builder {
 
     /// The mesh, turned inside out if its winding came out facing in, centred on the Z axis and
     /// lifted so its lowest point is at z = 0.
-    pub(crate) fn finish(mut self) -> Result<Mesh, String> {
+    pub(crate) fn finish(mut self) -> Result<Mesh, Text> {
         self.outward();
         let (lo, hi) = extent(&self.points);
         let shift = [-(lo[0] + hi[0]) / 2.0, -(lo[1] + hi[1]) / 2.0, -lo[2]];
@@ -158,17 +160,17 @@ impl Builder {
     }
 
     /// The mesh where it was built (world space), turned outwards.
-    pub(crate) fn finish_in_place(mut self) -> Result<Mesh, String> {
+    pub(crate) fn finish_in_place(mut self) -> Result<Mesh, Text> {
         self.outward();
         self.into_mesh([0.0; 3])
     }
 
     /// The mesh as built, unturned and unmoved.
-    pub(crate) fn raw(self) -> Result<Mesh, String> {
+    pub(crate) fn raw(self) -> Result<Mesh, Text> {
         self.into_mesh([0.0; 3])
     }
 
-    fn into_mesh(self, shift: P) -> Result<Mesh, String> {
+    fn into_mesh(self, shift: P) -> Result<Mesh, Text> {
         let positions = self
             .points
             .iter()
@@ -183,7 +185,7 @@ impl Builder {
         let indices = self.triangles.iter().flatten().copied().collect();
         let mesh = Mesh { positions, indices };
         mesh.check()
-            .map_err(|reason| format!("The part could not be built: {reason}."))?;
+            .map_err(|reason| text!("The part could not be built: {reason}.", reason = reason))?;
         Ok(mesh)
     }
 }
@@ -226,7 +228,7 @@ pub(crate) fn ring_at(r: f64, z: f64, n: usize) -> Vec<P> {
 
 /// A solid of revolution round Z: `profile` gives (radius, z) from the bottom centre's side round
 /// to the top; the ends are closed with flat fans (or a point where the radius is 0).
-pub(crate) fn revolve(profile: &[(f64, f64)], segments: usize) -> Result<Mesh, String> {
+pub(crate) fn revolve(profile: &[(f64, f64)], segments: usize) -> Result<Mesh, Text> {
     let (first, last) = (profile[0], profile[profile.len() - 1]);
     let inner: Vec<Vec<P>> = profile
         .iter()
@@ -326,9 +328,9 @@ impl Polygon {
     /// anticlockwise seen from +Z: the constrained Delaunay triangulation of the loops, without
     /// new points, so no triangle is a sliver of zero area. Fails with a sentence when the loops
     /// cross or touch each other.
-    pub(crate) fn triangulate(&self) -> Result<Vec<[usize; 3]>, String> {
+    pub(crate) fn triangulate(&self) -> Result<Vec<[usize; 3]>, Text> {
         use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
-        let bad = || "The outline crosses itself, so it cannot be filled.".to_string();
+        let bad = || text!("The outline crosses itself, so it cannot be filled.");
         let mut points = Vec::new();
         let mut edges = Vec::new();
         for lp in self.loops() {
@@ -372,12 +374,7 @@ impl Polygon {
 
 /// The polygons as solids between heights `z0 < z1`: the faces top and bottom and a wall round
 /// every loop.
-pub(crate) fn extrude(
-    b: &mut Builder,
-    polygons: &[Polygon],
-    z0: f64,
-    z1: f64,
-) -> Result<(), String> {
+pub(crate) fn extrude(b: &mut Builder, polygons: &[Polygon], z0: f64, z1: f64) -> Result<(), Text> {
     for poly in polygons {
         let loops: Vec<&Vec<P2>> = poly.loops().collect();
         let mut low = Vec::new();

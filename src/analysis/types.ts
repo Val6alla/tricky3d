@@ -1,18 +1,19 @@
 // Part analyses (Analyze tab, Home › New analysis): what Rust answers (src-tauri/src/analysis) and what a part keeps.
 import type { Vec3 } from "../store";
+import { msg } from "../texts";
 
 export type AnalysisKind = "standard" | "gravity" | "shadow" | "support" | "skin" | "wall" | "compare" | "removability";
 
 /** The name of each kind, as the tree row, the panel and the undo step say it. */
 export const KIND_LABELS: Record<AnalysisKind, string> = {
-  standard: "Standard analysis",
-  gravity: "Centre of gravity",
-  shadow: "Shadow area",
-  support: "Support volume",
-  skin: "Up- and downskins",
-  wall: "Wall thickness",
-  compare: "Mesh compare",
-  removability: "Z-removability",
+  standard: msg("Standard analysis"),
+  gravity: msg("Centre of gravity"),
+  shadow: msg("Shadow area"),
+  support: msg("Support volume"),
+  skin: msg("Up- and downskins"),
+  wall: msg("Wall thickness"),
+  compare: msg("Mesh compare"),
+  removability: msg("Z-removability"),
 };
 
 /** Minimum, maximum, average and standard deviation of a list of values (Rust `Spread`). */
